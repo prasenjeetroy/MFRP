@@ -176,7 +176,8 @@ class Asker:
             lines.append(f"- {table['table']}({cols})")
         stats = self.db.employee_stats()
         return "\n".join([
-            "You answer questions about a small company's data for the people who run it.",
+            "You answer questions about the company data of BDAI for the people who run it.",
+            "BDAI is the parent company; Mathopea is one of its studios.",
             f"Today is {date.today().isoformat()}.",
             "",
             "The database is SQLite. Tables you can read:",

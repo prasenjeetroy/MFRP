@@ -485,10 +485,11 @@ class PeopleTests(unittest.TestCase):
               last_name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, department TEXT NOT NULL,
               role TEXT NOT NULL, salary REAL NOT NULL, hire_date TEXT NOT NULL,
               project TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-            INSERT INTO employees (first_name, last_name, email, department, role, salary, hire_date)
-              VALUES ('Aditya', 'Kulkarni', 'aditya.kulkarni@example.com', 'Ops', 'PM', 1, '2020-01-01'),
-                     ('Sara', 'Khan', 'sara.khan@example.com', 'Content', 'KM', 1, '2020-01-01'),
-                     ('Own', 'Person', 'own@example.com', 'Content', 'KM', 1, '2020-01-01');
+            INSERT INTO employees (first_name, last_name, email, department, role, salary, hire_date, project)
+              VALUES ('Aditya', 'Kulkarni', 'aditya.kulkarni@example.com', 'Ops', 'PM', 1, '2020-01-01',
+                      'BDAI Mathopea'),
+                     ('Sara', 'Khan', 'sara.khan@example.com', 'Content', 'KM', 1, '2020-01-01', ''),
+                     ('Own', 'Person', 'own@example.com', 'Content', 'KM', 1, '2020-01-01', '');
         """)
         conn.close()
         db = Database(path)
@@ -496,6 +497,8 @@ class PeopleTests(unittest.TestCase):
                          by_email(db, "aditya.kulkarni@example.com")["id"])
         self.assertIsNone(by_email(db, "own@example.com")["manager_id"])
         self.assertEqual(db.list_employees()["total"], 3)  # no sample rows added
+        # The studio is now called Mathopea; BDAI is the parent company.
+        self.assertEqual(by_email(db, "aditya.kulkarni@example.com")["project"], "Mathopea")
 
     def test_loops_in_data_still_show_everyone(self):
         rows = [{"id": 1, "first_name": "A", "last_name": "A", "role": "r", "department": "d",

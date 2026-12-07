@@ -1,4 +1,4 @@
-"""BDAI Mathopea: number tools and a safe function plotter."""
+"""Mathopea (a BDAI studio): number tools and a safe function plotter."""
 
 import ast
 import math

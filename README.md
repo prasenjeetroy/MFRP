@@ -3,13 +3,14 @@ MyFirstRealSFDCProject
 
 ## MFRP Web Lab
 
-A full-stack web application that brings five projects together in one place:
+A full-stack web application for **BDAI**, the parent company, that brings its five
+projects together in one place, including its studio **Mathopea**:
 
 | Section | What it does | Built with |
 |---|---|---|
 | **Dashboard** | Overview of employees, projects and the latest articles | Python API + JavaScript |
 | **Ask your data** | Ask a question in plain English; Claude writes SQL, runs it read-only, and answers with the numbers, a chart and the query it used | Claude API + SQL |
-| **BDAI Mathopea** | Function plotter (roots, min/max, area), number explorer, harmonic numbers, primes, Fibonacci | Python |
+| **Mathopea** (a BDAI studio) | Function plotter (roots, min/max, area), number explorer, harmonic numbers, primes, Fibonacci | Python |
 | **Experimentium** | Simulations: coin flips, dice totals, Monte Carlo π, random walks, with charts | Python + JavaScript |
 | **DatabellSoftwareLabs** | Employee database (add, edit, delete, search, sort, stats, CSV export, who reports to whom), read-only SQL console, dataset analyser (statistics, correlation, best-fit line) | SQL (SQLite) + Python |
 | **People analytics** | Org chart with team sizes and payroll, salary bands with people outside their band flagged, hiring trends and tenure, and a what-if planner for raises, hires, leavers and budget | Python + JavaScript |

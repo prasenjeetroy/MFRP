@@ -46,17 +46,17 @@ CREATE TABLE IF NOT EXISTS articles (
 # Sample rows so the app has something to show on first run.
 SAMPLE_EMPLOYEES = [
     ("Aarav", "Sharma", "aarav.sharma@example.com", "Engineering", "Backend Developer", 72000, "2021-03-15", "DatabellSoftwareLabs"),
-    ("Priya", "Patel", "priya.patel@example.com", "Data Science", "Data Scientist", 81000, "2020-07-01", "BDAI Mathopea"),
+    ("Priya", "Patel", "priya.patel@example.com", "Data Science", "Data Scientist", 81000, "2020-07-01", "Mathopea"),
     ("Rohan", "Das", "rohan.das@example.com", "Research", "Research Scientist", 76000, "2019-11-20", "Experimentium"),
     ("Ananya", "Iyer", "ananya.iyer@example.com", "Engineering", "Frontend Developer", 68000, "2022-01-10", "TechEnhance"),
     ("Vikram", "Singh", "vikram.singh@example.com", "Engineering", "Tech Lead", 98000, "2017-05-08", "DatabellSoftwareLabs"),
     ("Meera", "Nair", "meera.nair@example.com", "Content", "Technical Writer", 54000, "2023-02-27", "TechKnowledge"),
-    ("Kabir", "Mehta", "kabir.mehta@example.com", "Data Science", "ML Engineer", 88000, "2021-09-13", "BDAI Mathopea"),
+    ("Kabir", "Mehta", "kabir.mehta@example.com", "Data Science", "ML Engineer", 88000, "2021-09-13", "Mathopea"),
     ("Isha", "Gupta", "isha.gupta@example.com", "Research", "Lab Analyst", 59000, "2022-06-06", "Experimentium"),
     ("Arjun", "Reddy", "arjun.reddy@example.com", "Operations", "DevOps Engineer", 79000, "2020-03-02", "TechEnhance"),
     ("Sara", "Khan", "sara.khan@example.com", "Content", "Knowledge Manager", 63000, "2018-10-15", "TechKnowledge"),
     ("Dev", "Banerjee", "dev.banerjee@example.com", "Engineering", "Database Engineer", 84000, "2019-04-22", "DatabellSoftwareLabs"),
-    ("Neha", "Roy", "neha.roy@example.com", "Data Science", "Data Analyst", 61000, "2023-08-01", "BDAI Mathopea"),
+    ("Neha", "Roy", "neha.roy@example.com", "Data Science", "Data Analyst", 61000, "2023-08-01", "Mathopea"),
     ("Aditya", "Kulkarni", "aditya.kulkarni@example.com", "Operations", "Project Manager", 91000, "2016-12-05", "Experimentium"),
     ("Tara", "Joshi", "tara.joshi@example.com", "Engineering", "QA Engineer", 57000, "2024-01-15", "TechEnhance"),
 ]
@@ -83,7 +83,7 @@ SAMPLE_ARTICLES = [
      "SQL (Structured Query Language) is how we talk to relational databases.\n\n"
      "Try this in the SQL console:\n\nSELECT department, COUNT(*) AS people, ROUND(AVG(salary)) AS avg_salary\n"
      "FROM employees\nGROUP BY department\nORDER BY avg_salary DESC;"),
-    ("What is a harmonic number?", "BDAI Mathopea", "math, series",
+    ("What is a harmonic number?", "Mathopea", "math, series",
      "The n-th harmonic number is H(n) = 1 + 1/2 + 1/3 + ... + 1/n.\n\n"
      "It grows without bound, but very slowly: H(n) is close to ln(n) + 0.5772 "
      "(the Euler-Mascheroni constant)."),
@@ -217,6 +217,9 @@ class Database:
                     " role, salary, hire_date, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     SAMPLE_EMPLOYEES)
                 add_managers = True
+            # "BDAI Mathopea" became "Mathopea": BDAI is the parent company.
+            conn.execute("UPDATE employees SET project = 'Mathopea' WHERE project = 'BDAI Mathopea'")
+            conn.execute("UPDATE articles SET category = 'Mathopea' WHERE category = 'BDAI Mathopea'")
             if add_managers:
                 conn.executemany(
                     "UPDATE employees SET manager_id ="

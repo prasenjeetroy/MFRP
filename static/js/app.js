@@ -105,7 +105,7 @@ function dataTable(columns, rows, numeric = []) {
 // ------------------------------------------------------------------ app state
 
 const PROJECT_INFO = {
-  "BDAI Mathopea": { icon: "∑", page: "mathopea", text: "Math tools: function plotting, number theory and sequences." },
+  Mathopea: { icon: "∑", page: "mathopea", text: "A BDAI studio. Math tools: function plotting, number theory and sequences." },
   Experimentium: { icon: "🧪", page: "experimentium", text: "Random experiments and simulations with live charts." },
   DatabellSoftwareLabs: { icon: "🗄️", page: "databell", text: "Employee database, SQL console and dataset analysis." },
   TechKnowledge: { icon: "📚", page: "knowledge", text: "A searchable knowledge base for the team." },
@@ -200,7 +200,7 @@ async function loadDashboard() {
   $("#dash-server").textContent = `Server: Python ${data.server.python} · ${data.server.time.replace("T", " ")}`;
 }
 
-// ================================================================== BDAI MATHOPEA
+// ================================================================== MATHOPEA
 
 function initMathopea() {
   const plotForm = $("#plot-form");
