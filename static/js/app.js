@@ -11,12 +11,19 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 async function api(path, { method = "GET", body } = {}) {
+  const headers = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // Changes carry the session's CSRF token: proof the request came from this page.
+  if (method !== "GET" && app.csrf) headers["X-CSRF-Token"] = app.csrf;
   const response = await fetch(path, {
-    method,
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    method, headers, credentials: "same-origin",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && data.auth === "required" && app.user) {
+    // The session ended (timed out, or signed out elsewhere): ask to sign in again.
+    showAuth({ setup_required: false }, "Your session ended. Please sign in again.");
+  }
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
@@ -104,7 +111,7 @@ const PROJECT_INFO = {
   TechKnowledge: { icon: "📚", page: "knowledge", text: "A searchable knowledge base for the team." },
   TechEnhance: { icon: "🛠️", page: "enhance", text: "Developer tools: text, JSON, Base64, hashes, passwords." },
 };
-const app = { projects: Object.keys(PROJECT_INFO), loaded: new Set() };
+const app = { projects: Object.keys(PROJECT_INFO), loaded: new Set(), user: null, csrf: null, entered: false };
 
 // ------------------------------------------------------------------ navigation & theme
 
@@ -115,15 +122,20 @@ const PAGES = {
   databell: initDatabell,
   knowledge: initKnowledge,
   enhance: initEnhance,
+  account: loadAccount,
+  admin: loadAdmin,
 };
+const REFRESH_EVERY_VISIT = new Set(["dashboard", "account", "admin"]);
 
 function showPage() {
-  const name = location.hash.slice(1) in PAGES ? location.hash.slice(1) : "dashboard";
+  if (!app.user) return;
+  let name = location.hash.slice(1) in PAGES ? location.hash.slice(1) : "dashboard";
+  if (name === "admin" && app.user.role !== "admin") name = "dashboard";
   $$("dialog[open]").forEach((dialog) => dialog.close());
   $$(".page").forEach((page) => { page.hidden = page.id !== `page-${name}`; });
-  $$(".nav a").forEach((link) => link.classList.toggle("active", link.dataset.page === name));
-  // The dashboard refreshes every visit; other pages set themselves up once.
-  if (name === "dashboard" || !app.loaded.has(name)) {
+  $$("[data-page]").forEach((link) => link.classList.toggle("active", link.dataset.page === name));
+  // Some pages refresh every visit; the others set themselves up once.
+  if (REFRESH_EVERY_VISIT.has(name) || !app.loaded.has(name)) {
     app.loaded.add(name);
     Promise.resolve(PAGES[name]()).catch((error) => toast(error.message, true));
   } else if (name === "knowledge") {
@@ -133,9 +145,9 @@ function showPage() {
 }
 
 function setupTheme() {
-  const button = $("#theme-toggle");
-  const label = () => { button.textContent = `Theme: ${localStorage.getItem("theme") || "auto"}`; };
-  button.addEventListener("click", () => {
+  const buttons = [$("#theme-toggle"), $("#auth-theme")];
+  const label = () => buttons.forEach((b) => { b.textContent = `Theme: ${localStorage.getItem("theme") || "auto"}`; });
+  buttons.forEach((button) => button.addEventListener("click", () => {
     const order = ["auto", "light", "dark"];
     const next = order[(order.indexOf(localStorage.getItem("theme") || "auto") + 1) % order.length];
     if (next === "auto") {
@@ -147,7 +159,7 @@ function setupTheme() {
     }
     label();
     redrawCharts();
-  });
+  }));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redrawCharts);
   label();
 }
@@ -182,6 +194,7 @@ async function loadDashboard() {
       el("a", { href: "#knowledge", onclick: () => { kb.selected = a.id; }, text: a.title }),
       el("br"), el("span", { class: "muted small", text: `${a.category} · ${a.updated_at.slice(0, 10)}` })))
     : [el("p", { class: "muted", text: "No articles yet." })]));
+  renderTimeline($("#dash-activity"), data.activity, true);
   $("#dash-server").textContent = `Server: Python ${data.server.python} · ${data.server.time.replace("T", " ")}`;
 }
 
@@ -452,16 +465,16 @@ async function loadEmployees() {
         emp.sort = key;
         loadEmployees();
       } });
-  }), el("th", { text: "Actions" }));
+  }), el("th", { class: "requires-editor", text: "Actions" }));
 
   $("#emp-body").replaceChildren(...(data.items.length ? data.items.map((e) => el("tr", {},
     EMP_COLUMNS.map(([key, , numeric]) => key === "first_name"
       ? el("td", {}, el("b", { text: `${e.first_name} ${e.last_name}` }), el("br"),
         el("span", { class: "muted small", text: e.email }))
       : el("td", { class: numeric ? "num" : "", text: key === "salary" ? money(e[key]) : e[key] || "–" })),
-    el("td", { class: "actions" },
-      el("button", { type: "button", class: "small", text: "Edit", onclick: () => openEmployeeDialog(e) }),
-      el("button", { type: "button", class: "small danger", text: "Delete", onclick: () => deleteEmployee(e) }))))
+    el("td", { class: "actions requires-editor" },
+      el("button", { type: "button", class: "small requires-editor", text: "Edit", onclick: () => openEmployeeDialog(e) }),
+      el("button", { type: "button", class: "small danger requires-editor", text: "Delete", onclick: () => deleteEmployee(e) }))))
     : [el("tr", {}, el("td", { colspan: EMP_COLUMNS.length + 1, class: "muted", text: "No employees match." }))]));
 
   const first = data.total ? emp.offset + 1 : 0;
@@ -687,7 +700,7 @@ function renderArticle() {
   reader.replaceChildren(
     el("div", { class: "card-header" },
       el("h2", { text: a.title }),
-      el("span", {},
+      el("span", { class: "requires-editor" },
         el("button", { type: "button", class: "small", text: "Edit", onclick: () => openArticleDialog(a) }), " ",
         el("button", { type: "button", class: "small danger", text: "Delete", onclick: () => deleteArticle(a) }))),
     el("div", { class: "tags" },
@@ -797,12 +810,284 @@ async function copyText(text) {
   }
 }
 
+// ================================================================== SIGN-IN
+
+/** Show the first-run setup form or the sign-in form, instead of the app. */
+function showAuth(state, message = "") {
+  app.user = null;
+  app.csrf = null;
+  delete document.body.dataset.role;
+  $$("dialog[open]").forEach((dialog) => dialog.close());
+  $("#app-shell").hidden = true;
+  $("#auth-screen").hidden = false;
+  const form = state.setup_required ? $("#setup-form") : $("#login-form");
+  $("#setup-form").hidden = form.id !== "setup-form";
+  $("#login-form").hidden = form.id !== "login-form";
+  const error = $(".form-error", form);
+  error.textContent = message;
+  error.hidden = !message;
+  form.querySelector("input").focus();
+}
+
+/** Signed in: remember who, adapt the UI to their role, and open the app. */
+function enterApp(state) {
+  if (app.entered) {
+    // Signing in again in an open tab: start clean, so nothing from before lingers.
+    location.reload();
+    return;
+  }
+  app.entered = true;
+  app.user = state.user;
+  app.csrf = state.csrf;
+  app.roles = state.roles;
+  document.body.dataset.role = state.user.role;
+  const initials = state.user.display_name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  $("#user-avatar").textContent = initials || "?";
+  $("#user-name").textContent = state.user.display_name;
+  $("#user-role").textContent = state.user.role;
+  $("#auth-screen").hidden = true;
+  $("#app-shell").hidden = false;
+  showPage();
+}
+
+function setupAuthForms() {
+  const submit = (form, handler) => form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = $(".form-error", form);
+    error.hidden = true;
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      await handler(Object.fromEntries(new FormData(form)));
+    } catch (e) {
+      error.textContent = e.message;
+      error.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  submit($("#setup-form"), async (data) => {
+    if (data.password !== data.password2) throw new Error("The two passwords don't match");
+    enterApp(await api("/api/auth/setup", { method: "POST", body: data }));
+  });
+  submit($("#login-form"), async (data) => {
+    const state = await api("/api/auth/login", { method: "POST", body: data });
+    $("#login-form").reset();
+    enterApp(state);
+  });
+  $("#logout").addEventListener("click", async () => {
+    await api("/api/auth/logout", { method: "POST", body: {} }).catch(() => {});
+    location.hash = "";
+    location.reload();
+  });
+}
+
+// ================================================================== ACTIVITY
+
+/** Activity timestamps are UTC from SQLite ("2026-12-07 10:15:06"). */
+function parseUtc(text) {
+  return new Date(`${text.replace(" ", "T")}Z`);
+}
+
+function relativeTime(text) {
+  if (!text) return "never";
+  const date = parseUtc(text);
+  const seconds = (Date.now() - date.getTime()) / 1000;
+  if (seconds < 45) return "just now";
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
+  if (seconds < 7 * 86400) return `${Math.round(seconds / 86400)} d ago`;
+  return date.toLocaleDateString();
+}
+
+function renderTimeline(list, items, showWho) {
+  list.replaceChildren(...(items.length ? items.map((item) => el("li", {},
+    el("span", { class: "when", title: `${item.created_at} UTC`, text: relativeTime(item.created_at) }),
+    el("span", { class: "what" },
+      showWho ? el("b", { text: item.username }) : null, showWho ? " " : null,
+      item.action.charAt(0).toLowerCase() + item.action.slice(1),
+      item.details ? el("span", { class: "muted", text: ` · ${item.details}` }) : null)))
+    : [el("li", { class: "muted", text: "Nothing yet." })]));
+}
+
+// ================================================================== ACCOUNT
+
+async function loadAccount() {
+  const data = await api("/api/account");
+  const u = data.user;
+  $("#account-facts").replaceChildren(
+    fact("Name", u.display_name), fact("Username", u.username), fact("Role", u.role),
+    fact("Member since", parseUtc(u.created_at).toLocaleDateString()),
+    fact("Last sign-in", relativeTime(u.last_login)));
+  const help = (app.roles || []).find((r) => r.role === u.role);
+  $("#account-role-help").textContent = help ? `As ${u.role === "admin" ? "an" : "a"} ${u.role}: ${help.help.toLowerCase()}.` : "";
+  $("#account-sessions").textContent = data.sessions === 1
+    ? "You are signed in on this device only."
+    : `You are signed in on ${data.sessions} devices or browsers, including this one.`;
+  $("#logout-others").disabled = data.sessions <= 1;
+  renderTimeline($("#account-activity"), data.activity, false);
+}
+
+// ================================================================== ADMIN
+
+const admin = { editing: null };
+
+async function loadAdmin() {
+  const [{ users }, { items }] = await Promise.all([
+    api("/api/users"),
+    api(`/api/activity?limit=200`),
+  ]);
+  const active = users.filter((u) => u.active);
+  $("#admin-tiles").replaceChildren(
+    tile("Users", num(users.length), `${active.length} active`),
+    tile("Admins", num(active.filter((u) => u.role === "admin").length)),
+    tile("Editors", num(active.filter((u) => u.role === "editor").length)),
+    tile("Viewers", num(active.filter((u) => u.role === "viewer").length)));
+
+  $("#users-body").replaceChildren(...users.map((u) => {
+    const self = u.id === app.user.id;
+    const roleSelect = el("select", { "aria-label": `Role for ${u.username}` },
+      ...["viewer", "editor", "admin"].map((r) => el("option", { value: r, text: r })));
+    roleSelect.value = u.role;
+    roleSelect.disabled = self;
+    roleSelect.addEventListener("change", () => updateUser(u, { role: roleSelect.value }));
+    return el("tr", {},
+      el("td", {}, el("b", { text: u.display_name }), self ? el("span", { class: "muted", text: " (you)" }) : null,
+        el("br"), el("span", { class: "muted small", text: `@${u.username}` })),
+      el("td", {}, roleSelect),
+      el("td", {}, el("span", { class: `badge ${u.active ? "good" : "bad"}`,
+        text: u.active ? "✓ Active" : "✕ Deactivated" })),
+      el("td", { title: u.last_login ? `${u.last_login} UTC` : "", text: relativeTime(u.last_login) }),
+      el("td", { text: parseUtc(u.created_at).toLocaleDateString() }),
+      el("td", { class: "actions" },
+        el("button", { type: "button", class: "small", text: "Edit", onclick: () => openUserDialog(u) }),
+        self ? null : el("button", { type: "button", class: "small", text: u.active ? "Deactivate" : "Activate",
+          onclick: () => updateUser(u, { active: !u.active }) }),
+        self ? null : el("button", { type: "button", class: "small danger", text: "Delete", onclick: () => deleteUser(u) })));
+  }));
+
+  $("#role-help").replaceChildren(...(app.roles || []).map((r) =>
+    el("li", {}, el("b", { text: r.role }), `: ${r.help}.`)));
+
+  const showSecurity = $("#activity-security").checked;
+  const rows = items.filter((i) => showSecurity || !["Signed in", "Signed out", "Failed sign-in"].includes(i.action));
+  $("#activity-body").replaceChildren(...(rows.length ? rows.map((i) => el("tr", {},
+    el("td", { text: i.created_at }),
+    el("td", { text: i.username }),
+    el("td", {}, i.action === "Failed sign-in" ? el("span", { class: "badge bad", text: "! Failed sign-in" }) : i.action),
+    el("td", { class: "muted", text: i.details })))
+    : [el("tr", {}, el("td", { colspan: 4, class: "muted", text: "No activity yet." }))]));
+}
+
+async function updateUser(user, changes) {
+  await busy(null, async () => {
+    try {
+      await api(`/api/users/${user.id}`, { method: "PUT", body: changes });
+      toast(`Updated ${user.username}`);
+    } finally {
+      await loadAdmin(); // also puts a refused change back on screen
+    }
+  });
+}
+
+async function deleteUser(user) {
+  if (!confirm(`Delete the account "${user.username}"? Their past activity stays in the log.`)) return;
+  await busy(null, async () => {
+    await api(`/api/users/${user.id}`, { method: "DELETE" });
+    toast(`Deleted ${user.username}`);
+    await loadAdmin();
+  });
+}
+
+function openUserDialog(user) {
+  admin.editing = user;
+  const form = $("#user-form");
+  form.reset();
+  $(".form-error", form).hidden = true;
+  $("#user-dialog-title").textContent = user ? `Edit ${user.username}` : "Add user";
+  form.username.disabled = Boolean(user);
+  form.password.required = !user;
+  $("#user-password-label").textContent = user ? "New password (leave empty to keep the current one)" : "Temporary password";
+  $("#user-password-hint").textContent = user
+    ? "Setting a new password signs them out everywhere."
+    : "Give this to the person privately. They can change it on their Account page.";
+  if (user) {
+    form.username.value = user.username;
+    form.display_name.value = user.display_name;
+    form.role.value = user.role;
+  }
+  form.role.disabled = Boolean(user) && user.id === app.user.id;
+  $("#user-dialog").showModal();
+}
+
+function setupAccountAndAdmin() {
+  // Account page
+  const pwForm = $("#password-change-form");
+  pwForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(pwForm));
+    const error = $(".form-error", pwForm);
+    error.hidden = true;
+    try {
+      if (data.new_password !== data.new_password2) throw new Error("The two new passwords don't match");
+      await api("/api/auth/password", { method: "POST", body: data });
+      pwForm.reset();
+      toast("Password changed. Other devices were signed out.");
+      loadAccount();
+    } catch (e) {
+      error.textContent = e.message;
+      error.hidden = false;
+    }
+  });
+  $("#logout-others").addEventListener("click", () => busy($("#logout-others"), async () => {
+    const r = await api("/api/auth/logout-others", { method: "POST", body: {} });
+    toast(`Signed out ${r.signed_out} other session${r.signed_out === 1 ? "" : "s"}`);
+    await loadAccount();
+  }));
+
+  // Admin page
+  setupDialog("#user-dialog");
+  $("#user-add").addEventListener("click", () => openUserDialog(null));
+  $("#activity-security").addEventListener("change", loadAdmin);
+  $("#user-generate").addEventListener("click", () => busy($("#user-generate"), async () => {
+    const r = await api("/api/tools/password", { method: "POST", body: { length: 16, symbols: false, count: 1 } });
+    $("#user-form").password.value = r.passwords[0];
+  }));
+  $("#user-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const data = Object.fromEntries(new FormData(form));
+    if (!data.password) delete data.password;
+    const error = $(".form-error", form);
+    try {
+      if (admin.editing) {
+        delete data.username;
+        if (admin.editing.id === app.user.id) delete data.role;
+        await api(`/api/users/${admin.editing.id}`, { method: "PUT", body: data });
+        toast(`Updated ${admin.editing.username}`);
+      } else {
+        await api("/api/users", { method: "POST", body: data });
+        toast(`Added ${data.username}`);
+      }
+      $("#user-dialog").close();
+      await loadAdmin();
+    } catch (e) {
+      error.textContent = e.message;
+      error.hidden = false;
+    }
+  });
+}
+
 // ------------------------------------------------------------------ start
 
 setupTheme();
+setupAuthForms();
+setupAccountAndAdmin();
 window.addEventListener("hashchange", showPage);
 window.addEventListener("resize", debounce(redrawCharts, 150));
-api("/api/overview")
-  .then((data) => { app.projects = data.projects; })
-  .catch(() => {}) // the dashboard will show the error
-  .finally(showPage);
+api("/api/auth/status")
+  .then((state) => (state.user ? enterApp(state) : showAuth(state)))
+  .catch((error) => {
+    document.body.textContent = `Could not reach the server: ${error.message}`;
+  });

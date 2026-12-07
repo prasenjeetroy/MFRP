@@ -370,3 +370,82 @@ dialog .dialog-actions { grid-column: 1 / -1; display: flex; justify-content: fl
 .hbar-fill { display: block; height: 100%; min-width: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; }
 .hbar-value { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 .fact.wide { grid-column: 1 / -1; }
+
+/* ---------------------------------------------------------------- sign-in screens */
+
+.auth-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background:
+    radial-gradient(circle at 15% 20%, var(--accent-soft), transparent 45%),
+    radial-gradient(circle at 85% 80%, var(--accent-soft), transparent 40%),
+    var(--bg);
+}
+.auth-card {
+  width: min(420px, 100%);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 10px 40px rgba(16, 24, 40, 0.12);
+  padding: 1.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.auth-card .brand { padding: 0; }
+.auth-card form, .stack { display: flex; flex-direction: column; gap: 0.8rem; }
+.auth-card h1 { font-size: 1.35rem; margin: 0; }
+.auth-card button.primary { padding: 0.6rem; }
+#auth-theme { align-self: center; }
+.hint { font-weight: 400; font-size: 0.78rem; color: var(--text-secondary); }
+
+/* ---------------------------------------------------------------- user box & roles */
+
+.user-box {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem;
+  border-radius: 8px;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.user-box:hover, .user-box.active { background: var(--surface-2); }
+.user-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.user-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avatar {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 0.85rem;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.footer-buttons { display: flex; gap: 0.4rem; }
+.footer-buttons button { flex: 1; }
+
+/* Hide controls a role can't use. The server enforces the same rules. */
+body:not([data-role="editor"]):not([data-role="admin"]) .requires-editor { display: none !important; }
+body:not([data-role="admin"]) .requires-admin { display: none !important; }
+
+.role-help { margin: 0.75rem 0 0; padding-left: 1.1rem; }
+.input-with-button { display: flex; gap: 0.4rem; }
+.input-with-button input { flex: 1; }
+
+/* ---------------------------------------------------------------- activity timeline */
+
+.timeline { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; }
+.timeline li { display: flex; gap: 0.7rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); align-items: baseline; }
+.timeline li:last-child { border-bottom: none; }
+.timeline .when { flex: 0 0 5.5rem; font-size: 0.78rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.timeline .what { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .sidebar-footer { width: 100%; justify-content: space-between; align-items: center; }
+}

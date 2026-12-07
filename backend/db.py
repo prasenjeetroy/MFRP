@@ -91,6 +91,8 @@ EMPLOYEE_SORTS = {"id", "first_name", "last_name", "email", "department",
 ARTICLE_CATEGORIES = PROJECTS + ["General"]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 QUERY_ROW_LIMIT = 500
+# Tables the SQL console must never read: password hashes and login sessions.
+PRIVATE_TABLES = {"users", "sessions"}
 
 
 class ValidationError(ValueError):
@@ -357,7 +359,9 @@ class Database:
         if hasattr(sqlite3, "SQLITE_RECURSIVE"):
             allowed.add(sqlite3.SQLITE_RECURSIVE)
 
-        def authorizer(action, *_):
+        def authorizer(action, arg1, *_):
+            if action == sqlite3.SQLITE_READ and str(arg1).lower() in PRIVATE_TABLES:
+                return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
 
         steps = {"n": 0}
@@ -379,6 +383,8 @@ class Database:
                 message = str(exc)
                 if "interrupted" in message:
                     message = "Query took too long and was stopped"
+                elif "prohibited" in message or "access to" in message:
+                    message = "The users and sessions tables are private"
                 elif "not authorized" in message:
                     message = "Only SELECT queries are allowed in the console"
                 raise ValidationError(message) from None
@@ -396,7 +402,7 @@ class Database:
         with self.connect() as conn:
             tables = [r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
-                " AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+                " AND name NOT LIKE 'sqlite_%' ORDER BY name") if r[0] not in PRIVATE_TABLES]
             return [{"table": t, "columns": [
                 {"name": c["name"], "type": c["type"]}
                 for c in conn.execute(f"PRAGMA table_info({t})")]} for t in tables]

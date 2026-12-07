@@ -5,15 +5,43 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MFRP Web Lab</title>
   <link rel="stylesheet" href="style.css">
-  <script>
-    // Apply the saved theme before the page paints, to avoid a flash.
-    const savedTheme = localStorage.getItem("theme");
-    if (savedTheme) document.documentElement.dataset.theme = savedTheme;
-  </script>
+  <!-- Applies the saved theme before the page paints, to avoid a flash. -->
+  <script src="js/theme.js"></script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-<div class="layout">
+<!-- ============================================================ SIGN-IN SCREENS -->
+<div id="auth-screen" class="auth-screen" hidden>
+  <div class="auth-card">
+    <div class="brand">MFRP <span>Web Lab · Python + SQL + JS</span></div>
+
+    <form id="setup-form" hidden>
+      <h1>Create the admin account</h1>
+      <p class="muted small">Welcome! There are no accounts yet. The first account is an admin: it can add other people and choose what they may do.</p>
+      <label>Your name <input name="display_name" autocomplete="name" maxlength="60" required></label>
+      <label>Username <input name="username" autocomplete="username" pattern="[A-Za-z0-9_.\-]{3,32}" required>
+        <span class="hint">3–32 letters, numbers, dots, dashes or underscores</span></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required>
+        <span class="hint">At least 10 characters. A short sentence is easy to remember and hard to guess.</span></label>
+      <label>Repeat password <input name="password2" type="password" autocomplete="new-password" required></label>
+      <p class="form-error" hidden></p>
+      <button class="primary" type="submit">Create account and sign in</button>
+    </form>
+
+    <form id="login-form" hidden>
+      <h1>Sign in</h1>
+      <label>Username <input name="username" autocomplete="username" required autofocus></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="form-error" hidden></p>
+      <button class="primary" type="submit">Sign in</button>
+      <p class="muted small">Forgot your password? Ask an admin to reset it.</p>
+    </form>
+
+    <button id="auth-theme" type="button" class="small">Theme: auto</button>
+  </div>
+</div>
+
+<div class="layout" id="app-shell" hidden>
   <aside class="sidebar">
     <div class="brand">MFRP <span>Web Lab · Python + SQL + JS</span></div>
     <nav class="nav" aria-label="Main">
@@ -23,9 +51,17 @@
       <a href="#databell" data-page="databell"><span class="icon" aria-hidden="true">🗄️</span><span class="label">DatabellSoftwareLabs</span></a>
       <a href="#knowledge" data-page="knowledge"><span class="icon" aria-hidden="true">📚</span><span class="label">TechKnowledge</span></a>
       <a href="#enhance" data-page="enhance"><span class="icon" aria-hidden="true">🛠️</span><span class="label">TechEnhance</span></a>
+      <a href="#admin" data-page="admin" class="requires-admin"><span class="icon" aria-hidden="true">🛡️</span><span class="label">Admin</span></a>
     </nav>
     <div class="sidebar-footer">
-      <button id="theme-toggle" type="button">Theme: auto</button>
+      <a href="#account" class="user-box" data-page="account" title="Your account">
+        <span class="avatar" id="user-avatar" aria-hidden="true"></span>
+        <span class="user-text"><b id="user-name"></b><span class="muted small" id="user-role"></span></span>
+      </a>
+      <div class="footer-buttons">
+        <button id="theme-toggle" type="button" class="small">Theme: auto</button>
+        <button id="logout" type="button" class="small">Sign out</button>
+      </div>
     </div>
   </aside>
 
@@ -47,6 +83,13 @@
         <div class="card">
           <h2>Latest from TechKnowledge</h2>
           <div id="dash-articles"></div>
+        </div>
+        <div class="card span-all">
+          <div class="card-header">
+            <h2>Recent activity</h2>
+            <a href="#admin" class="small requires-admin">Full activity log →</a>
+          </div>
+          <ul class="timeline" id="dash-activity"></ul>
           <p class="muted small" id="dash-server"></p>
         </div>
       </div>
@@ -151,7 +194,7 @@
             <label class="grow">Search <input id="emp-search" type="search" placeholder="Name, email or role"></label>
             <label>Department <select id="emp-department"><option value="">All</option></select></label>
             <label>Project <select id="emp-project"><option value="">All</option></select></label>
-            <button class="primary" type="button" id="emp-add">+ Add employee</button>
+            <button class="primary requires-editor" type="button" id="emp-add">+ Add employee</button>
             <a class="button" href="/api/employees/export" download>Export CSV</a>
           </div>
           <div class="table-wrap">
@@ -245,7 +288,7 @@ ORDER BY avg_salary DESC;</textarea>
       <div class="row">
         <label class="grow">Search <input id="kb-search" type="search" placeholder="Search titles, text and tags"></label>
         <label>Category <select id="kb-category"><option value="">All</option></select></label>
-        <button class="primary" type="button" id="kb-new">+ New article</button>
+        <button class="primary requires-editor" type="button" id="kb-new">+ New article</button>
       </div>
       <div class="kb">
         <div class="article-list" id="kb-list"></div>
@@ -286,8 +329,77 @@ ORDER BY avg_salary DESC;</textarea>
             <li><b>CSS</b> (<code>static/style.css</code>) styles it, including dark mode.</li>
             <li><b>JavaScript</b> (<code>static/js/</code>) reacts to clicks and calls the API with <code>fetch()</code>.</li>
             <li><b>Python</b> (<code>app.py</code>, <code>backend/</code>) answers the API and does the calculations.</li>
-            <li><b>SQL</b> (SQLite, <code>data/app.db</code>) stores employees and articles.</li>
+            <li><b>SQL</b> (SQLite, <code>data/app.db</code>) stores employees, articles and user accounts.</li>
           </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ ACCOUNT -->
+    <section id="page-account" class="page" hidden>
+      <div class="page-header">
+        <h1>Your account</h1>
+        <p>Your profile, password and sign-in sessions.</p>
+      </div>
+      <div class="grid grid-2">
+        <div class="card">
+          <h2>Profile</h2>
+          <div class="facts" id="account-facts"></div>
+          <p class="muted small" id="account-role-help" style="margin-top:0.75rem"></p>
+        </div>
+        <div class="card">
+          <h2>Change password</h2>
+          <form id="password-change-form" class="stack">
+            <label>Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
+            <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required>
+              <span class="hint">At least 10 characters. Changing it signs you out on your other devices.</span></label>
+            <label>Repeat new password <input name="new_password2" type="password" autocomplete="new-password" required></label>
+            <p class="form-error" hidden></p>
+            <div><button class="primary" type="submit">Change password</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Sessions</h2>
+          <p id="account-sessions"></p>
+          <button type="button" id="logout-others">Sign out everywhere else</button>
+        </div>
+        <div class="card">
+          <h2>Your recent activity</h2>
+          <ul class="timeline" id="account-activity"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ ADMIN -->
+    <section id="page-admin" class="page" hidden>
+      <div class="page-header">
+        <h1>Admin</h1>
+        <p>Manage who can use the app and what they may do, and see everything that happened.</p>
+      </div>
+      <div class="tiles" id="admin-tiles"></div>
+      <div class="card">
+        <div class="card-header">
+          <h2>Users</h2>
+          <button class="primary" type="button" id="user-add">+ Add user</button>
+        </div>
+        <div class="table-wrap" style="margin-top:0.6rem">
+          <table>
+            <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Last sign-in</th><th>Created</th><th>Actions</th></tr></thead>
+            <tbody id="users-body"></tbody>
+          </table>
+        </div>
+        <ul class="role-help small muted" id="role-help"></ul>
+      </div>
+      <div class="card" style="margin-top:1rem">
+        <div class="card-header">
+          <h2>Activity log</h2>
+          <label class="check"><input type="checkbox" id="activity-security" checked> Show sign-ins</label>
+        </div>
+        <div class="table-wrap" style="margin-top:0.6rem">
+          <table>
+            <thead><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Details</th></tr></thead>
+            <tbody id="activity-body"></tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -295,6 +407,33 @@ ORDER BY avg_salary DESC;</textarea>
 </div>
 
 <!-- ============================================================ DIALOGS -->
+<dialog id="user-dialog">
+  <h2 id="user-dialog-title">Add user</h2>
+  <form id="user-form" method="dialog">
+    <label>Username <input name="username" required pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="off"></label>
+    <label>Display name <input name="display_name" maxlength="60"></label>
+    <label class="full">Role
+      <select name="role">
+        <option value="viewer">Viewer: can look and use tools</option>
+        <option value="editor">Editor: can also change employees and articles</option>
+        <option value="admin">Admin: can also manage users</option>
+      </select>
+    </label>
+    <label class="full"><span id="user-password-label">Temporary password</span>
+      <span class="input-with-button">
+        <input name="password" type="text" autocomplete="new-password" minlength="10" maxlength="128" class="mono">
+        <button type="button" id="user-generate" class="small">Generate</button>
+      </span>
+      <span class="hint" id="user-password-hint">Give this to the person privately. They can change it on their Account page.</span>
+    </label>
+    <p class="form-error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="employee-dialog">
   <h2 id="employee-dialog-title">Add employee</h2>
   <form id="employee-form" method="dialog">
