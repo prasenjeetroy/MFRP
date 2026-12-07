@@ -6,7 +6,7 @@
 //   type: "line" | "scatter" | "bar",
 //   series: [{ name, slot: 1..3, data: [{x, y}], kind?: "line"|"points"|"bar" }],
 //   xLabel, yLabel, height, refLines: [{ y, label }], fit: { slope, intercept, name },
-//   formatX, formatY, square (equal x/y scale)
+//   formatX, formatY, square (equal x/y scale), integerY (whole-number y ticks only)
 // })
 // =========================================================================
 
@@ -172,6 +172,7 @@ function draw(state) {
     xMax = yMax = Math.max(xMax, yMax);
   }
   const yt = niceTicks(yMin, yMax);
+  if (config.integerY) yt.ticks = yt.ticks.filter((t) => Number.isInteger(t)); // counts: no 0.5 ticks
   const xt = isBar ? null : niceTicks(xMin, xMax, Math.max(2, Math.floor(plotW / 90)));
   if (config.square) { xt.min = yt.min; xt.max = yt.max; xt.ticks = yt.ticks; }
   else if (xt && config.type === "line" && xMax > xMin) {

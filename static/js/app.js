@@ -117,6 +117,8 @@ const app = { projects: Object.keys(PROJECT_INFO), loaded: new Set(), user: null
 
 const PAGES = {
   dashboard: loadDashboard,
+  ask: initAsk,
+  people: loadPeople,
   mathopea: initMathopea,
   experimentium: initExperimentium,
   databell: initDatabell,
@@ -125,7 +127,7 @@ const PAGES = {
   account: loadAccount,
   admin: loadAdmin,
 };
-const REFRESH_EVERY_VISIT = new Set(["dashboard", "account", "admin"]);
+const REFRESH_EVERY_VISIT = new Set(["dashboard", "account", "admin", "people"]);
 
 function showPage() {
   if (!app.user) return;
@@ -471,7 +473,9 @@ async function loadEmployees() {
     EMP_COLUMNS.map(([key, , numeric]) => key === "first_name"
       ? el("td", {}, el("b", { text: `${e.first_name} ${e.last_name}` }), el("br"),
         el("span", { class: "muted small", text: e.email }))
-      : el("td", { class: numeric ? "num" : "", text: key === "salary" ? money(e[key]) : e[key] || "–" })),
+      : key === "role"
+        ? el("td", {}, e.role, e.manager_name ? [el("br"), el("span", { class: "muted small", text: `Reports to ${e.manager_name}` })] : null)
+        : el("td", { class: numeric ? "num" : "", text: key === "salary" ? money(e[key]) : e[key] || "–" })),
     el("td", { class: "actions requires-editor" },
       el("button", { type: "button", class: "small requires-editor", text: "Edit", onclick: () => openEmployeeDialog(e) }),
       el("button", { type: "button", class: "small danger requires-editor", text: "Delete", onclick: () => deleteEmployee(e) }))))
@@ -506,7 +510,16 @@ function setupDialog(selector) {
   $$("[data-close]", dialog).forEach((b) => b.addEventListener("click", () => dialog.close()));
 }
 
-function openEmployeeDialog(employee) {
+async function fillManagerSelect(employee) {
+  const names = await api("/api/employees/names");
+  const select = $("#employee-manager");
+  select.replaceChildren(el("option", { value: "", text: "No manager (top level)" }),
+    ...names.filter((n) => !employee || n.id !== employee.id)
+      .map((n) => el("option", { value: n.id, text: `${n.name} – ${n.role}` })));
+  select.value = employee && employee.manager_id ? String(employee.manager_id) : "";
+}
+
+async function openEmployeeDialog(employee) {
   emp.editing = employee;
   const form = $("#employee-form");
   form.reset();
@@ -518,6 +531,12 @@ function openEmployeeDialog(employee) {
     }
   } else {
     form.hire_date.value = new Date().toISOString().slice(0, 10);
+  }
+  try {
+    await fillManagerSelect(employee);
+  } catch (error) {
+    toast(error.message, true);
+    return;
   }
   $("#employee-dialog").showModal();
 }
@@ -807,6 +826,343 @@ async function copyText(text) {
     toast("Copied to clipboard");
   } catch {
     toast("Could not copy. Select the text and copy it by hand.", true);
+  }
+}
+
+// ================================================================== ASK YOUR DATA
+
+const ASK_EXAMPLES = [
+  "Which department has the highest average salary?",
+  "How many people did we hire each year?",
+  "Who are the three longest-serving employees?",
+  "What is the total payroll per project?",
+  "Who manages the biggest team, counting everyone below them?",
+  "Which knowledge-base articles are about SQL?",
+];
+const ask = { available: false, busy: false, history: [] };
+
+async function initAsk() {
+  $("#ask-examples").replaceChildren(...ASK_EXAMPLES.map((question) => el("button", {
+    type: "button", class: "chip plain", text: question,
+    onclick: () => { $("#ask-input").value = question; askQuestion(); },
+  })));
+  $("#ask-form").addEventListener("submit", (event) => { event.preventDefault(); askQuestion(); });
+  $("#ask-input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); askQuestion(); }
+  });
+  showAskStatus(await api("/api/ask/status"));
+}
+
+function showAskStatus(status) {
+  ask.available = status.available;
+  $("#ask-setup").hidden = status.available;
+  $("#ask-setup-reason").textContent = status.reason;
+  $("#ask-input").disabled = !status.available;
+  $("#ask-button").disabled = !status.available || ask.busy;
+  $$("#ask-examples button, #ask-history button").forEach((b) => { b.disabled = !status.available; });
+}
+
+async function askQuestion() {
+  const question = $("#ask-input").value.trim();
+  if (!question || !ask.available || ask.busy) return;
+  ask.busy = true;
+  $("#ask-button").disabled = true;
+  const out = $("#ask-output");
+  out.replaceChildren(el("div", { class: "card ask-answer", "aria-live": "polite" },
+    el("p", { class: "question", text: `You asked: ${question}` }),
+    el("div", { class: "thinking" }, el("span", { class: "spinner" }),
+      "Claude is exploring the data. This usually takes a few seconds…")));
+  try {
+    renderAnswer(await api("/api/ask", { method: "POST", body: { question } }));
+    rememberQuestion(question);
+  } catch (error) {
+    out.replaceChildren(el("div", { class: "card ask-answer" },
+      el("p", { class: "question", text: `You asked: ${question}` }),
+      el("p", { class: "badge bad", text: `✕ ${error.message}` })));
+    api("/api/ask/status").then(showAskStatus).catch(() => {});
+  } finally {
+    ask.busy = false;
+    $("#ask-button").disabled = !ask.available;
+  }
+}
+
+function renderAnswer(r) {
+  const card = el("div", { class: "card ask-answer" },
+    el("p", { class: "question", text: `You asked: ${r.question}` }),
+    el("p", { class: "answer-text", text: r.answer }));
+  const chartBox = r.chart ? el("div", { style: "margin-bottom:0.9rem" }) : null;
+  if (chartBox) card.append(chartBox);
+
+  if (r.result) {
+    const { columns, rows, truncated } = r.result;
+    const numeric = columns.map((_, i) => rows.length > 0 && rows.every((row) => row[i] === null || typeof row[i] === "number"));
+    const shown = rows.map((row) => row.map((cell, i) => (numeric[i] && cell !== null ? num(cell, 2) : cell)));
+    card.append(el("div", { class: "table-wrap" }, dataTable(columns, shown, numeric)),
+      el("p", { class: "muted small", text: `${rows.length} row${rows.length === 1 ? "" : "s"}${truncated ? " (first 500 shown)" : ""}` }));
+  }
+  if (r.sql_error) card.append(el("p", { class: "badge bad", text: `The final query failed: ${r.sql_error}` }));
+
+  const work = el("details", {},
+    el("summary", { text: `How Claude got there: ${r.steps.length} quer${r.steps.length === 1 ? "y" : "ies"} run` }),
+    r.steps.map((step, i) => el("div", { class: step.error ? "ask-step error" : "ask-step" },
+      el("div", { class: "muted small", text: `Query ${i + 1}: ${step.error ? `error – ${step.error}` : `${step.rows} row${step.rows === 1 ? "" : "s"}`}` }),
+      el("pre", { class: "output mono", text: step.sql }))));
+  if (r.sql) {
+    work.append(el("div", { class: "row", style: "margin-top:0.6rem" },
+      el("button", { type: "button", class: "small", text: "Open the final query in the SQL console", onclick: () => openInConsole(r.sql) })));
+  }
+  card.append(work, el("p", { class: "muted small", style: "margin:0.8rem 0 0", text: `Answered by ${r.model}. Numbers in the table and chart come straight from the database.` }));
+  $("#ask-output").replaceChildren(card);
+  if (chartBox) drawAnswerChart(chartBox, r);
+}
+
+function drawAnswerChart(box, r) {
+  const { columns, rows } = r.result;
+  const xi = columns.indexOf(r.chart.x);
+  const yi = columns.indexOf(r.chart.y);
+  const points = rows.filter((row) => row[yi] !== null).map((row) => ({ x: row[xi], y: row[yi] }));
+  const numericX = points.every((p) => p.x !== null && p.x !== "" && Number.isFinite(Number(p.x)));
+  if (r.chart.type === "line" && numericX && points.length > 1) {
+    renderChart(box, { type: "line", xLabel: r.chart.x, yLabel: r.chart.y, formatX: (v) => String(Math.round(v * 100) / 100),
+      series: [{ name: r.chart.y, slot: 1, data: points.map((p) => ({ x: Number(p.x), y: p.y })) }] });
+  } else {
+    hbars(box, points.slice(0, 30).map((p) => ({ label: String(p.x ?? "NULL"), value: p.y })), (v) => num(v, 2));
+    if (points.length > 30) box.append(el("p", { class: "muted small", text: `Chart shows the first 30 of ${points.length} rows.` }));
+  }
+}
+
+function rememberQuestion(question) {
+  ask.history = [question, ...ask.history.filter((q) => q !== question)].slice(0, 8);
+  $("#ask-history-card").hidden = false;
+  $("#ask-history").replaceChildren(...ask.history.map((q) => el("button", {
+    type: "button", class: "chip plain", text: q, onclick: () => { $("#ask-input").value = q; askQuestion(); },
+  })));
+}
+
+function openInConsole(sql) {
+  location.hash = "#databell";
+  showPage();
+  $('#databell-tabs [data-tab="sql"]').click();
+  $("#sql-input").value = sql;
+  runSql();
+}
+
+// ================================================================== PEOPLE ANALYTICS
+
+const people = { ready: false, group: "department", counts: {}, departments: [] };
+const compact = (v) => (Math.abs(v) >= 1e6 ? `${num(v / 1e6, 2)}M` : Math.abs(v) >= 1e3 ? `${num(v / 1e3, 0)}k` : num(v, 0));
+const initials = (name) => name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+
+function setupPeople() {
+  $$("#people-tabs button").forEach((button) => button.addEventListener("click", () => {
+    $$("#people-tabs button").forEach((b) => b.classList.toggle("active", b === button));
+    $$("#page-people [data-panel]").forEach((panel) => { panel.hidden = panel.dataset.panel !== button.dataset.tab; });
+    redrawCharts();
+  }));
+  $("#org-expand").addEventListener("click", () => $$("#org-tree details").forEach((d) => { d.open = true; }));
+  $("#org-collapse").addEventListener("click", () => $$("#org-tree details").forEach((d) => {
+    d.open = d.parentElement.parentElement.parentElement.id === "org-tree"; // keep the top level open
+  }));
+  $("#bands-group").addEventListener("change", (event) => { people.group = event.target.value; loadBands(); });
+
+  const replan = debounce(runPlan, 200);
+  $("#plan-form").addEventListener("input", () => {
+    $("#plan-raise-label").textContent = `${$("#plan-raise").value}%`;
+    replan();
+  });
+  $("#plan-form").addEventListener("submit", (event) => event.preventDefault());
+  $("#plan-add-dept").addEventListener("click", () => {
+    const name = $("#plan-new-dept").value.trim();
+    if (!name) return;
+    if (!people.departments.includes(name)) {
+      people.departments.push(name);
+      $("#plan-rows").append(planRow(name, 0));
+    }
+    $("#plan-new-dept").value = "";
+    $(`#plan-rows tr[data-dept="${CSS.escape(name)}"] input`).focus();
+  });
+  $("#plan-reset").addEventListener("click", () => {
+    $("#plan-form").reset();
+    $("#plan-raise-label").textContent = `${$("#plan-raise").value}%`;
+    buildPlanRows(false);
+    runPlan();
+  });
+}
+
+async function loadPeople() {
+  if (!people.ready) { setupPeople(); people.ready = true; }
+  await Promise.all([loadOrg(), loadBands(), loadTrends(), loadPlanBase()]);
+}
+
+// ---- org chart
+
+async function loadOrg() {
+  const { tree, summary: s } = await api("/api/people/org");
+  $("#org-tiles").replaceChildren(
+    tile("People", num(s.people)), tile("Managers", num(s.managers), "people with direct reports"),
+    tile("Average span", num(s.avg_span), "direct reports per manager"),
+    tile("Widest span", num(s.max_span)), tile("Levels", num(s.levels), "from the top to the front line"));
+  $("#org-tree").replaceChildren(tree.length ? el("ul", {}, tree.map(orgNode)) : el("p", { class: "muted", text: "No employees yet." }));
+}
+
+function orgNode(n) {
+  const card = el("span", { class: "org-node", title: `${n.name} · ${n.role} · ${n.department} · ${money(n.salary)}` },
+    el("span", { class: "toggle", "aria-hidden": "true" }),
+    el("span", { class: "avatar", text: initials(n.name) }),
+    el("span", { class: "who" }, el("b", { text: n.name }), el("span", { text: `${n.role} · ${n.department}` })),
+    n.team_size ? el("span", { class: "team" },
+      `${n.direct_reports} direct · team of ${n.team_size}`, el("br"), `team payroll ${money(n.team_payroll)}`) : null);
+  if (!n.reports.length) return el("li", {}, card);
+  return el("li", {}, el("details", { open: "" }, el("summary", {}, card), el("ul", {}, n.reports.map(orgNode))));
+}
+
+// ---- salary bands
+
+async function loadBands() {
+  const d = await api(`/api/people/bands?group_by=${encodeURIComponent(people.group)}`);
+  const lo = d.overall.min;
+  const span = d.overall.max - lo || 1;
+  const at = (v) => `${((v - lo) / span) * 100}%`;
+  const width = (a, b) => `${((b - a) / span) * 100}%`;
+  const axis = () => el("div", { class: "band-axis" }, el("span"),
+    el("div", { class: "ends" }, el("span", { text: money(lo) }), el("span", { text: money(d.overall.max) })),
+    el("span", { style: "text-align:right", text: "Median" }));
+  $("#bands-chart").replaceChildren(axis(), ...d.bands.map((b) => el("div", { class: "band-row" },
+    el("div", { class: "band-name", title: b.group }, b.group, " ", el("small", { text: `(${b.count})` })),
+    el("div", { class: "band-track" },
+      el("span", { class: "band-range", style: `left:${at(b.min)};width:${width(b.min, b.max)}` }),
+      el("span", { class: "band-iqr", style: `left:${at(b.q1)};width:${width(b.q1, b.q3)}`,
+        title: `Middle half: ${money(b.q1)} – ${money(b.q3)}` }),
+      el("span", { class: "band-median", title: `Median ${money(b.median)}`, style: `left:${at(b.median)}` }),
+      b.members.map((m) => el("span", { class: `band-dot ${m.flag}`, style: `left:${at(m.salary)}`,
+        title: `${m.name} (${m.role}): ${money(m.salary)}, ${m.compa_ratio}× the group median` }))),
+    el("div", { class: "band-median-label", text: money(b.median) }))), axis());
+
+  const t = d.thresholds;
+  $("#bands-flag-help").textContent = `People paid under ${Math.round(t.low * 100)}% or over ${Math.round(t.high * 100)}% `
+    + "of their group's median (the compa-ratio). Groups of one person are never flagged.";
+  const medians = Object.fromEntries(d.bands.map((b) => [b.group, b.median]));
+  $("#bands-flagged").replaceChildren(d.flagged.length
+    ? el("div", { class: "table-wrap" }, dataTable(
+      ["Name", "Group", "Role", "Salary", "Group median", "Compa-ratio", ""],
+      d.flagged.map((m) => [m.name, m.group, m.role, money(m.salary), money(medians[m.group]), `${m.compa_ratio}×`,
+        m.flag === "below" ? "▼ below band" : "▲ above band"]),
+      [false, false, false, true, true, true, false]))
+    : el("p", { class: "muted", text: "Everyone is inside their band." }));
+}
+
+// ---- hiring trends
+
+async function loadTrends() {
+  const t = await api("/api/people/trends");
+  if (!t.by_year.length) {
+    $("#trend-tiles").replaceChildren(tile("Employees", "0"));
+    return;
+  }
+  const busiest = t.by_year.reduce((a, b) => (b.hires > a.hires ? b : a));
+  $("#trend-tiles").replaceChildren(
+    tile("Average tenure", `${t.tenure.average} yrs`), tile("Median tenure", `${t.tenure.median} yrs`),
+    tile("Longest serving", `${t.tenure.longest} yrs`), tile("Newest joiner", `${t.tenure.newest} yrs ago`),
+    tile("Busiest year", String(busiest.year), `${busiest.hires} hires`));
+  renderChart($("#trend-hires"), { type: "bar", xLabel: "Year hired", yLabel: "Hires", integerY: true,
+    series: [{ name: "Hires", slot: 1, data: t.by_year.map((y) => ({ x: String(y.year), y: y.hires })) }] });
+  renderChart($("#trend-headcount"), { type: "line", xLabel: "Year", yLabel: "Headcount (current staff)", integerY: true,
+    formatX: (v) => String(Math.round(v)),
+    series: [{ name: "Headcount", slot: 1, data: t.by_year.map((y) => ({ x: y.year, y: y.headcount })) }] });
+  const columns = ["Year", ...t.departments, "Total", "Their avg salary today"];
+  $("#trend-table").replaceChildren(dataTable(columns,
+    t.by_year.map((y) => [String(y.year), ...t.departments.map((d) => y.by_department[d] || "·"), y.hires,
+      y.avg_salary_of_hires === null ? "–" : money(y.avg_salary_of_hires)]),
+    columns.map((_, i) => i > 0)));
+}
+
+// ---- what-if planner
+
+async function loadPlanBase() {
+  const stats = await api("/api/employees/stats");
+  people.counts = Object.fromEntries(stats.by_department.map((d) => [d.department, d.count]));
+  const added = people.departments.filter((d) => !(d in people.counts));
+  people.departments = [...Object.keys(people.counts).sort(), ...added];
+  buildPlanRows(true);
+  await runPlan();
+}
+
+function planRow(dept, count, values = {}) {
+  const input = (name, attrs) => el("input", { type: "number", name, "aria-label": `${name} for ${dept}`, ...attrs });
+  const row = el("tr", { "data-dept": dept },
+    el("td", { text: dept }), el("td", { class: "num", text: String(count) }),
+    el("td", { class: "num" }, input("hires", { min: 0, max: 1000, step: 1, placeholder: "0" })),
+    el("td", { class: "num" }, input("salary", { min: 0, step: 1000 })),
+    el("td", { class: "num" }, input("leaving", { min: 0, max: count, step: 1, placeholder: "0", ...(count ? {} : { disabled: "" }) })));
+  for (const [name, value] of Object.entries(values)) row.querySelector(`[name="${name}"]`).value = value;
+  return row;
+}
+
+/** Rebuild the department rows, keeping what was typed when keep is true. */
+function buildPlanRows(keep) {
+  const typed = {};
+  if (keep) {
+    $$("#plan-rows tr").forEach((tr) => {
+      typed[tr.dataset.dept] = Object.fromEntries($$("input", tr).filter((i) => i.value !== "").map((i) => [i.name, i.value]));
+    });
+  } else {
+    people.departments = people.departments.filter((d) => d in people.counts);
+  }
+  $("#plan-rows").replaceChildren(...people.departments.map((d) => planRow(d, people.counts[d] || 0, typed[d])));
+}
+
+function planScenario() {
+  const hires = {};
+  const departures = {};
+  $$("#plan-rows tr").forEach((tr) => {
+    const value = (name) => tr.querySelector(`[name="${name}"]`).value;
+    if (Number(value("hires")) > 0) hires[tr.dataset.dept] = { count: Number(value("hires")), salary: value("salary") === "" ? null : Number(value("salary")) };
+    if (Number(value("leaving")) > 0) departures[tr.dataset.dept] = Number(value("leaving"));
+  });
+  const budget = $("#plan-budget").value;
+  return { raise_pct: Number($("#plan-raise").value), budget: budget === "" ? null : Number(budget), hires, departures };
+}
+
+async function runPlan() {
+  let r;
+  try {
+    r = await api("/api/people/plan", { method: "POST", body: planScenario() });
+  } catch (error) {
+    $("#plan-budget-note").replaceChildren(el("p", { class: "plan-note bad", text: error.message }));
+    return;
+  }
+  const t = r.totals;
+  const sign = (v) => (v > 0 ? "+" : v < 0 ? "−" : "");
+  $("#plan-tiles").replaceChildren(
+    tile("Headcount", `${t.headcount} → ${t.new_headcount}`, t.new_headcount === t.headcount ? "no change" : `${sign(t.new_headcount - t.headcount)}${Math.abs(t.new_headcount - t.headcount)} people`),
+    tile("Yearly payroll", money(t.new_payroll), `now ${money(t.payroll)}`),
+    tile("Change", `${sign(t.change)}${money(Math.abs(t.change))}`, t.change_pct === null ? "" : `${sign(t.change_pct)}${Math.abs(t.change_pct)}%`),
+    tile("Of which", `${money(t.cost_of_raise)} raises`, `${money(t.cost_of_hires)} new hires`));
+
+  const b = r.budget;
+  const note = !b ? el("p", { class: "plan-note", text: "Add a budget to see whether this plan fits." })
+    : b.within ? el("p", { class: "plan-note good", text: `✓ Within budget, with ${money(b.headroom)} to spare (${b.used_pct}% used). `
+      + `That is room for about ${b.hires_that_fit} more hire${b.hires_that_fit === 1 ? "" : "s"} at ${money(b.reference_salary)} each.` })
+      : el("p", { class: "plan-note bad", text: `✕ Over budget by ${money(-b.headroom)} (${b.used_pct}% of the budget). `
+        + `That is about ${b.cuts_needed} hire${b.cuts_needed === 1 ? "" : "s"} too many at ${money(b.reference_salary)} each, or try a smaller raise.` });
+  $("#plan-budget-note").replaceChildren(note);
+
+  renderChart($("#plan-chart"), { type: "bar", yLabel: "Yearly payroll", formatY: compact, height: 260,
+    series: [
+      { name: "Now", slot: 1, data: r.departments.map((d) => ({ x: d.department, y: d.payroll })) },
+      { name: "Plan", slot: 2, data: r.departments.map((d) => ({ x: d.department, y: d.new_payroll })) },
+    ] });
+
+  $("#plan-result-table").replaceChildren(dataTable(
+    ["Department", "Headcount", "Payroll now", "Payroll in plan", "Change", "Raise cost", "New hire salary"],
+    r.departments.map((d) => [d.department, `${d.headcount} → ${d.new_headcount}`, money(d.payroll), money(d.new_payroll),
+      `${sign(d.change)}${money(Math.abs(d.change))}`, money(d.cost_of_raise), d.hires ? money(d.hire_salary) : "–"]),
+    [false, true, true, true, true, true, true]));
+
+  // Show each department's default new-hire salary (its median) as a hint.
+  for (const d of r.departments) {
+    const field = $(`#plan-rows tr[data-dept="${CSS.escape(d.department)}"] [name="salary"]`);
+    if (field) field.placeholder = d.hire_salary ? String(Math.round(d.hire_salary)) : "required";
   }
 }
 

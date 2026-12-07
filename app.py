@@ -6,6 +6,7 @@ then open http://127.0.0.1:8000 in your browser. The first visit asks you
 to create an admin account.
 
 Only Python's standard library is used, so there is nothing to install.
+(The optional "Ask your data" page uses the ``anthropic`` package.)
 The server does two jobs:
   1. Serves the frontend files in ``static/`` (HTML, CSS, JavaScript).
   2. Answers JSON requests under ``/api/``, which the JavaScript calls.
@@ -26,7 +27,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from backend import PROJECTS, datalab, experimentium, mathopea, techenhance
+from backend import PROJECTS, datalab, experimentium, mathopea, people, techenhance
+from backend.ask import SETUP_HELP, Asker, AskError, AskUnavailable, RateLimited
 from backend.auth import (ROLE_HELP, ROLE_RANK, ROLES, SESSION_MAX_SECONDS, Auth,
                           AuthError, Forbidden, TooManyAttempts)
 from backend.db import ARTICLE_CATEGORIES, Database, NotFound, ValidationError
@@ -336,6 +338,48 @@ def delete_employee(req):
     return {"deleted": req.params["id"]}
 
 
+@route("GET", "/api/employees/names")
+def employee_names(req):
+    return req.db.employee_names()
+
+
+# --------------------------------------------------------------------- API: people analytics
+
+@route("GET", "/api/people/org")
+def org_chart(req):
+    return people.org_chart(req.db.all_employees())
+
+
+@route("GET", "/api/people/bands")
+def salary_bands(req):
+    return people.salary_bands(req.db.all_employees(), req.arg("group_by", "department"))
+
+
+@route("GET", "/api/people/trends")
+def hiring_trends(req):
+    return people.hiring_trends(req.db.all_employees())
+
+
+@route("POST", "/api/people/plan")
+def headcount_plan(req):
+    return people.plan_headcount(req.db.all_employees(), req.body)
+
+
+# --------------------------------------------------------------------- API: ask your data
+
+@route("GET", "/api/ask/status")
+def ask_status(req):
+    return req.server.asker.status()
+
+
+@route("POST", "/api/ask")
+def ask(req):
+    question = str(req.body.get("question", ""))
+    answer = req.server.asker.ask(question, user_id=req.user["id"])
+    req.log("Asked Claude", question[:200])
+    return answer
+
+
 @route("POST", "/api/sql")
 def run_sql(req):
     return req.db.run_readonly_query(req.body.get("sql"))
@@ -512,8 +556,12 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self.send_json({"error": str(exc.args[0])}, 404)
         except UnsupportedMedia as exc:
             return self.send_json({"error": str(exc)}, 415)
-        except TooManyAttempts as exc:
+        except (TooManyAttempts, RateLimited) as exc:
             return self.send_json({"error": str(exc)}, 429)
+        except AskUnavailable as exc:
+            return self.send_json({"error": f"{exc} {SETUP_HELP}", "setup": True}, 503)
+        except AskError as exc:
+            return self.send_json({"error": str(exc)}, 502)
         except Exception:  # keep the server running, and log the details
             self.log_error("Error in %s %s", method, url.path)
             traceback.print_exc()
@@ -566,11 +614,15 @@ class UnsupportedMedia(Exception):
     """The request body is not JSON (HTTP 415)."""
 
 
-def create_server(host="127.0.0.1", port=8000, db_path=None, quiet=False, secure_cookies=False):
+def create_server(host="127.0.0.1", port=8000, db_path=None, quiet=False, secure_cookies=False,
+                  claude_client_factory=None):
     handler = partial(AppHandler, directory=str(STATIC_DIR))
     server = ThreadingHTTPServer((host, port), handler)
     server.db = Database(db_path) if db_path else Database()
     server.auth = Auth(server.db)
+    # Tests pass a stand-in Claude client; normally the anthropic SDK is used.
+    server.asker = (Asker(server.db, claude_client_factory) if claude_client_factory
+                    else Asker(server.db))
     server.quiet = quiet                    # True turns off the per-request log lines
     server.secure_cookies = secure_cookies  # True when served over HTTPS
     return server

@@ -449,3 +449,93 @@ body:not([data-role="admin"]) .requires-admin { display: none !important; }
 @media (max-width: 860px) {
   .sidebar-footer { width: 100%; justify-content: space-between; align-items: center; }
 }
+
+/* ---------------------------------------------------------------- shared bits */
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+label.inline { flex-direction: row; align-items: center; gap: 0.5rem; }
+.steps { margin: 0.5rem 0 0; padding-left: 1.2rem; line-height: 1.9; }
+.tiles-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tiles-2 .tile { box-shadow: none; background: var(--surface-2); }
+.delta-up { color: var(--critical-text); }
+.delta-down { color: var(--good-text); }
+
+/* ---------------------------------------------------------------- ask your data */
+
+.ask-form { display: flex; gap: 0.6rem; align-items: stretch; margin-bottom: 0.8rem; }
+.ask-form textarea { flex: 1; font-size: 1.02rem; resize: none; }
+.ask-form button { padding: 0 1.4rem; font-size: 1rem; }
+.chips .chip.plain { font-family: var(--font); }
+#page-ask > .card, #ask-output > .card { margin-bottom: 1rem; }
+.ask-answer .answer-text { font-size: 1.12rem; line-height: 1.55; margin: 0.2rem 0 0.9rem; white-space: pre-wrap; }
+.ask-answer .question { color: var(--text-secondary); font-size: 0.88rem; margin: 0; }
+.ask-answer pre { margin: 0.4rem 0; }
+.ask-answer details { margin-top: 0.9rem; }
+.ask-answer details summary { cursor: pointer; color: var(--text-secondary); font-size: 0.88rem; }
+.ask-step { border-left: 3px solid var(--border); padding-left: 0.7rem; margin: 0.6rem 0; }
+.ask-step.error { border-left-color: var(--critical); }
+.thinking { display: flex; align-items: center; gap: 0.6rem; color: var(--text-secondary); }
+.spinner {
+  width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+/* ---------------------------------------------------------------- org chart */
+
+.org ul { list-style: none; margin: 0; padding-left: 1.6rem; position: relative; }
+.org > ul { padding-left: 0; }
+.org li { position: relative; padding: 0.3rem 0; }
+.org ul ul li::before {           /* elbow connector from the manager's line */
+  content: ""; position: absolute; left: -1rem; top: 0; width: 0.9rem; height: 1.45rem;
+  border-left: 2px solid var(--border); border-bottom: 2px solid var(--border); border-bottom-left-radius: 6px;
+}
+.org ul ul li:not(:last-child)::after {
+  content: ""; position: absolute; left: -1rem; top: 1.45rem; bottom: 0; border-left: 2px solid var(--border);
+}
+.org details > summary { list-style: none; cursor: pointer; }
+.org details > summary::-webkit-details-marker { display: none; }
+.org-node {
+  display: inline-flex; align-items: center; gap: 0.7rem; padding: 0.45rem 0.75rem;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 9px; max-width: 100%;
+}
+.org-node:hover { border-color: var(--accent); }
+.org-node .avatar { width: 30px; height: 30px; font-size: 0.75rem; }
+.org-node .who { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+.org-node .who span { color: var(--text-secondary); font-size: 0.82rem; }
+.org-node .team { font-size: 0.78rem; color: var(--text-secondary); text-align: right; line-height: 1.3; white-space: nowrap; }
+.org-node .toggle { width: 1rem; color: var(--text-secondary); font-size: 0.8rem; }
+.org details[open] > summary .toggle::before { content: "▾"; }
+.org details:not([open]) > summary .toggle::before { content: "▸"; }
+.org-dept { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 0.35rem; }
+
+/* ---------------------------------------------------------------- salary bands */
+
+.bands { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.6rem; }
+.band-row { display: grid; grid-template-columns: minmax(110px, 22%) 1fr minmax(84px, auto); gap: 0.8rem; align-items: center; min-height: 2.3rem; }
+.band-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9rem; }
+.band-name small { color: var(--text-secondary); }
+.band-track { position: relative; height: 26px; }
+.band-track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--grid); }
+.band-range { position: absolute; top: 10px; height: 6px; background: var(--accent-soft); border-radius: 3px; }
+.band-iqr { position: absolute; top: 6px; height: 14px; background: color-mix(in srgb, var(--series-1) 35%, transparent); border-radius: 3px; }
+.band-median { position: absolute; top: 2px; height: 22px; width: 2px; margin-left: -1px; background: var(--text-primary); }
+.band-dot {
+  position: absolute; top: 8px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%;
+  background: var(--series-1); border: 2px solid var(--surface-1); cursor: default;
+}
+.band-dot.below, .band-dot.above { background: var(--series-2); }
+.band-median-label { font-size: 0.85rem; text-align: right; font-variant-numeric: tabular-nums; }
+.band-axis { display: grid; grid-template-columns: minmax(110px, 22%) 1fr minmax(84px, auto); gap: 0.8rem; font-size: 0.75rem; color: var(--text-secondary); }
+.band-axis .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- planner */
+
+.plan-table input { width: 4.2rem; text-align: right; padding: 0.25rem 0.4rem; }
+.plan-table input[name="salary"] { width: 6rem; }
+.plan-table td { padding: 0.35rem 0.5rem; }
+.plan-note { padding: 0.6rem 0.8rem; border-radius: 8px; margin-bottom: 0.8rem; font-size: 0.92rem; background: var(--surface-2); }
+.plan-note.good { border-left: 4px solid var(--good); }
+.plan-note.bad { border-left: 4px solid var(--critical); }

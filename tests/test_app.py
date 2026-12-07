@@ -4,15 +4,17 @@ Run with:  python3 -m unittest discover -s tests -v
 """
 
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import app
-from backend import auth, datalab, experimentium, mathopea, techenhance
+from backend import ask, auth, datalab, experimentium, mathopea, people, techenhance
 from backend.db import Database, NotFound, ValidationError
 
 NEW_EMPLOYEE = {
@@ -215,7 +217,8 @@ class ServerTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.server = app.create_server("127.0.0.1", 0, Path(cls.tmp.name) / "api.db", quiet=True)
+        cls.server = app.create_server("127.0.0.1", 0, Path(cls.tmp.name) / "api.db", quiet=True,
+                                       claude_client_factory=getattr(cls, "claude_factory", None))
         cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -420,3 +423,319 @@ class AuthUnitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------- people analytics
+
+def by_email(db, email):
+    return next(e for e in db.all_employees() if e["email"] == email)
+
+
+class PeopleTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self.tmp.name) / "people.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_sample_org_chart(self):
+        org = people.org_chart(self.db.all_employees())
+        self.assertEqual(len(org["tree"]), 1)
+        top = org["tree"][0]
+        self.assertEqual(top["name"], "Aditya Kulkarni")
+        self.assertEqual(top["team_size"], 13)
+        self.assertEqual(top["direct_reports"], 4)
+        self.assertEqual(org["summary"], {"people": 14, "managers": 5, "avg_span": 2.6,
+                                          "max_span": 5, "levels": 3})
+        payroll = sum(e["salary"] for e in self.db.all_employees())
+        self.assertEqual(top["team_payroll"] + top["salary"], payroll)
+
+    def test_manager_name_is_listed(self):
+        aarav = self.db.get_employee(by_email(self.db, "aarav.sharma@example.com")["id"])
+        self.assertEqual(aarav["manager_name"], "Vikram Singh")
+
+    def test_manager_rules(self):
+        top = by_email(self.db, "aditya.kulkarni@example.com")
+        aarav = by_email(self.db, "aarav.sharma@example.com")
+        with self.assertRaisesRegex(ValidationError, "own manager"):
+            self.db.update_employee(top["id"], {**top, "manager_id": top["id"]})
+        with self.assertRaisesRegex(ValidationError, "loop"):
+            self.db.update_employee(top["id"], {**top, "manager_id": aarav["id"]})
+        with self.assertRaisesRegex(ValidationError, "does not exist"):
+            self.db.create_employee({**NEW_EMPLOYEE, "manager_id": 9999})
+        with self.assertRaises(ValidationError):
+            self.db.create_employee({**NEW_EMPLOYEE, "manager_id": "boss"})
+        new = self.db.create_employee({**NEW_EMPLOYEE, "manager_id": str(aarav["id"])})
+        self.assertEqual(new["manager_id"], aarav["id"])
+        self.assertEqual(new["manager_name"], "Aarav Sharma")
+
+    def test_deleting_a_manager_moves_reports_up(self):
+        vikram = by_email(self.db, "vikram.singh@example.com")
+        self.db.delete_employee(vikram["id"])
+        aarav = by_email(self.db, "aarav.sharma@example.com")
+        self.assertEqual(aarav["manager_id"], vikram["manager_id"])
+        self.assertEqual(len(people.org_chart(self.db.all_employees())["tree"]), 1)
+
+    def test_old_database_gets_manager_column(self):
+        path = Path(self.tmp.name) / "old.db"
+        conn = sqlite3.connect(path)
+        conn.executescript("""
+            CREATE TABLE employees (id INTEGER PRIMARY KEY AUTOINCREMENT, first_name TEXT NOT NULL,
+              last_name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, department TEXT NOT NULL,
+              role TEXT NOT NULL, salary REAL NOT NULL, hire_date TEXT NOT NULL,
+              project TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            INSERT INTO employees (first_name, last_name, email, department, role, salary, hire_date)
+              VALUES ('Aditya', 'Kulkarni', 'aditya.kulkarni@example.com', 'Ops', 'PM', 1, '2020-01-01'),
+                     ('Sara', 'Khan', 'sara.khan@example.com', 'Content', 'KM', 1, '2020-01-01'),
+                     ('Own', 'Person', 'own@example.com', 'Content', 'KM', 1, '2020-01-01');
+        """)
+        conn.close()
+        db = Database(path)
+        self.assertEqual(by_email(db, "sara.khan@example.com")["manager_id"],
+                         by_email(db, "aditya.kulkarni@example.com")["id"])
+        self.assertIsNone(by_email(db, "own@example.com")["manager_id"])
+        self.assertEqual(db.list_employees()["total"], 3)  # no sample rows added
+
+    def test_loops_in_data_still_show_everyone(self):
+        rows = [{"id": 1, "first_name": "A", "last_name": "A", "role": "r", "department": "d",
+                 "salary": 1, "manager_id": 2},
+                {"id": 2, "first_name": "B", "last_name": "B", "role": "r", "department": "d",
+                 "salary": 1, "manager_id": 1}]
+        org = people.org_chart(rows)
+        names = [n["name"] for n in org["tree"]] + [r["name"] for n in org["tree"] for r in n["reports"]]
+        self.assertEqual(sorted(names), ["A A", "B B"])
+
+    def test_salary_bands(self):
+        bands = people.salary_bands(self.db.all_employees())
+        engineering = next(b for b in bands["bands"] if b["group"] == "Engineering")
+        self.assertEqual((engineering["min"], engineering["median"], engineering["max"]),
+                         (57000, 72000, 98000))
+        self.assertEqual((engineering["q1"], engineering["q3"]), (68000, 84000))
+        flagged = {f["name"]: f["flag"] for f in bands["flagged"]}
+        self.assertEqual(flagged["Vikram Singh"], "above")
+        self.assertEqual(flagged["Tara Joshi"], "below")
+        by_role = people.salary_bands(self.db.all_employees(), "role")
+        self.assertEqual(by_role["flagged"], [])  # groups of one are never flagged
+        with self.assertRaises(ValidationError):
+            people.salary_bands([], "salary; DROP")
+
+    def test_hiring_trends(self):
+        t = people.hiring_trends(self.db.all_employees(), today=people.date(2026, 1, 1))
+        self.assertEqual(t["years"][0], 2016)
+        self.assertEqual(t["years"][-1], 2026)
+        self.assertEqual(t["by_year"][-1]["headcount"], 14)
+        self.assertEqual(sum(y["hires"] for y in t["by_year"]), 14)
+        self.assertEqual(t["by_year"][0]["by_department"]["Operations"], 1)
+        self.assertEqual(people.hiring_trends([])["by_year"], [])
+
+    def test_plan_raise_hires_departures_and_budget(self):
+        staff = self.db.all_employees()
+        payroll = sum(e["salary"] for e in staff)
+        r = people.plan_headcount(staff, {"raise_pct": 10})
+        self.assertAlmostEqual(r["totals"]["new_payroll"], payroll * 1.1, places=2)
+        self.assertIsNone(r["budget"])
+
+        r = people.plan_headcount(staff, {
+            "raise_pct": 0, "budget": payroll + 100000,
+            "hires": {"Engineering": {"count": 2}, "Design": {"count": 1, "salary": 60000}},
+            "departures": {"Content": 1}})
+        eng = next(d for d in r["departments"] if d["department"] == "Engineering")
+        self.assertEqual(eng["hire_salary"], 72000)           # the department median
+        self.assertEqual(eng["new_headcount"], 7)
+        content = next(d for d in r["departments"] if d["department"] == "Content")
+        self.assertEqual(content["new_payroll"], 58500)       # one average salary leaves
+        self.assertEqual(r["totals"]["new_headcount"], 16)
+        self.assertEqual(r["totals"]["new_payroll"], payroll + 144000 + 60000 - 58500)
+        self.assertFalse(r["budget"]["within"])
+        self.assertEqual(r["budget"]["cuts_needed"], 1)
+
+        r = people.plan_headcount(staff, {"budget": payroll + 150000})
+        self.assertTrue(r["budget"]["within"])
+        self.assertEqual(r["budget"]["hires_that_fit"], int(150000 // (payroll / 14)))
+
+    def test_plan_rejects_bad_input(self):
+        staff = self.db.all_employees()
+        for scenario in [{"raise_pct": "lots"}, {"raise_pct": 500}, {"budget": -1},
+                         {"hires": {"Design": {"count": 1}}},          # new dept needs a salary
+                         {"hires": {"Engineering": {"count": -2}}}, {"hires": ["x"]},
+                         {"hires": {"": {"count": 1, "salary": 1}}}, "not an object"]:
+            with self.subTest(scenario=scenario), self.assertRaises(ValidationError):
+                people.plan_headcount(staff, scenario)
+
+
+# ---------------------------------------------------------------------- ask your data
+
+def tool_use(name, tool_input, block_id):
+    return SimpleNamespace(type="tool_use", name=name, input=tool_input, id=block_id)
+
+
+def reply(*blocks, stop_reason="tool_use", model=ask.MODEL, stop_details=None):
+    return SimpleNamespace(content=list(blocks), stop_reason=stop_reason, model=model,
+                           stop_details=stop_details)
+
+
+def answer(text, sql, chart_type="none", x="", y=""):
+    return tool_use("show_answer", {"answer": text, "sql": sql,
+                                    "chart": {"type": chart_type, "x": x, "y": y}}, "final")
+
+
+class FakeClaude:
+    """Stands in for anthropic.Anthropic(): plays back scripted replies."""
+
+    def __init__(self, replies=()):
+        self.replies = list(replies)
+        self.requests = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
+
+    def create(self, **kwargs):
+        self.requests.append({**kwargs, "messages": list(kwargs["messages"])})
+        if not self.replies:
+            raise AssertionError("Claude was called more times than scripted")
+        return self.replies.pop(0)
+
+
+class AskTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self.tmp.name) / "ask.db")
+        self.claude = FakeClaude()
+        self.asker = ask.Asker(self.db, lambda: self.claude)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_question_is_answered_from_the_database(self):
+        sql = ("SELECT department, ROUND(AVG(salary)) AS avg_salary FROM employees"
+               " GROUP BY department ORDER BY avg_salary DESC")
+        self.claude.replies = [
+            reply(SimpleNamespace(type="text", text="Let me look."),
+                  tool_use("run_sql", {"sql": sql}, "t1")),
+            reply(answer("Operations pays most.", sql, "bar", "department", "avg_salary")),
+        ]
+        r = self.asker.ask("Which department pays most?", user_id=1)
+        self.assertEqual(r["answer"], "Operations pays most.")
+        self.assertEqual(r["result"]["rows"][0], ["Operations", 85000.0])
+        self.assertEqual(r["chart"], {"type": "bar", "x": "department", "y": "avg_salary"})
+        self.assertEqual(r["steps"], [{"sql": sql, "rows": 5, "error": ""}])
+
+        first, second = self.claude.requests
+        self.assertEqual(first["model"], "claude-opus-5-5")
+        self.assertEqual(first["fallbacks"], "default")
+        self.assertIn("server-side-fallback-2026-07-01", first["betas"])
+        self.assertTrue(all(t["strict"] for t in first["tools"]))
+        self.assertIn("employees(", first["system"])
+        self.assertNotIn("users(", first["system"])         # private tables are not described
+        result_turn = second["messages"][-1]["content"][0]
+        self.assertEqual(result_turn["tool_use_id"], "t1")
+        self.assertFalse(result_turn["is_error"])
+        self.assertIn("Operations", result_turn["content"])
+
+    def test_sql_errors_and_private_tables_go_back_to_claude(self):
+        self.claude.replies = [
+            reply(tool_use("run_sql", {"sql": "SELECT password_hash FROM users"}, "t1"),
+                  tool_use("run_sql", {"sql": "DELETE FROM employees"}, "t2")),
+            reply(answer("I can't see that.", "")),
+        ]
+        r = self.asker.ask("Show passwords", user_id=1)
+        results = self.claude.requests[1]["messages"][-1]["content"]
+        self.assertEqual([x["is_error"] for x in results], [True, True])
+        self.assertIsNone(r["result"])
+        self.assertTrue(all(step["error"] for step in r["steps"]))
+        self.assertEqual(self.db.list_employees()["total"], 14)
+
+    def test_bad_chart_columns_are_dropped(self):
+        sql = "SELECT first_name, role FROM employees"
+        self.claude.replies = [reply(answer("Names.", sql, "bar", "first_name", "role"))]
+        self.assertIsNone(self.asker.ask("Names?", user_id=1)["chart"])
+        self.claude.replies = [reply(answer("Names.", sql, "bar", "nope", "role"))]
+        self.assertIsNone(self.asker.ask("Names?", user_id=1)["chart"])
+
+    def test_plain_text_reply_and_refusal(self):
+        self.claude.replies = [reply(SimpleNamespace(type="text", text="Hello."), stop_reason="end_turn")]
+        self.assertEqual(self.asker.ask("Hi", user_id=1)["answer"], "Hello.")
+        self.claude.replies = [reply(stop_reason="refusal",
+                                     stop_details=SimpleNamespace(category="cyber", explanation="Nope."))]
+        with self.assertRaisesRegex(ask.AskError, "declined"):
+            self.asker.ask("Something odd", user_id=1)
+
+    def test_too_many_steps(self):
+        self.claude.replies = [reply(tool_use("run_sql", {"sql": "SELECT 1"}, f"t{i}"))
+                               for i in range(ask.MAX_STEPS)]
+        with self.assertRaisesRegex(ask.AskError, "too many steps"):
+            self.asker.ask("Loop forever", user_id=1)
+
+    def test_input_checks_and_rate_limit(self):
+        with self.assertRaises(ValidationError):
+            self.asker.ask("   ", user_id=1)
+        with self.assertRaises(ValidationError):
+            self.asker.ask("x" * 501, user_id=1)
+        self.claude.replies = [reply(answer("ok", "")) for _ in range(ask.ASKS_PER_HOUR)]
+        for _ in range(ask.ASKS_PER_HOUR):
+            self.asker.ask("q", user_id=7)
+        with self.assertRaises(ask.RateLimited):
+            self.asker.ask("q", user_id=7)
+
+    def test_unavailable_without_sdk_or_credentials(self):
+        def missing():
+            raise ask.AskUnavailable("not installed")
+        asker = ask.Asker(self.db, missing)
+        self.assertFalse(asker.status()["available"])
+        with self.assertRaises(ask.AskUnavailable):
+            asker.ask("q", user_id=1)
+        self.assertTrue(self.asker.status()["available"])
+
+
+class PeopleAndAskApiTests(ServerTestCase):
+    claude = FakeClaude()
+    claude_factory = staticmethod(lambda: PeopleAndAskApiTests.claude)
+
+    def test_people_endpoints(self):
+        for path in ["/api/people/org", "/api/people/bands?group_by=project",
+                     "/api/people/trends", "/api/employees/names"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.admin.call(path)[0], 200)
+        self.assertEqual(self.admin.call("/api/people/bands?group_by=x")[0], 400)
+        status, plan = self.admin.call("/api/people/plan", "POST", {"raise_pct": 5, "budget": 2000000})
+        self.assertEqual(status, 200)
+        self.assertTrue(plan["budget"]["within"])
+        self.assertEqual(self.admin.call("/api/people/plan", "POST", {"raise_pct": "x"})[0], 400)
+
+    def test_manager_loop_is_rejected_by_api(self):
+        status, staff = self.admin.call("/api/employees?limit=100")
+        top = next(e for e in staff["items"] if e["manager_id"] is None)
+        report = next(e for e in staff["items"] if e["manager_id"] == top["id"])
+        status, data = self.admin.call(f"/api/employees/{top['id']}", "PUT",
+                                       {**top, "manager_id": report["id"]})
+        self.assertEqual(status, 400)
+        self.assertIn("loop", data["error"])
+
+    def test_viewer_can_ask_and_it_is_logged(self):
+        viewer, _ = self.new_user("asker", "viewer")
+        self.assertTrue(viewer.call("/api/ask/status")[1]["available"])
+        self.claude.replies = [reply(answer("There are 14.", "SELECT COUNT(*) AS n FROM employees"))]
+        status, data = viewer.call("/api/ask", "POST", {"question": "How many employees?"})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["result"]["rows"], [[14]])
+        status, log = self.admin.call("/api/activity")
+        self.assertTrue(any(item["action"] == "Asked Claude" for item in log["items"]))
+        self.claude.replies = [reply(stop_reason="refusal")]
+        self.assertEqual(viewer.call("/api/ask", "POST", {"question": "x"})[0], 502)
+        self.assertEqual(Client(self.base).call("/api/ask", "POST", {"question": "x"})[0], 401)
+
+
+class AskUnavailableApiTests(ServerTestCase):
+    def test_ask_explains_setup_when_sdk_is_missing(self):
+        try:
+            import anthropic  # noqa: F401
+            self.skipTest("the anthropic package is installed here")
+        except ImportError:
+            pass
+        status, data = self.admin.call("/api/ask/status")
+        self.assertFalse(data["available"])
+        self.assertIn("not installed", data["reason"])
+        self.assertIn("pip install anthropic", data["help"])
+        status, data = self.admin.call("/api/ask", "POST", {"question": "How many?"})
+        self.assertEqual(status, 503)
+        self.assertTrue(data["setup"])
+        self.assertIn("ant auth login", data["error"])

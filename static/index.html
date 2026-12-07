@@ -46,9 +46,11 @@
     <div class="brand">MFRP <span>Web Lab · Python + SQL + JS</span></div>
     <nav class="nav" aria-label="Main">
       <a href="#dashboard" data-page="dashboard"><span class="icon" aria-hidden="true">🏠</span><span class="label">Dashboard</span></a>
+      <a href="#ask" data-page="ask"><span class="icon" aria-hidden="true">✨</span><span class="label">Ask your data</span></a>
       <a href="#mathopea" data-page="mathopea"><span class="icon" aria-hidden="true">∑</span><span class="label">BDAI Mathopea</span></a>
       <a href="#experimentium" data-page="experimentium"><span class="icon" aria-hidden="true">🧪</span><span class="label">Experimentium</span></a>
       <a href="#databell" data-page="databell"><span class="icon" aria-hidden="true">🗄️</span><span class="label">DatabellSoftwareLabs</span></a>
+      <a href="#people" data-page="people"><span class="icon" aria-hidden="true">👥</span><span class="label">People analytics</span></a>
       <a href="#knowledge" data-page="knowledge"><span class="icon" aria-hidden="true">📚</span><span class="label">TechKnowledge</span></a>
       <a href="#enhance" data-page="enhance"><span class="icon" aria-hidden="true">🛠️</span><span class="label">TechEnhance</span></a>
       <a href="#admin" data-page="admin" class="requires-admin"><span class="icon" aria-hidden="true">🛡️</span><span class="label">Admin</span></a>
@@ -92,6 +94,38 @@
           <ul class="timeline" id="dash-activity"></ul>
           <p class="muted small" id="dash-server"></p>
         </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ ASK YOUR DATA -->
+    <section id="page-ask" class="page" hidden>
+      <div class="page-header">
+        <h1>Ask your data</h1>
+        <p>Ask a question in plain English. Claude writes SQL, runs it read-only against the database, and answers with the numbers, a chart and the query it used.</p>
+      </div>
+      <div class="card" id="ask-setup" hidden>
+        <h2>Turn on Ask your data</h2>
+        <p id="ask-setup-reason" class="muted"></p>
+        <ol class="steps">
+          <li>Install the Anthropic SDK: <code>pip install anthropic</code></li>
+          <li>Sign in: <code>ant auth login</code> (or set the <code>ANTHROPIC_API_KEY</code> environment variable)</li>
+          <li>Restart the server: <code>python3 app.py</code></li>
+        </ol>
+      </div>
+      <div class="card">
+        <form id="ask-form" class="ask-form">
+          <label class="sr-only" for="ask-input">Your question</label>
+          <textarea id="ask-input" rows="2" maxlength="500" placeholder="e.g. Which department has the highest average salary?"></textarea>
+          <button class="primary" type="submit" id="ask-button">Ask</button>
+        </form>
+        <div class="chips" id="ask-examples"></div>
+        <p class="muted small">Your question and the rows Claude reads (which can include names and salaries) are sent to Anthropic.
+          Claude can only read data: the users and sessions tables are off limits, and nothing can be changed.</p>
+      </div>
+      <div id="ask-output"></div>
+      <div class="card" id="ask-history-card" hidden>
+        <h2>Earlier questions</h2>
+        <div class="chips" id="ask-history"></div>
       </div>
     </section>
 
@@ -279,6 +313,112 @@ ORDER BY avg_salary DESC;</textarea>
       </div>
     </section>
 
+    <!-- ============================================================ PEOPLE ANALYTICS -->
+    <section id="page-people" class="page" hidden>
+      <div class="page-header">
+        <h1>People analytics</h1>
+        <p>Who reports to whom, how pay compares, how the team has grown, and what next year's plan would cost.</p>
+      </div>
+      <div class="tabs" id="people-tabs">
+        <button type="button" data-tab="org" class="active">🌳 Org chart</button>
+        <button type="button" data-tab="bands">💰 Salary bands</button>
+        <button type="button" data-tab="trends">📈 Hiring trends</button>
+        <button type="button" data-tab="plan">🧮 What-if planner</button>
+      </div>
+
+      <div data-panel="org">
+        <div class="tiles" id="org-tiles"></div>
+        <div class="card">
+          <div class="card-header">
+            <h2>Reporting lines</h2>
+            <span>
+              <button type="button" class="small" id="org-expand">Expand all</button>
+              <button type="button" class="small" id="org-collapse">Collapse all</button>
+            </span>
+          </div>
+          <p class="muted small">Team size and payroll count everyone below a person. Change someone's manager with Edit on the
+            <a href="#databell">employee list</a>.</p>
+          <div id="org-tree" class="org"></div>
+        </div>
+      </div>
+
+      <div data-panel="bands" hidden>
+        <div class="card">
+          <div class="card-header">
+            <h2>Salary bands</h2>
+            <label class="inline">Group by
+              <select id="bands-group">
+                <option value="department">Department</option>
+                <option value="project">Project</option>
+                <option value="role">Role</option>
+              </select>
+            </label>
+          </div>
+          <p class="muted small">The bar runs from the lowest to the highest salary in each group; the darker box is the middle half
+            (25th–75th percentile) and the line is the median. Each dot is a person; orange dots are outside their band.</p>
+          <div id="bands-chart" class="bands"></div>
+        </div>
+        <div class="card" style="margin-top:1rem">
+          <h2>Outside the band</h2>
+          <p class="muted small" id="bands-flag-help"></p>
+          <div id="bands-flagged"></div>
+        </div>
+      </div>
+
+      <div data-panel="trends" hidden>
+        <div class="tiles" id="trend-tiles"></div>
+        <div class="grid grid-2">
+          <div class="card"><h2>Hires per year</h2><div id="trend-hires"></div></div>
+          <div class="card"><h2>Headcount over time</h2><div id="trend-headcount"></div></div>
+          <div class="card span-all">
+            <h2>Hires by department and year</h2>
+            <p class="muted small">Only current employees are stored, so these counts leave out anyone who has since left.</p>
+            <div class="table-wrap" id="trend-table"></div>
+          </div>
+        </div>
+      </div>
+
+      <div data-panel="plan" hidden>
+        <div class="grid grid-2 plan-grid">
+          <div class="card">
+            <h2>Scenario</h2>
+            <form id="plan-form" class="stack">
+              <label><span>Pay raise for everyone: <b id="plan-raise-label">3%</b></span>
+                <input type="range" id="plan-raise" min="0" max="20" step="0.5" value="3">
+              </label>
+              <label>Yearly payroll budget (optional)
+                <input type="number" id="plan-budget" min="0" step="1000" placeholder="e.g. 1,200,000">
+              </label>
+              <div class="table-wrap">
+                <table class="plan-table">
+                  <thead><tr><th>Department</th><th class="num">Now</th><th class="num">New hires</th>
+                    <th class="num">Salary each</th><th class="num">Leaving</th></tr></thead>
+                  <tbody id="plan-rows"></tbody>
+                </table>
+              </div>
+              <div class="input-with-button">
+                <input id="plan-new-dept" maxlength="60" placeholder="New department name">
+                <button type="button" id="plan-add-dept">+ Add</button>
+              </div>
+              <div class="row">
+                <button type="button" id="plan-reset">Reset</button>
+              </div>
+            </form>
+          </div>
+          <div class="card">
+            <h2>Result</h2>
+            <div class="tiles tiles-2" id="plan-tiles"></div>
+            <div id="plan-budget-note"></div>
+            <div id="plan-chart"></div>
+          </div>
+          <div class="card span-all">
+            <h2>By department</h2>
+            <div class="table-wrap" id="plan-result-table"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ============================================================ TECHKNOWLEDGE -->
     <section id="page-knowledge" class="page" hidden>
       <div class="page-header">
@@ -444,7 +584,8 @@ ORDER BY avg_salary DESC;</textarea>
     <label>Role <input name="role" required maxlength="80"></label>
     <label>Salary <input name="salary" type="number" min="0" step="0.01" required></label>
     <label>Hire date <input name="hire_date" type="date" required></label>
-    <label class="full">Project <select name="project" id="employee-project"><option value="">Unassigned</option></select></label>
+    <label>Project <select name="project" id="employee-project"><option value="">Unassigned</option></select></label>
+    <label>Manager <select name="manager_id" id="employee-manager"><option value="">No manager (top level)</option></select></label>
     <p class="form-error" id="employee-error" hidden></p>
     <div class="dialog-actions">
       <button type="button" data-close>Cancel</button>

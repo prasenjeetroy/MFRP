@@ -8,9 +8,11 @@ A full-stack web application that brings five projects together in one place:
 | Section | What it does | Built with |
 |---|---|---|
 | **Dashboard** | Overview of employees, projects and the latest articles | Python API + JavaScript |
+| **Ask your data** | Ask a question in plain English; Claude writes SQL, runs it read-only, and answers with the numbers, a chart and the query it used | Claude API + SQL |
 | **BDAI Mathopea** | Function plotter (roots, min/max, area), number explorer, harmonic numbers, primes, Fibonacci | Python |
 | **Experimentium** | Simulations: coin flips, dice totals, Monte Carlo π, random walks, with charts | Python + JavaScript |
-| **DatabellSoftwareLabs** | Employee database (add, edit, delete, search, sort, stats, CSV export), read-only SQL console, dataset analyser (statistics, correlation, best-fit line) | SQL (SQLite) + Python |
+| **DatabellSoftwareLabs** | Employee database (add, edit, delete, search, sort, stats, CSV export, who reports to whom), read-only SQL console, dataset analyser (statistics, correlation, best-fit line) | SQL (SQLite) + Python |
+| **People analytics** | Org chart with team sizes and payroll, salary bands with people outside their band flagged, hiring trends and tenure, and a what-if planner for raises, hires, leavers and budget | Python + JavaScript |
 | **TechKnowledge** | Knowledge base: write, tag, search and edit articles | SQL |
 | **TechEnhance** | Developer tools: text stats, case converter, JSON formatter, Base64, hashes, password generator | Python |
 
@@ -44,6 +46,44 @@ articles. Delete that file to start fresh (this also deletes all accounts). Opti
 python3 app.py --port 9000 --db /path/to/other.db
 ```
 
+### Turn on "Ask your data" (optional)
+
+Everything else works with the standard library alone. The **Ask your data** page also
+needs the Anthropic Python SDK and a Claude API sign-in:
+
+```bash
+pip install anthropic
+```
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY
+```
+
+Then restart `python3 app.py`. Until then, the page explains what's missing.
+
+If you use Claude Code and it warns that its own `/login` is expiring or has ended, run
+`/login` there before going on. Otherwise Claude Code can switch to this API sign-in
+without asking, which sends that conversation to your Claude Console organization and
+bills it there.
+
+How it works: the question goes to Claude (`claude-opus-5-5`) with two tools. `run_sql`
+runs a query through the same read-only path as the SQL console, and Claude can call it
+several times to explore. `show_answer` ends with a short answer, the query that backs
+it, and which columns to chart. The app runs that final query again itself, so the table
+and chart always show real database values. The page lists every query Claude ran, and
+can open the final one in the SQL console.
+
+Things to know:
+
+- **Data leaves your computer.** The question, the table layout, and the rows Claude
+  reads (which can include names and salaries) are sent to Anthropic. The `users` and
+  `sessions` tables can't be read.
+- **Server-side fallback is on.** If Claude declines a request, the API retries it on
+  Anthropic's recommended fallback model in the same call (`fallbacks: "default"`); the
+  page shows which model answered.
+- Each person can ask 20 questions an hour; every question goes in the activity log.
+- Any signed-in role can ask, because the SQL console is open to every role too.
+
 ### Manage accounts from the command line
 
 If nobody can sign in (for example, the only admin forgot their password):
@@ -76,7 +116,9 @@ app.py                  Web server: serves the frontend and the JSON API under /
 manage.py               Command-line account tools (list, create, reset password)
 backend/
   auth.py               Accounts, password hashing, sessions, roles, activity log
-  db.py                 SQL tables, employee + article storage, safe read-only SQL console
+  db.py                 SQL tables, employee + article storage, managers, read-only SQL console
+  people.py             Org chart, salary bands, hiring trends, what-if planner
+  ask.py                "Ask your data": Claude tool-use loop over read-only SQL
   mathopea.py           Math tools and a safe formula evaluator for the plotter
   experimentium.py      Random experiments
   datalab.py            CSV statistics, correlation and linear regression
@@ -111,7 +153,10 @@ database or does the calculation, and sends back JSON that JavaScript shows on t
   at least one active admin.
 - **Headers:** a strict Content-Security-Policy, `X-Frame-Options: DENY` and `nosniff`.
 - The SQL console opens the database read-only, allows only `SELECT`, can't read the
-  `users` or `sessions` tables, and stops queries that run too long.
+  `users` or `sessions` tables, and stops queries that run too long. "Ask your data"
+  goes through the same guarded path, so Claude can't change or see more than a viewer.
+- A manager can't be the person themselves or someone who reports to them (no loops).
+  Deleting a manager moves their reports up to the next manager.
 - The server listens only on your own computer (`127.0.0.1`) by default. To let others
   reach it, put it behind HTTPS (for example a reverse proxy such as Caddy or nginx) and
   start it with `--host 0.0.0.0 --secure-cookies`. Without HTTPS, passwords would travel

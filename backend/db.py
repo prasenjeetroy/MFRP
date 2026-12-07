@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS employees (
     salary      REAL NOT NULL CHECK (salary >= 0),
     hire_date   TEXT NOT NULL,
     project     TEXT NOT NULL DEFAULT '',
-    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    manager_id  INTEGER REFERENCES employees(id)
 );
 
 CREATE TABLE IF NOT EXISTS articles (
@@ -60,6 +61,23 @@ SAMPLE_EMPLOYEES = [
     ("Tara", "Joshi", "tara.joshi@example.com", "Engineering", "QA Engineer", 57000, "2024-01-15", "TechEnhance"),
 ]
 
+# Who reports to whom in the sample data (employee email -> manager email).
+SAMPLE_MANAGERS = {
+    "vikram.singh@example.com": "aditya.kulkarni@example.com",
+    "kabir.mehta@example.com": "aditya.kulkarni@example.com",
+    "sara.khan@example.com": "aditya.kulkarni@example.com",
+    "rohan.das@example.com": "aditya.kulkarni@example.com",
+    "aarav.sharma@example.com": "vikram.singh@example.com",
+    "ananya.iyer@example.com": "vikram.singh@example.com",
+    "dev.banerjee@example.com": "vikram.singh@example.com",
+    "tara.joshi@example.com": "vikram.singh@example.com",
+    "arjun.reddy@example.com": "vikram.singh@example.com",
+    "priya.patel@example.com": "kabir.mehta@example.com",
+    "neha.roy@example.com": "kabir.mehta@example.com",
+    "meera.nair@example.com": "sara.khan@example.com",
+    "isha.gupta@example.com": "rohan.das@example.com",
+}
+
 SAMPLE_ARTICLES = [
     ("Getting started with SQL", "DatabellSoftwareLabs", "sql, databases, beginner",
      "SQL (Structured Query Language) is how we talk to relational databases.\n\n"
@@ -85,7 +103,7 @@ SAMPLE_ARTICLES = [
 ]
 
 EMPLOYEE_FIELDS = ["first_name", "last_name", "email", "department", "role",
-                   "salary", "hire_date", "project"]
+                   "salary", "hire_date", "project", "manager_id"]
 EMPLOYEE_SORTS = {"id", "first_name", "last_name", "email", "department",
                   "role", "salary", "hire_date", "project"}
 ARTICLE_CATEGORIES = PROJECTS + ["General"]
@@ -135,6 +153,14 @@ def validate_employee(data: dict) -> dict:
         clean["hire_date"] = date.fromisoformat(str(data.get("hire_date", ""))).isoformat()
     except ValueError:
         raise ValidationError("'hire_date' must be a date like 2024-01-31") from None
+    manager = data.get("manager_id")
+    if manager in (None, ""):
+        clean["manager_id"] = None
+    else:
+        try:
+            clean["manager_id"] = int(manager)
+        except (TypeError, ValueError):
+            raise ValidationError("'manager_id' must be an employee id") from None
     return clean
 
 
@@ -178,11 +204,24 @@ class Database:
         """Create tables, and fill them with sample rows if they are empty."""
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(employees)")}
+            # Databases made before the org chart existed get the new column,
+            # and the sample people get their sample managers.
+            add_managers = "manager_id" not in columns
+            if add_managers:
+                conn.execute("ALTER TABLE employees ADD COLUMN manager_id INTEGER"
+                             " REFERENCES employees(id)")
             if conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0] == 0:
                 conn.executemany(
                     "INSERT INTO employees (first_name, last_name, email, department,"
                     " role, salary, hire_date, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     SAMPLE_EMPLOYEES)
+                add_managers = True
+            if add_managers:
+                conn.executemany(
+                    "UPDATE employees SET manager_id ="
+                    " (SELECT id FROM employees WHERE email = ?) WHERE email = ?",
+                    [(boss, person) for person, boss in SAMPLE_MANAGERS.items()])
             if conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0] == 0:
                 conn.executemany(
                     "INSERT INTO articles (title, category, tags, body) VALUES (?, ?, ?, ?)",
@@ -215,19 +254,57 @@ class Database:
             rows = conn.execute(
                 f"SELECT * FROM employees {where_sql} ORDER BY {sort} {order}, id ASC"
                 " LIMIT ? OFFSET ?", params + [limit, offset]).fetchall()
-        return {"total": total, "items": [dict(r) for r in rows]}
+            items = self._with_manager_names(conn, rows)
+        return {"total": total, "items": items}
+
+    @staticmethod
+    def _with_manager_names(conn, rows):
+        names = {r["id"]: f"{r['first_name']} {r['last_name']}" for r in conn.execute(
+            "SELECT id, first_name, last_name FROM employees")}
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["manager_name"] = names.get(item.get("manager_id"), "")
+            items.append(item)
+        return items
 
     def get_employee(self, employee_id: int) -> dict:
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM employees WHERE id = ?", (employee_id,)).fetchone()
-        if row is None:
-            raise NotFound(f"Employee {employee_id} not found")
-        return dict(row)
+            if row is None:
+                raise NotFound(f"Employee {employee_id} not found")
+            return self._with_manager_names(conn, [row])[0]
+
+    def employee_names(self) -> list:
+        """Everyone's id and name, for choosing a manager."""
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, first_name || ' ' || last_name AS name, role FROM employees"
+                " ORDER BY first_name, last_name")]
+
+    @staticmethod
+    def _check_manager(conn, employee_id, manager_id):
+        """A manager must exist, and must not be the person or one of their reports."""
+        if manager_id is None:
+            return
+        if manager_id == employee_id:
+            raise ValidationError("Someone cannot be their own manager")
+        bosses = dict(conn.execute("SELECT id, manager_id FROM employees").fetchall())
+        if manager_id not in bosses:
+            raise ValidationError(f"Manager {manager_id} does not exist")
+        seen, current = set(), manager_id
+        while current is not None and current not in seen:
+            if current == employee_id:
+                raise ValidationError(
+                    "That manager reports to this person, which would make a loop")
+            seen.add(current)
+            current = bosses.get(current)
 
     def create_employee(self, data: dict) -> dict:
         clean = validate_employee(data)
         try:
             with self.connect() as conn:
+                self._check_manager(conn, None, clean["manager_id"])
                 cur = conn.execute(
                     f"INSERT INTO employees ({', '.join(EMPLOYEE_FIELDS)})"
                     f" VALUES ({', '.join('?' * len(EMPLOYEE_FIELDS))})",
@@ -242,6 +319,7 @@ class Database:
         clean = validate_employee(data)
         try:
             with self.connect() as conn:
+                self._check_manager(conn, employee_id, clean["manager_id"])
                 conn.execute(
                     f"UPDATE employees SET {', '.join(f + ' = ?' for f in EMPLOYEE_FIELDS)}"
                     " WHERE id = ?", [clean[f] for f in EMPLOYEE_FIELDS] + [employee_id])
@@ -251,9 +329,18 @@ class Database:
 
     def delete_employee(self, employee_id: int):
         with self.connect() as conn:
-            cur = conn.execute("DELETE FROM employees WHERE id = ?", (employee_id,))
-        if cur.rowcount == 0:
-            raise NotFound(f"Employee {employee_id} not found")
+            row = conn.execute("SELECT manager_id FROM employees WHERE id = ?",
+                               (employee_id,)).fetchone()
+            if row is None:
+                raise NotFound(f"Employee {employee_id} not found")
+            # Their reports move up to their manager rather than being left orphaned.
+            conn.execute("UPDATE employees SET manager_id = ? WHERE manager_id = ?",
+                         (row["manager_id"], employee_id))
+            conn.execute("DELETE FROM employees WHERE id = ?", (employee_id,))
+
+    def all_employees(self) -> list:
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM employees ORDER BY id")]
 
     def employee_stats(self) -> dict:
         with self.connect() as conn:
