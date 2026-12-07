@@ -1,0 +1,808 @@
+// =========================================================================
+// MFRP Web Lab - frontend logic.
+// Each page has a load function. They talk to the Python API with fetch().
+// =========================================================================
+
+import { renderChart, redrawCharts } from "./charts.js";
+
+// ------------------------------------------------------------------ helpers
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+async function api(path, { method = "GET", body } = {}) {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+
+/** Build an element. Text is always set with textContent, so user data can't inject HTML. */
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "style") node.style.cssText = value;
+    else node.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+let toastTimer;
+function toast(message, isError = false) {
+  const box = $("#toast");
+  box.textContent = `${isError ? "✕ Error: " : "✓ "}${message}`;
+  box.classList.toggle("error", isError);
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, isError ? 6000 : 3000);
+}
+
+/** Run an async action, disabling the button meanwhile and reporting errors. */
+async function busy(button, action) {
+  if (button) button.disabled = true;
+  try {
+    return await action();
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+const num = (value, digits = 4) =>
+  value === null || value === undefined ? "–"
+    : Number(value).toLocaleString(undefined, { maximumFractionDigits: digits });
+const money = (value) => num(value, 0);
+const percent = (value, digits = 1) => `${(value * 100).toFixed(digits)}%`;
+const debounce = (fn, ms = 250) => {
+  let timer;
+  return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
+};
+
+const fact = (label, value, wide = false) => el("div", { class: wide ? "fact wide" : "fact" },
+  el("div", { class: "label", text: label }), el("div", { class: "value", text: value }));
+const tile = (label, value, sub) => el("div", { class: "tile" },
+  el("div", { class: "label", text: label }), el("div", { class: "value", text: value }),
+  sub ? el("div", { class: "sub", text: sub }) : null);
+
+/** Horizontal bars in HTML, good for long category names. Every bar is labelled. */
+function hbars(container, items, format = num) {
+  const max = Math.max(...items.map((i) => i.value), 0) || 1;
+  container.replaceChildren(el("div", { class: "hbars" }, items.map((item) =>
+    el("div", { class: "hbar", title: `${item.label}: ${format(item.value)}` },
+      el("span", { class: "hbar-label", text: item.label }),
+      el("span", { class: "hbar-track" },
+        el("span", { class: "hbar-fill", style: `width:${(item.value / max) * 100}%` })),
+      el("span", { class: "hbar-value", text: format(item.value) })))));
+}
+
+function dataTable(columns, rows, numeric = []) {
+  return el("table", {},
+    el("thead", {}, el("tr", {}, columns.map((c, i) =>
+      el("th", { class: numeric[i] ? "num" : "", text: c })))),
+    el("tbody", {}, rows.map((row) => el("tr", {}, row.map((cell, i) =>
+      el("td", { class: numeric[i] ? "num" : "", text: cell === null ? "NULL" : cell }))))));
+}
+
+// ------------------------------------------------------------------ app state
+
+const PROJECT_INFO = {
+  "BDAI Mathopea": { icon: "∑", page: "mathopea", text: "Math tools: function plotting, number theory and sequences." },
+  Experimentium: { icon: "🧪", page: "experimentium", text: "Random experiments and simulations with live charts." },
+  DatabellSoftwareLabs: { icon: "🗄️", page: "databell", text: "Employee database, SQL console and dataset analysis." },
+  TechKnowledge: { icon: "📚", page: "knowledge", text: "A searchable knowledge base for the team." },
+  TechEnhance: { icon: "🛠️", page: "enhance", text: "Developer tools: text, JSON, Base64, hashes, passwords." },
+};
+const app = { projects: Object.keys(PROJECT_INFO), loaded: new Set() };
+
+// ------------------------------------------------------------------ navigation & theme
+
+const PAGES = {
+  dashboard: loadDashboard,
+  mathopea: initMathopea,
+  experimentium: initExperimentium,
+  databell: initDatabell,
+  knowledge: initKnowledge,
+  enhance: initEnhance,
+};
+
+function showPage() {
+  const name = location.hash.slice(1) in PAGES ? location.hash.slice(1) : "dashboard";
+  $$("dialog[open]").forEach((dialog) => dialog.close());
+  $$(".page").forEach((page) => { page.hidden = page.id !== `page-${name}`; });
+  $$(".nav a").forEach((link) => link.classList.toggle("active", link.dataset.page === name));
+  // The dashboard refreshes every visit; other pages set themselves up once.
+  if (name === "dashboard" || !app.loaded.has(name)) {
+    app.loaded.add(name);
+    Promise.resolve(PAGES[name]()).catch((error) => toast(error.message, true));
+  } else if (name === "knowledge") {
+    loadArticles();
+  }
+  requestAnimationFrame(redrawCharts); // charts on a hidden page had no width
+}
+
+function setupTheme() {
+  const button = $("#theme-toggle");
+  const label = () => { button.textContent = `Theme: ${localStorage.getItem("theme") || "auto"}`; };
+  button.addEventListener("click", () => {
+    const order = ["auto", "light", "dark"];
+    const next = order[(order.indexOf(localStorage.getItem("theme") || "auto") + 1) % order.length];
+    if (next === "auto") {
+      localStorage.removeItem("theme");
+      delete document.documentElement.dataset.theme;
+    } else {
+      localStorage.setItem("theme", next);
+      document.documentElement.dataset.theme = next;
+    }
+    label();
+    redrawCharts();
+  });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redrawCharts);
+  label();
+}
+
+// ================================================================== DASHBOARD
+
+async function loadDashboard() {
+  const data = await api("/api/overview");
+  app.projects = data.projects;
+  const e = data.employees;
+  $("#dash-tiles").replaceChildren(
+    tile("Employees", num(e.count), `${e.departments} departments`),
+    tile("Average salary", money(e.avg_salary), `${money(e.min_salary)} – ${money(e.max_salary)}`),
+    tile("Knowledge articles", num(data.articles), "in TechKnowledge"),
+    tile("Projects", num(data.projects.length), "all in one app"),
+  );
+
+  const team = Object.fromEntries(data.by_project.map((p) => [p.project, p.count]));
+  $("#dash-projects").replaceChildren(...data.projects.map((name) => {
+    const info = PROJECT_INFO[name] || { icon: "•", page: "dashboard", text: "" };
+    return el("a", { class: "card project-card", href: `#${info.page}` },
+      el("span", { class: "icon", "aria-hidden": "true", text: info.icon }),
+      el("h3", { text: name }),
+      el("span", { class: "muted small", text: info.text }),
+      el("span", { class: "meta", text: `${team[name] || 0} team members` }));
+  }));
+
+  hbars($("#dash-chart"), data.by_project.map((p) => ({ label: p.project, value: p.count })));
+
+  $("#dash-articles").replaceChildren(...(data.recent_articles.length
+    ? data.recent_articles.map((a) => el("p", {},
+      el("a", { href: "#knowledge", onclick: () => { kb.selected = a.id; }, text: a.title }),
+      el("br"), el("span", { class: "muted small", text: `${a.category} · ${a.updated_at.slice(0, 10)}` })))
+    : [el("p", { class: "muted", text: "No articles yet." })]));
+  $("#dash-server").textContent = `Server: Python ${data.server.python} · ${data.server.time.replace("T", " ")}`;
+}
+
+// ================================================================== BDAI MATHOPEA
+
+function initMathopea() {
+  const plotForm = $("#plot-form");
+  const examples = ["sin(x) * x", "x^3 - 4*x", "exp(-x^2 / 2)", "tan(x)", "1 / x", "sqrt(x)", "log(x)", "abs(sin(x)) * 3"];
+  $("#plot-examples").replaceChildren(...examples.map((expr) => el("button", {
+    type: "button", class: "chip", text: expr,
+    onclick: () => { plotForm.expr.value = expr; plotForm.requestSubmit(); },
+  })));
+
+  plotForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    busy(plotForm.querySelector("button"), async () => {
+      const result = await api("/api/math/plot", { method: "POST", body: {
+        expr: plotForm.expr.value, xmin: plotForm.xmin.value, xmax: plotForm.xmax.value, points: 600,
+      } });
+      renderChart($("#plot-chart"), {
+        type: "line", xLabel: "x", yLabel: "f(x)", height: 320,
+        ariaLabel: `Graph of f(x) = ${result.expr}`,
+        series: [{ name: `f(x) = ${result.expr}`, slot: 1, data: result.xs.map((x, i) => ({ x, y: result.ys[i] })) }],
+      });
+      const roots = result.roots.length
+        ? result.roots.slice(0, 8).map((r) => num(r, 4)).join(", ") + (result.roots.length > 8 ? " …" : "")
+        : "none in range";
+      $("#plot-facts").replaceChildren(
+        fact("Roots (f(x) = 0)", roots),
+        fact("Lowest point", result.min ? `f(${num(result.min[0], 3)}) = ${num(result.min[1])}` : "–"),
+        fact("Highest point", result.max ? `f(${num(result.max[0], 3)}) = ${num(result.max[1])}` : "–"),
+        fact("Signed area under curve", result.area === null ? "–" : num(result.area)),
+        fact("Undefined points", `${result.undefined_points} of ${result.xs.length}`),
+      );
+    });
+  });
+
+  const numberForm = $("#number-form");
+  numberForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    busy(numberForm.querySelector("button"), async () => {
+      const r = await api(`/api/math/number?n=${encodeURIComponent(numberForm.n.value)}`);
+      $("#number-facts").replaceChildren(
+        fact("Prime?", r.is_prime ? "Yes ✓" : "No"),
+        fact("Prime factors", formatFactors(r.prime_factors)),
+        fact("Number of divisors", num(r.divisor_count)),
+        fact("Divisors", r.divisors.join(", ") + (r.divisor_count > r.divisors.length ? " …" : ""), true),
+        fact("Perfect number?", r.is_perfect ? "Yes ✓" : "No"),
+        fact("Perfect square?", r.is_square ? "Yes ✓" : "No"),
+        fact("Digit sum", num(r.digit_sum)),
+        fact("Binary", r.binary),
+        fact("Hexadecimal", r.hex),
+        fact("Roman numerals", r.roman || "only up to 3999"),
+        fact("Collatz steps to 1", num(r.collatz_steps)),
+      );
+    });
+  });
+
+  const seqForm = $("#sequence-form");
+  seqForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    busy(seqForm.querySelector("button"), () => runSequence(seqForm.kind.value, seqForm.n.value));
+  });
+
+  plotForm.requestSubmit();
+  numberForm.requestSubmit();
+  seqForm.requestSubmit();
+}
+
+function formatFactors(factors) {
+  const sup = { 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹" };
+  const counts = new Map();
+  for (const f of factors) counts.set(f, (counts.get(f) || 0) + 1);
+  return [...counts].map(([p, k]) => (k > 1 ? p + String(k).replace(/\d/g, (d) => sup[d]) : String(p))).join(" × ");
+}
+
+async function runSequence(kind, n) {
+  const out = $("#sequence-result");
+  if (kind === "harmonic") {
+    const r = await api(`/api/math/harmonic?n=${encodeURIComponent(n)}`);
+    const exact = `${r.numerator}/${r.denominator}`;
+    const chart = el("div");
+    out.replaceChildren(
+      el("div", { class: "facts" },
+        fact(`H(${r.n})`, num(r.decimal, 10)),
+        fact("ln(n) + γ", num(r.approximation, 10)),
+        fact("Difference", num(r.decimal - r.approximation, 10)),
+        fact("Exact fraction", exact.length > 60
+          ? `${r.numerator.length}-digit numerator / ${r.denominator.length}-digit denominator` : exact, true)),
+      chart);
+    renderChart(chart, {
+      type: "line", xLabel: "n", yLabel: "Value",
+      series: [
+        { name: "H(n)", slot: 1, data: r.sequence.map((p) => ({ x: p.k, y: p.value })) },
+        { name: "ln(n) + γ", slot: 2, data: r.sequence.map((p) => ({ x: p.k, y: Math.log(p.k) + 0.5772156649015329 })) },
+      ],
+    });
+  } else if (kind === "primes") {
+    const r = await api(`/api/math/primes?limit=${encodeURIComponent(n)}`);
+    out.replaceChildren(
+      el("p", {}, `There are `, el("b", { text: num(r.count) }), ` primes up to ${num(Number(n))}.`,
+        r.count > r.primes.length ? ` Showing the last ${r.primes.length}.` : ""),
+      el("pre", { class: "output mono", text: r.primes.join(", ") }));
+  } else {
+    const r = await api(`/api/math/fibonacci?count=${encodeURIComponent(n)}`);
+    out.replaceChildren(el("pre", { class: "output mono",
+      text: r.sequence.map((v, i) => `F(${i}) = ${v}`).join("\n") }));
+  }
+}
+
+// ================================================================== EXPERIMENTIUM
+
+const EXPERIMENTS = {
+  coins: { trials: 2000, extra: { key: "p_heads", label: "Chance of heads (0–1)", value: 0.5, step: "0.01", min: 0, max: 1 },
+    help: "Flip a coin many times. The share of heads wanders at first, then settles near the true chance as the number of flips grows." },
+  dice: { trials: 5000, extra: { key: "dice", label: "Number of dice (1–10)", value: 2, step: "1", min: 1, max: 10 },
+    help: "Roll some dice and add them up. Compare what happened with the exact probabilities. More dice make a bell curve." },
+  pi: { trials: 5000, extra: null,
+    help: "Drop random points in a square. The share landing inside the quarter circle, times 4, gets close to π." },
+  walk: { trials: 1000, extra: { key: "walkers", label: "Walkers (1–3)", value: 3, step: "1", min: 1, max: 3 },
+    help: "Each walker steps +1 or −1 at random, like a coin flip. Typical distance from the start grows like √steps." },
+};
+let currentExperiment = "coins";
+
+function initExperimentium() {
+  const form = $("#experiment-form");
+  $$("#experiment-tabs button").forEach((button) => button.addEventListener("click", () => {
+    $$("#experiment-tabs button").forEach((b) => b.classList.toggle("active", b === button));
+    selectExperiment(button.dataset.exp);
+    form.requestSubmit();
+  }));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    busy(form.querySelector("button"), runExperiment);
+  });
+  selectExperiment("coins");
+  form.requestSubmit();
+}
+
+function selectExperiment(kind) {
+  currentExperiment = kind;
+  const config = EXPERIMENTS[kind];
+  const form = $("#experiment-form");
+  $("#experiment-help").textContent = config.help;
+  form.trials.value = config.trials;
+  form.trials.max = kind === "walk" ? 20000 : 200000;
+  $("#exp-extra-label").hidden = !config.extra;
+  if (config.extra) {
+    $("#exp-extra-text").textContent = config.extra.label;
+    Object.assign(form.extra, { value: config.extra.value, step: config.extra.step, min: config.extra.min, max: config.extra.max });
+  }
+}
+
+async function runExperiment() {
+  const form = $("#experiment-form");
+  const config = EXPERIMENTS[currentExperiment];
+  const body = { trials: Number(form.trials.value), seed: form.seed.value === "" ? null : Number(form.seed.value) };
+  if (config.extra) body[config.extra.key] = Number(form.extra.value);
+  const r = await api(`/api/experiments/${currentExperiment}`, { method: "POST", body });
+  const tiles = $("#experiment-tiles");
+  const chart = $("#experiment-chart");
+  const chart2 = $("#experiment-chart-2");
+  chart.style.maxWidth = "";
+  chart2.replaceChildren();
+
+  if (currentExperiment === "coins") {
+    tiles.replaceChildren(tile("Heads", num(r.heads)), tile("Tails", num(r.tails)),
+      tile("Share of heads", percent(r.proportion, 2), `expected ${percent(r.expected)}`),
+      tile("Longest streak", num(r.longest_streak), "same side in a row"));
+    renderChart(chart, { type: "line", xLabel: "Number of flips", yLabel: "Share of heads", formatY: (v) => percent(v, 0),
+      refLines: [{ y: r.expected, label: `expected ${percent(r.expected)}` }],
+      series: [{ name: "Share of heads", slot: 1, data: r.series }] });
+  } else if (currentExperiment === "dice") {
+    const top = r.bars.reduce((a, b) => (b.count > a.count ? b : a));
+    const error = r.bars.reduce((sum, b) => sum + Math.abs(b.observed - b.expected), 0) / 2;
+    tiles.replaceChildren(tile("Rolls", num(r.trials)), tile("Most common total", top.total, `${num(top.count)} times`),
+      tile("Difference from theory", percent(error, 2), "total variation distance"));
+    renderChart(chart, { type: "bar", xLabel: `Total of ${r.dice} dice`, yLabel: "Share of rolls", formatY: (v) => percent(v, 1),
+      series: [
+        { name: "Observed", slot: 1, kind: "bar", data: r.bars.map((b) => ({ x: b.total, y: b.observed })) },
+        { name: "Expected (exact)", slot: 2, kind: "line", data: r.bars.map((b) => ({ x: b.total, y: b.expected })) },
+      ] });
+  } else if (currentExperiment === "pi") {
+    tiles.replaceChildren(tile("Estimate of π", num(r.estimate, 6)), tile("Error", num(Math.abs(r.estimate - Math.PI), 6), "distance from real π"),
+      tile("Points inside", num(r.inside), `of ${num(r.trials)}`));
+    chart.style.maxWidth = "420px";
+    renderChart(chart, { type: "scatter", square: true, height: 380, xLabel: "x", yLabel: "y",
+      ariaLabel: "Random points inside and outside the quarter circle",
+      series: [
+        { name: "Inside the circle", slot: 1, data: r.sample.filter((p) => p[2]).map(([x, y]) => ({ x, y })) },
+        { name: "Outside", slot: 2, data: r.sample.filter((p) => !p[2]).map(([x, y]) => ({ x, y })) },
+      ] });
+    const caption = el("h3", { style: "margin-top:1rem", text: "Estimate as points are added" });
+    const box = el("div");
+    chart2.replaceChildren(caption, box);
+    renderChart(box, { type: "line", xLabel: "Number of points", yLabel: "Estimate of π",
+      refLines: [{ y: Math.PI, label: "π = 3.14159…" }],
+      series: [{ name: "Estimate", slot: 1, data: r.series }] });
+  } else {
+    tiles.replaceChildren(...r.paths.map((p, i) => tile(`Walker ${i + 1} ends at`, num(p.final))),
+      tile("Typical distance", `≈ ${num(r.expected_distance, 1)}`, "for this many steps"));
+    renderChart(chart, { type: "line", xLabel: "Step", yLabel: "Position",
+      refLines: [{ y: 0, label: "start" }],
+      series: r.paths.map((p, i) => ({ name: `Walker ${i + 1}`, slot: i + 1, data: p.series })) });
+  }
+}
+
+// ================================================================== DATABELLSOFTWARELABS
+
+const EMP_COLUMNS = [
+  ["id", "ID", true], ["first_name", "Name"], ["department", "Department"], ["role", "Role"], ["salary", "Salary", true], ["hire_date", "Hired"], ["project", "Project"],
+];
+const emp = { search: "", department: "", project: "", sort: "id", order: "asc", offset: 0, limit: 10, total: 0, editing: null };
+
+function initDatabell() {
+  $$("#databell-tabs button").forEach((button) => button.addEventListener("click", () => {
+    $$("#databell-tabs button").forEach((b) => b.classList.toggle("active", b === button));
+    $$("#page-databell [data-panel]").forEach((panel) => { panel.hidden = panel.dataset.panel !== button.dataset.tab; });
+    redrawCharts();
+  }));
+
+  // Employees
+  $("#emp-project").append(...app.projects.map((p) => el("option", { value: p, text: p })));
+  $("#employee-project").append(...app.projects.map((p) => el("option", { value: p, text: p })));
+  $("#emp-search").addEventListener("input", debounce((e) => { emp.search = e.target.value; emp.offset = 0; loadEmployees(); }));
+  $("#emp-department").addEventListener("change", (e) => { emp.department = e.target.value; emp.offset = 0; loadEmployees(); });
+  $("#emp-project").addEventListener("change", (e) => { emp.project = e.target.value; emp.offset = 0; loadEmployees(); });
+  $("#emp-prev").addEventListener("click", () => { emp.offset = Math.max(0, emp.offset - emp.limit); loadEmployees(); });
+  $("#emp-next").addEventListener("click", () => { emp.offset += emp.limit; loadEmployees(); });
+  $("#emp-add").addEventListener("click", () => openEmployeeDialog(null));
+  setupDialog("#employee-dialog");
+  $("#employee-form").addEventListener("submit", saveEmployee);
+
+  // SQL console
+  const examples = {
+    "All employees": "SELECT * FROM employees LIMIT 20;",
+    "Top 5 salaries": "SELECT first_name || ' ' || last_name AS name, role, salary\nFROM employees\nORDER BY salary DESC\nLIMIT 5;",
+    "Hires per year": "SELECT substr(hire_date, 1, 4) AS year, COUNT(*) AS hires\nFROM employees\nGROUP BY year\nORDER BY year;",
+    "Team per project": "SELECT project, COUNT(*) AS people, ROUND(AVG(salary)) AS avg_salary\nFROM employees\nGROUP BY project\nORDER BY people DESC;",
+    "Articles": "SELECT id, title, category, tags FROM articles ORDER BY id;",
+  };
+  $("#sql-examples").replaceChildren(...Object.entries(examples).map(([label, sql]) => el("button", {
+    type: "button", class: "chip", text: label, onclick: () => { $("#sql-input").value = sql; runSql(); },
+  })));
+  $("#sql-run").addEventListener("click", runSql);
+  $("#sql-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runSql(); });
+
+  // Data sets
+  $("#ds-load").addEventListener("click", loadSampleDataset);
+  $("#ds-analyse").addEventListener("click", () => analyseDataset());
+  $("#ds-x").addEventListener("change", () => analyseDataset(true));
+  $("#ds-y").addEventListener("change", () => analyseDataset(true));
+
+  return Promise.all([loadEmployees(), loadEmployeeStats(), loadSchema(), loadDatasetList()]);
+}
+
+async function loadEmployees() {
+  const params = new URLSearchParams({ search: emp.search, department: emp.department, project: emp.project,
+    sort: emp.sort, order: emp.order, limit: emp.limit, offset: emp.offset });
+  const data = await api(`/api/employees?${params}`);
+  emp.total = data.total;
+
+  $("#emp-head").replaceChildren(...EMP_COLUMNS.map(([key, label, numeric]) => {
+    const arrow = emp.sort === key ? (emp.order === "asc" ? " ▲" : " ▼") : "";
+    return el("th", { class: `sortable${numeric ? " num" : ""}`, text: label + arrow, title: `Sort by ${label}`,
+      onclick: () => {
+        emp.order = emp.sort === key && emp.order === "asc" ? "desc" : "asc";
+        emp.sort = key;
+        loadEmployees();
+      } });
+  }), el("th", { text: "Actions" }));
+
+  $("#emp-body").replaceChildren(...(data.items.length ? data.items.map((e) => el("tr", {},
+    EMP_COLUMNS.map(([key, , numeric]) => key === "first_name"
+      ? el("td", {}, el("b", { text: `${e.first_name} ${e.last_name}` }), el("br"),
+        el("span", { class: "muted small", text: e.email }))
+      : el("td", { class: numeric ? "num" : "", text: key === "salary" ? money(e[key]) : e[key] || "–" })),
+    el("td", { class: "actions" },
+      el("button", { type: "button", class: "small", text: "Edit", onclick: () => openEmployeeDialog(e) }),
+      el("button", { type: "button", class: "small danger", text: "Delete", onclick: () => deleteEmployee(e) }))))
+    : [el("tr", {}, el("td", { colspan: EMP_COLUMNS.length + 1, class: "muted", text: "No employees match." }))]));
+
+  const first = data.total ? emp.offset + 1 : 0;
+  $("#emp-count").textContent = `Showing ${first}–${emp.offset + data.items.length} of ${data.total}`;
+  $("#emp-prev").disabled = emp.offset === 0;
+  $("#emp-next").disabled = emp.offset + emp.limit >= data.total;
+}
+
+async function loadEmployeeStats() {
+  const s = await api("/api/employees/stats");
+  const sum = s.summary;
+  $("#employee-tiles").replaceChildren(
+    tile("Employees", num(sum.count)), tile("Departments", num(sum.departments)),
+    tile("Average salary", money(sum.avg_salary)),
+    tile("Salary range", sum.count ? `${money(sum.min_salary)} – ${money(sum.max_salary)}` : "–"));
+  const select = $("#emp-department");
+  const current = select.value;
+  select.replaceChildren(el("option", { value: "", text: "All" }),
+    ...s.departments.map((d) => el("option", { value: d, text: d })));
+  select.value = s.departments.includes(current) ? current : "";
+  $("#department-options").replaceChildren(...s.departments.map((d) => el("option", { value: d })));
+  hbars($("#emp-dept-chart"), s.by_department.map((d) => ({ label: d.department, value: d.count })));
+  hbars($("#emp-salary-chart"), [...s.by_department].sort((a, b) => b.avg_salary - a.avg_salary)
+    .map((d) => ({ label: d.department, value: d.avg_salary })), money);
+}
+
+function setupDialog(selector) {
+  const dialog = $(selector);
+  $$("[data-close]", dialog).forEach((b) => b.addEventListener("click", () => dialog.close()));
+}
+
+function openEmployeeDialog(employee) {
+  emp.editing = employee;
+  const form = $("#employee-form");
+  form.reset();
+  $("#employee-error").hidden = true;
+  $("#employee-dialog-title").textContent = employee ? `Edit ${employee.first_name} ${employee.last_name}` : "Add employee";
+  if (employee) {
+    for (const key of ["first_name", "last_name", "email", "department", "role", "salary", "hire_date", "project"]) {
+      form.elements[key].value = employee[key];
+    }
+  } else {
+    form.hire_date.value = new Date().toISOString().slice(0, 10);
+  }
+  $("#employee-dialog").showModal();
+}
+
+async function saveEmployee(event) {
+  event.preventDefault();
+  const form = event.target;
+  const body = Object.fromEntries(new FormData(form));
+  const errorBox = $("#employee-error");
+  try {
+    if (emp.editing) await api(`/api/employees/${emp.editing.id}`, { method: "PUT", body });
+    else await api("/api/employees", { method: "POST", body });
+    $("#employee-dialog").close();
+    toast(emp.editing ? "Employee updated" : "Employee added");
+    await Promise.all([loadEmployees(), loadEmployeeStats()]);
+  } catch (error) {
+    errorBox.textContent = error.message;
+    errorBox.hidden = false;
+  }
+}
+
+async function deleteEmployee(employee) {
+  if (!confirm(`Delete ${employee.first_name} ${employee.last_name}? This cannot be undone.`)) return;
+  await busy(null, async () => {
+    await api(`/api/employees/${employee.id}`, { method: "DELETE" });
+    toast("Employee deleted");
+    if (emp.offset >= emp.total - 1) emp.offset = Math.max(0, emp.offset - emp.limit);
+    await Promise.all([loadEmployees(), loadEmployeeStats()]);
+  });
+}
+
+async function runSql() {
+  const status = $("#sql-status");
+  const out = $("#sql-result");
+  await busy($("#sql-run"), async () => {
+    const started = performance.now();
+    try {
+      const r = await api("/api/sql", { method: "POST", body: { sql: $("#sql-input").value } });
+      const ms = Math.round(performance.now() - started);
+      status.textContent = `${r.rows.length} row${r.rows.length === 1 ? "" : "s"} in ${ms} ms${r.truncated ? " (only the first 500 are shown)" : ""}`;
+      const numeric = r.columns.map((_, i) => r.rows.length > 0 && r.rows.every((row) => row[i] === null || typeof row[i] === "number"));
+      out.replaceChildren(el("div", { class: "table-wrap", style: "margin-top:0.6rem" }, dataTable(r.columns, r.rows, numeric)));
+    } catch (error) {
+      status.textContent = "";
+      out.replaceChildren(el("p", { class: "badge bad", style: "margin-top:0.6rem", text: `✕ ${error.message}` }));
+    }
+  });
+}
+
+async function loadSchema() {
+  const { tables } = await api("/api/sql/tables");
+  $("#sql-schema").replaceChildren(...tables.map((t) => el("div", {},
+    el("h3", { class: "mono", text: t.table }),
+    el("div", { class: "table-wrap" }, dataTable(["Column", "Type"], t.columns.map((c) => [c.name, c.type]))))));
+}
+
+async function loadDatasetList() {
+  const { samples } = await api("/api/datasets");
+  $("#ds-sample").append(...samples.map((s) => el("option", { value: s.id, text: s.title })));
+  $("#ds-sample").value = samples[0].id;
+  await loadSampleDataset(); // start with an example so the panel is not empty
+}
+
+async function loadSampleDataset() {
+  const id = $("#ds-sample").value;
+  if (!id) { $("#ds-input").focus(); return; }
+  await busy($("#ds-load"), async () => {
+    const { csv } = await api(`/api/datasets/${id}`);
+    $("#ds-input").value = csv;
+    await analyseDataset();
+  });
+}
+
+async function analyseDataset(keepAxes = false) {
+  const status = $("#ds-status");
+  await busy($("#ds-analyse"), async () => {
+    const body = { csv: $("#ds-input").value };
+    if (keepAxes) { body.x = $("#ds-x").value; body.y = $("#ds-y").value; }
+    const r = await api("/api/datasets/analyse", { method: "POST", body });
+    status.textContent = `${num(r.rows)} rows · ${r.header.length} columns · ${r.numeric_columns.length} numeric`;
+    $("#ds-results").hidden = false;
+
+    const rows = r.columns.map((c) => c.type === "number"
+      ? [c.name, "number", c.count, c.missing, num(c.mean), num(c.median), num(c.stdev), num(c.min), num(c.max)]
+      : [c.name, "text", c.count, c.missing, `${c.unique} unique`, `most common: ${c.top[0] ? c.top[0].value : "–"}`, "", "", ""]);
+    $("#ds-columns").replaceChildren(dataTable(
+      ["Column", "Type", "Count", "Missing", "Mean", "Median", "Std dev", "Min", "Max"], rows,
+      [false, false, true, true, true, true, true, true, true]));
+
+    for (const id of ["#ds-x", "#ds-y"]) {
+      $(id).replaceChildren(...r.numeric_columns.map((c) => el("option", { value: c, text: c })));
+    }
+    const fit = r.regression;
+    if (fit) {
+      $("#ds-x").value = fit.x;
+      $("#ds-y").value = fit.y;
+      const sign = fit.intercept < 0 ? "−" : "+";
+      $("#ds-equation").replaceChildren(
+        el("b", { class: "mono", text: `${fit.y} = ${num(fit.slope)} × ${fit.x} ${sign} ${num(Math.abs(fit.intercept))}` }),
+        el("br"),
+        el("span", { class: "muted small", text: fit.r === null ? "" :
+          `r = ${num(fit.r, 3)} · R² = ${num(fit.r_squared, 3)} (the line explains ${percent(fit.r_squared, 0)} of the variation)` }));
+      renderChart($("#ds-chart"), { type: "scatter", xLabel: fit.x, yLabel: fit.y,
+        fit: { slope: fit.slope, intercept: fit.intercept, slot: 2, name: "Best-fit line" },
+        series: [{ name: "Rows", slot: 1, data: fit.points }] });
+    } else {
+      $("#ds-equation").textContent = "Needs at least two numeric columns.";
+      $("#ds-chart").replaceChildren();
+    }
+    renderCorrelation(r.correlation);
+  });
+}
+
+function renderCorrelation({ columns, matrix }) {
+  if (columns.length < 2) {
+    $("#ds-corr").replaceChildren(el("p", { class: "muted", style: "padding:0.6rem", text: "Needs at least two numeric columns." }));
+    return;
+  }
+  const style = getComputedStyle(document.documentElement);
+  const hex = (name) => style.getPropertyValue(name).trim();
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const mid = rgb(hex("--diverge-mid"));
+  const pos = rgb(hex("--diverge-pos"));
+  const neg = rgb(hex("--diverge-neg"));
+  const cellStyle = (r) => {
+    if (r === null) return "";
+    const end = r >= 0 ? pos : neg;
+    const t = Math.min(1, Math.abs(r));
+    const c = mid.map((m, i) => Math.round(m + (end[i] - m) * t));
+    const luminance = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+    return `background:rgb(${c.join(",")});color:${luminance > 0.55 ? "#191919" : "#ffffff"}`;
+  };
+  $("#ds-corr").replaceChildren(el("table", {},
+    el("thead", {}, el("tr", {}, el("th"), columns.map((c) => el("th", { class: "num", text: c })))),
+    el("tbody", {}, matrix.map((row, i) => el("tr", {}, el("th", { text: columns[i] }),
+      row.map((r, j) => el("td", { class: "num", style: cellStyle(r),
+        title: `${columns[i]} vs ${columns[j]}: ${r === null ? "not defined" : num(r, 3)}`,
+        text: r === null ? "–" : num(r, 2) })))))));
+}
+
+// ================================================================== TECHKNOWLEDGE
+
+const kb = { search: "", category: "", selected: null, items: [], editing: null };
+
+function initKnowledge() {
+  $("#kb-search").addEventListener("input", debounce((e) => { kb.search = e.target.value; loadArticles(); }));
+  $("#kb-category").addEventListener("change", (e) => { kb.category = e.target.value; loadArticles(); });
+  $("#kb-new").addEventListener("click", () => openArticleDialog(null));
+  setupDialog("#article-dialog");
+  $("#article-form").addEventListener("submit", saveArticle);
+  return loadArticles(true);
+}
+
+async function loadArticles(first = false) {
+  const params = new URLSearchParams({ search: kb.search, category: kb.category });
+  const data = await api(`/api/articles?${params}`);
+  kb.items = data.items;
+  if (first) {
+    $("#kb-category").append(...data.categories.map((c) => el("option", { value: c, text: c })));
+    $("#article-category").replaceChildren(...data.categories.map((c) => el("option", { value: c, text: c })));
+  }
+  if (!kb.items.some((a) => a.id === kb.selected)) kb.selected = kb.items[0] ? kb.items[0].id : null;
+  renderArticleList();
+  renderArticle();
+}
+
+function renderArticleList() {
+  $("#kb-list").replaceChildren(...(kb.items.length ? kb.items.map((a) => el("button", {
+    type: "button", class: `article-item${a.id === kb.selected ? " active" : ""}`,
+    onclick: () => { kb.selected = a.id; renderArticleList(); renderArticle(); },
+  }, el("span", { class: "title", text: a.title }),
+     el("span", { class: "meta", text: `${a.category} · ${a.updated_at.slice(0, 10)}` })))
+    : [el("p", { class: "muted", text: "No articles found." })]));
+}
+
+function renderArticle() {
+  const reader = $("#kb-reader");
+  const a = kb.items.find((item) => item.id === kb.selected);
+  if (!a) { reader.replaceChildren(el("p", { class: "muted", text: "Choose an article to read it." })); return; }
+  reader.replaceChildren(
+    el("div", { class: "card-header" },
+      el("h2", { text: a.title }),
+      el("span", {},
+        el("button", { type: "button", class: "small", text: "Edit", onclick: () => openArticleDialog(a) }), " ",
+        el("button", { type: "button", class: "small danger", text: "Delete", onclick: () => deleteArticle(a) }))),
+    el("div", { class: "tags" },
+      el("span", { class: "badge", text: a.category }),
+      a.tags ? a.tags.split(", ").map((t) => el("span", { class: "tag", text: `#${t}` })) : null),
+    el("div", { class: "article-body", text: a.body }),
+    el("p", { class: "muted small", style: "margin-top:1rem",
+      text: `Created ${a.created_at} · updated ${a.updated_at} (UTC)` }));
+}
+
+function openArticleDialog(article) {
+  kb.editing = article;
+  const form = $("#article-form");
+  form.reset();
+  $("#article-error").hidden = true;
+  $("#article-dialog-title").textContent = article ? "Edit article" : "New article";
+  if (article) for (const key of ["title", "category", "tags", "body"]) form.elements[key].value = article[key];
+  else if (kb.category) form.category.value = kb.category;
+  $("#article-dialog").showModal();
+}
+
+async function saveArticle(event) {
+  event.preventDefault();
+  const body = Object.fromEntries(new FormData(event.target));
+  try {
+    const saved = kb.editing
+      ? await api(`/api/articles/${kb.editing.id}`, { method: "PUT", body })
+      : await api("/api/articles", { method: "POST", body });
+    $("#article-dialog").close();
+    toast(kb.editing ? "Article updated" : "Article published");
+    kb.selected = saved.id;
+    await loadArticles();
+  } catch (error) {
+    $("#article-error").textContent = error.message;
+    $("#article-error").hidden = false;
+  }
+}
+
+async function deleteArticle(article) {
+  if (!confirm(`Delete "${article.title}"? This cannot be undone.`)) return;
+  await busy(null, async () => {
+    await api(`/api/articles/${article.id}`, { method: "DELETE" });
+    toast("Article deleted");
+    kb.selected = null;
+    await loadArticles();
+  });
+}
+
+// ================================================================== TECHENHANCE
+
+const TOOLS = [
+  ["stats", "Text stats"], ["case:upper", "UPPERCASE"], ["case:lower", "lowercase"], ["case:title", "Title Case"],
+  ["case:snake", "snake_case"], ["case:kebab", "kebab-case"], ["case:camel", "camelCase"], ["case:pascal", "PascalCase"],
+  ["json_pretty", "Format JSON"], ["json_minify", "Minify JSON"], ["base64_encode", "Base64 encode"],
+  ["base64_decode", "Base64 decode"], ["hash", "Hashes (MD5/SHA)"],
+];
+
+function initEnhance() {
+  $("#tool-buttons").replaceChildren(...TOOLS.map(([id, label]) => el("button", {
+    type: "button", class: "chip", text: label, onclick: (e) => runTool(id, label, e.currentTarget),
+  })));
+  $("#tool-copy").addEventListener("click", () => copyText($("#tool-output").textContent));
+
+  const form = $("#password-form");
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    busy(form.querySelector("button"), async () => {
+      const r = await api("/api/tools/password", { method: "POST",
+        body: { length: Number(form.length.value), symbols: form.symbols.checked, count: 5 } });
+      const strength = r.entropy_bits >= 100 ? ["Very strong", "good"] : r.entropy_bits >= 70 ? ["Strong", "good"] : ["Fair", "bad"];
+      $("#password-result").replaceChildren(
+        el("p", {}, el("span", { class: `badge ${strength[1]}`, text: `${strength[1] === "good" ? "✓" : "!"} ${strength[0]}` }),
+          el("span", { class: "muted small", text: ` about ${r.entropy_bits} bits of randomness` })),
+        ...r.passwords.map((p) => el("div", { class: "row", style: "margin-bottom:0.4rem;flex-wrap:nowrap" },
+          el("code", { class: "output", style: "flex:1;padding:0.35rem 0.5rem", text: p }),
+          el("button", { type: "button", class: "small", text: "Copy", onclick: () => copyText(p) }))));
+    });
+  });
+  form.requestSubmit();
+}
+
+async function runTool(id, label, button) {
+  const [action, option] = id.split(":");
+  await busy(button, async () => {
+    const r = await api("/api/tools/text", { method: "POST", body: { action, option, text: $("#tool-input").value } });
+    let text = r.output;
+    if (r.stats) {
+      const s = r.stats;
+      text = [`Characters: ${num(s.characters)} (${num(s.characters_no_spaces)} without spaces)`,
+        `Words: ${num(s.words)}`, `Sentences: ${num(s.sentences)}`, `Lines: ${num(s.lines)}`,
+        `Reading time: about ${s.reading_time_minutes} min`, "",
+        "Most used words:", ...s.top_words.map((w) => `  ${w.word} × ${w.count}`)].join("\n");
+    } else if (r.hashes) {
+      text = Object.entries(r.hashes).map(([name, h]) => `${name.toUpperCase().padEnd(7)} ${h}`).join("\n");
+    }
+    $("#tool-output-title").textContent = `Output: ${label}`;
+    $("#tool-output").textContent = text;
+  });
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied to clipboard");
+  } catch {
+    toast("Could not copy. Select the text and copy it by hand.", true);
+  }
+}
+
+// ------------------------------------------------------------------ start
+
+setupTheme();
+window.addEventListener("hashchange", showPage);
+window.addEventListener("resize", debounce(redrawCharts, 150));
+api("/api/overview")
+  .then((data) => { app.projects = data.projects; })
+  .catch(() => {}) // the dashboard will show the error
+  .finally(showPage);

@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MFRP Web Lab</title>
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // Apply the saved theme before the page paints, to avoid a flash.
+    const savedTheme = localStorage.getItem("theme");
+    if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  </script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">MFRP <span>Web Lab · Python + SQL + JS</span></div>
+    <nav class="nav" aria-label="Main">
+      <a href="#dashboard" data-page="dashboard"><span class="icon" aria-hidden="true">🏠</span><span class="label">Dashboard</span></a>
+      <a href="#mathopea" data-page="mathopea"><span class="icon" aria-hidden="true">∑</span><span class="label">BDAI Mathopea</span></a>
+      <a href="#experimentium" data-page="experimentium"><span class="icon" aria-hidden="true">🧪</span><span class="label">Experimentium</span></a>
+      <a href="#databell" data-page="databell"><span class="icon" aria-hidden="true">🗄️</span><span class="label">DatabellSoftwareLabs</span></a>
+      <a href="#knowledge" data-page="knowledge"><span class="icon" aria-hidden="true">📚</span><span class="label">TechKnowledge</span></a>
+      <a href="#enhance" data-page="enhance"><span class="icon" aria-hidden="true">🛠️</span><span class="label">TechEnhance</span></a>
+    </nav>
+    <div class="sidebar-footer">
+      <button id="theme-toggle" type="button">Theme: auto</button>
+    </div>
+  </aside>
+
+  <main>
+    <!-- ============================================================ DASHBOARD -->
+    <section id="page-dashboard" class="page" hidden>
+      <div class="hero">
+        <h1>Welcome to MFRP Web Lab</h1>
+        <p class="muted">One app for all your projects. Python does the work on the server, SQL stores the data,
+          and HTML, CSS and JavaScript make the page you're looking at.</p>
+      </div>
+      <div class="tiles" id="dash-tiles"></div>
+      <div class="grid grid-3" id="dash-projects"></div>
+      <div class="grid grid-2" style="margin-top:1rem">
+        <div class="card">
+          <h2>Team members per project</h2>
+          <div id="dash-chart"></div>
+        </div>
+        <div class="card">
+          <h2>Latest from TechKnowledge</h2>
+          <div id="dash-articles"></div>
+          <p class="muted small" id="dash-server"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ MATHOPEA -->
+    <section id="page-mathopea" class="page" hidden>
+      <div class="page-header">
+        <h1>BDAI Mathopea</h1>
+        <p>Math tools computed by Python: plot any function and find its roots and area, explore numbers, and generate sequences.</p>
+      </div>
+      <div class="grid grid-2">
+        <div class="card span-all">
+          <h2>Function plotter</h2>
+          <form id="plot-form" class="row">
+            <label class="grow">f(x) =
+              <input name="expr" class="mono" value="sin(x) * x" autocomplete="off" spellcheck="false" required>
+            </label>
+            <label>x min <input name="xmin" type="number" step="any" value="-10" required></label>
+            <label>x max <input name="xmax" type="number" step="any" value="10" required></label>
+            <button class="primary" type="submit">Plot</button>
+          </form>
+          <div class="chips" id="plot-examples"></div>
+          <p class="muted small">Use <code>x</code>, numbers, <code>+ - * / ^ %</code>, <code>pi</code>, <code>e</code>, and functions:
+            sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, log (natural), log10, log2, sqrt, abs, floor, ceil.</p>
+          <div id="plot-chart"></div>
+          <div class="facts" id="plot-facts" style="margin-top:0.75rem"></div>
+        </div>
+
+        <div class="card">
+          <h2>Number explorer</h2>
+          <form id="number-form" class="row">
+            <label>Whole number <input name="n" type="number" min="1" max="1000000000000" value="360" required></label>
+            <button class="primary" type="submit">Explore</button>
+          </form>
+          <div class="facts" id="number-facts"></div>
+        </div>
+
+        <div class="card">
+          <h2>Sequences</h2>
+          <form id="sequence-form" class="row">
+            <label>Sequence
+              <select name="kind">
+                <option value="harmonic">Harmonic numbers H(n)</option>
+                <option value="primes">Primes up to n</option>
+                <option value="fibonacci">Fibonacci (first n)</option>
+              </select>
+            </label>
+            <label>n <input name="n" type="number" min="1" value="50" required></label>
+            <button class="primary" type="submit">Generate</button>
+          </form>
+          <div id="sequence-result"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ EXPERIMENTIUM -->
+    <section id="page-experimentium" class="page" hidden>
+      <div class="page-header">
+        <h1>Experimentium</h1>
+        <p>Run random experiments on the Python server and watch the law of large numbers at work.
+          Set a seed to get the same result every time.</p>
+      </div>
+      <div class="card">
+        <div class="tabs" id="experiment-tabs" role="tablist">
+          <button type="button" data-exp="coins" class="active">🪙 Coin flips</button>
+          <button type="button" data-exp="dice">🎲 Dice totals</button>
+          <button type="button" data-exp="pi">🎯 Monte Carlo π</button>
+          <button type="button" data-exp="walk">🚶 Random walk</button>
+        </div>
+        <p class="muted" id="experiment-help"></p>
+        <form id="experiment-form" class="row">
+          <label>Trials <input name="trials" type="number" min="1" max="200000" value="2000" required></label>
+          <label id="exp-extra-label"><span id="exp-extra-text">Chance of heads</span>
+            <input name="extra" type="number" step="any" value="0.5">
+          </label>
+          <label>Seed (optional) <input name="seed" type="number" placeholder="random"></label>
+          <button class="primary" type="submit">Run experiment</button>
+        </form>
+        <div class="tiles" id="experiment-tiles"></div>
+        <div id="experiment-chart"></div>
+        <div id="experiment-chart-2"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================ DATABELL -->
+    <section id="page-databell" class="page" hidden>
+      <div class="page-header">
+        <h1>DatabellSoftwareLabs</h1>
+        <p>Employee data stored in a SQL database, a read-only SQL console, and an interactive dataset analyser.</p>
+      </div>
+      <div class="tabs" id="databell-tabs">
+        <button type="button" data-tab="employees" class="active">👥 Employees</button>
+        <button type="button" data-tab="sql">⌨️ SQL console</button>
+        <button type="button" data-tab="datasets">📊 Data sets</button>
+      </div>
+
+      <div data-panel="employees">
+        <div class="tiles" id="employee-tiles"></div>
+        <div class="card">
+          <div class="row">
+            <label class="grow">Search <input id="emp-search" type="search" placeholder="Name, email or role"></label>
+            <label>Department <select id="emp-department"><option value="">All</option></select></label>
+            <label>Project <select id="emp-project"><option value="">All</option></select></label>
+            <button class="primary" type="button" id="emp-add">+ Add employee</button>
+            <a class="button" href="/api/employees/export" download>Export CSV</a>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr id="emp-head"></tr></thead>
+              <tbody id="emp-body"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <span class="muted small" id="emp-count"></span>
+            <span>
+              <button type="button" class="small" id="emp-prev">← Previous</button>
+              <button type="button" class="small" id="emp-next">Next →</button>
+            </span>
+          </div>
+        </div>
+        <div class="grid grid-2" style="margin-top:1rem">
+          <div class="card"><h2>Headcount by department</h2><div id="emp-dept-chart"></div></div>
+          <div class="card"><h2>Average salary by department</h2><div id="emp-salary-chart"></div></div>
+        </div>
+      </div>
+
+      <div data-panel="sql" hidden>
+        <div class="grid grid-2">
+          <div class="card span-all">
+            <h2>SQL console <span class="badge">read-only</span></h2>
+            <p class="muted small">Write a <code>SELECT</code> query and press Run (or Ctrl+Enter). The console cannot change data.</p>
+            <div class="chips" id="sql-examples"></div>
+            <textarea id="sql-input" class="mono" rows="6" spellcheck="false">SELECT department, COUNT(*) AS people, ROUND(AVG(salary)) AS avg_salary
+FROM employees
+GROUP BY department
+ORDER BY avg_salary DESC;</textarea>
+            <div class="row" style="margin-top:0.6rem">
+              <button class="primary" type="button" id="sql-run">Run query</button>
+              <span class="muted small" id="sql-status"></span>
+            </div>
+            <div id="sql-result"></div>
+          </div>
+          <div class="card span-all">
+            <h2>Tables you can query</h2>
+            <div id="sql-schema" class="grid grid-2"></div>
+          </div>
+        </div>
+      </div>
+
+      <div data-panel="datasets" hidden>
+        <div class="card">
+          <h2>Dataset analyser</h2>
+          <p class="muted small">Pick a sample or paste your own CSV (first row = column names). Python works out the statistics, correlations and a best-fit line.</p>
+          <div class="row">
+            <label class="grow">Sample <select id="ds-sample"><option value="">— paste your own —</option></select></label>
+            <button type="button" id="ds-load">Load sample</button>
+          </div>
+          <textarea id="ds-input" class="mono" rows="8" spellcheck="false" placeholder="name,age,score&#10;Ann,21,88&#10;Ben,25,74"></textarea>
+          <div class="row" style="margin-top:0.6rem">
+            <button class="primary" type="button" id="ds-analyse">Analyse</button>
+            <span class="muted small" id="ds-status"></span>
+          </div>
+        </div>
+        <div id="ds-results" hidden>
+          <div class="card" style="margin-top:1rem">
+            <h2>Columns</h2>
+            <div class="table-wrap" id="ds-columns"></div>
+          </div>
+          <div class="grid grid-2" style="margin-top:1rem">
+            <div class="card">
+              <h2>Best-fit line</h2>
+              <div class="row">
+                <label>x <select id="ds-x"></select></label>
+                <label>y <select id="ds-y"></select></label>
+              </div>
+              <p id="ds-equation"></p>
+              <div id="ds-chart"></div>
+            </div>
+            <div class="card">
+              <h2>Correlation matrix</h2>
+              <p class="muted small">From −1 (red: opposite directions) through 0 (grey: no link) to +1 (blue: move together).</p>
+              <div class="table-wrap" id="ds-corr"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ TECHKNOWLEDGE -->
+    <section id="page-knowledge" class="page" hidden>
+      <div class="page-header">
+        <h1>TechKnowledge</h1>
+        <p>A knowledge base stored in SQL. Write notes and guides for your team, tag them, and search them.</p>
+      </div>
+      <div class="row">
+        <label class="grow">Search <input id="kb-search" type="search" placeholder="Search titles, text and tags"></label>
+        <label>Category <select id="kb-category"><option value="">All</option></select></label>
+        <button class="primary" type="button" id="kb-new">+ New article</button>
+      </div>
+      <div class="kb">
+        <div class="article-list" id="kb-list"></div>
+        <article class="card" id="kb-reader"><p class="muted">Choose an article to read it.</p></article>
+      </div>
+    </section>
+
+    <!-- ============================================================ TECHENHANCE -->
+    <section id="page-enhance" class="page" hidden>
+      <div class="page-header">
+        <h1>TechEnhance</h1>
+        <p>Everyday developer tools, run by Python on the server.</p>
+      </div>
+      <div class="grid grid-2">
+        <div class="card span-all">
+          <h2>Text toolkit</h2>
+          <textarea id="tool-input" rows="7" placeholder="Paste text or JSON here...">Python is a popular programming language. Python works well for web backends, data science and automation!</textarea>
+          <div class="chips" style="margin-top:0.6rem" id="tool-buttons"></div>
+          <div class="card-header">
+            <h3 id="tool-output-title">Output</h3>
+            <button type="button" class="small" id="tool-copy">Copy</button>
+          </div>
+          <pre class="output mono" id="tool-output">Pick a tool above.</pre>
+        </div>
+        <div class="card">
+          <h2>Password generator</h2>
+          <form id="password-form" class="row">
+            <label>Length <input name="length" type="number" min="8" max="128" value="16"></label>
+            <label class="check"><input name="symbols" type="checkbox" checked> Include symbols</label>
+            <button class="primary" type="submit">Generate</button>
+          </form>
+          <div id="password-result"></div>
+        </div>
+        <div class="card">
+          <h2>How this app works</h2>
+          <ol class="small">
+            <li><b>HTML</b> (<code>static/index.html</code>) gives the page its structure.</li>
+            <li><b>CSS</b> (<code>static/style.css</code>) styles it, including dark mode.</li>
+            <li><b>JavaScript</b> (<code>static/js/</code>) reacts to clicks and calls the API with <code>fetch()</code>.</li>
+            <li><b>Python</b> (<code>app.py</code>, <code>backend/</code>) answers the API and does the calculations.</li>
+            <li><b>SQL</b> (SQLite, <code>data/app.db</code>) stores employees and articles.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ============================================================ DIALOGS -->
+<dialog id="employee-dialog">
+  <h2 id="employee-dialog-title">Add employee</h2>
+  <form id="employee-form" method="dialog">
+    <label>First name <input name="first_name" required maxlength="60"></label>
+    <label>Last name <input name="last_name" required maxlength="60"></label>
+    <label class="full">Email <input name="email" type="email" required maxlength="120"></label>
+    <label>Department <input name="department" required maxlength="60" list="department-options"></label>
+    <label>Role <input name="role" required maxlength="80"></label>
+    <label>Salary <input name="salary" type="number" min="0" step="0.01" required></label>
+    <label>Hire date <input name="hire_date" type="date" required></label>
+    <label class="full">Project <select name="project" id="employee-project"><option value="">Unassigned</option></select></label>
+    <p class="form-error" id="employee-error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+  <datalist id="department-options"></datalist>
+</dialog>
+
+<dialog id="article-dialog">
+  <h2 id="article-dialog-title">New article</h2>
+  <form id="article-form" method="dialog">
+    <label class="full">Title <input name="title" required maxlength="150"></label>
+    <label>Category <select name="category" id="article-category"></select></label>
+    <label>Tags (comma separated) <input name="tags" maxlength="200"></label>
+    <label class="full">Text <textarea name="body" rows="9" required></textarea></label>
+    <p class="form-error" id="article-error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
