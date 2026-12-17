@@ -1,0 +1,540 @@
+"""
+bdai.dsl.interpreter -- Step 3: walk the tree and RUN it.
+
+This is a "tree-walking interpreter": for every node type there is a method
+that knows how to evaluate it.  `1 + 2` is evaluated by evaluating the left
+child, then the right child, then adding.  Recursion does the rest.
+
+Key ideas you'll meet here:
+  * ENVIRONMENTS (scopes): a chain of dictionaries.  Looking up a variable
+    walks outward until it is found -- this is how closures "remember"
+    variables from where they were created.
+  * CONTROL FLOW with exceptions: `return`, `break` and `continue` jump out
+    of deeply nested evaluation, which Python exceptions do naturally.
+  * SANDBOXING: the script runs on our server, so we count every step and
+    enforce limits on time, recursion depth and output size.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from typing import Any, Callable
+
+from . import ast as A
+from .errors import DSLError, DSLLimitError, DSLRuntimeError, suggest
+from .parser import parse
+
+# Each script-level call uses ~10 Python frames; make room for max_depth.
+sys.setrecursionlimit(max(sys.getrecursionlimit(), 8000))
+
+
+# ---------------------------------------------------------------------------
+# Runtime values
+# ---------------------------------------------------------------------------
+
+class Function:
+    """A user-defined function: parameters + body + the scope it was born in."""
+
+    __slots__ = ("name", "params", "body", "closure")
+
+    def __init__(self, name, params, body, closure):
+        self.name = name
+        self.params = params
+        self.body = body
+        self.closure = closure
+
+    def __repr__(self):
+        return f"<fn {self.name}({', '.join(self.params)})>"
+
+
+class Builtin:
+    """A function implemented in Python and exposed to scripts."""
+
+    __slots__ = ("name", "fn", "doc", "min_args", "max_args", "category")
+
+    def __init__(self, name: str, fn: Callable, doc: str = "", min_args: int = 0,
+                 max_args: int | None = None, category: str = "core"):
+        self.name = name
+        self.fn = fn
+        self.doc = doc
+        self.min_args = min_args
+        self.max_args = max_args
+        self.category = category
+
+    def __repr__(self):
+        return f"<builtin {self.name}>"
+
+
+class ReturnSignal(Exception):
+    def __init__(self, value):
+        self.value = value
+
+
+class BreakSignal(Exception):
+    pass
+
+
+class ContinueSignal(Exception):
+    pass
+
+
+class Environment:
+    """One scope.  `parent` links to the enclosing scope."""
+
+    __slots__ = ("vars", "parent")
+
+    def __init__(self, parent: "Environment | None" = None):
+        self.vars: dict[str, Any] = {}
+        self.parent = parent
+
+    def define(self, name: str, value):
+        self.vars[name] = value
+
+    def lookup(self, name: str):
+        env = self
+        while env is not None:
+            if name in env.vars:
+                return env
+            env = env.parent
+        return None
+
+    def all_names(self):
+        names, env = set(), self
+        while env is not None:
+            names |= env.vars.keys()
+            env = env.parent
+        return names
+
+
+# ---------------------------------------------------------------------------
+# Formatting values as text (used by print, str, and the web UI)
+# ---------------------------------------------------------------------------
+
+def format_number(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if v != v:
+        return "nan"
+    if v in (float("inf"), float("-inf")):
+        return "inf" if v > 0 else "-inf"
+    if v.is_integer() and abs(v) < 1e15:
+        return str(int(v))
+    if abs(v) < 1e-4 or abs(v) >= 1e15:
+        return f"{v:.4g}"
+    return f"{v:.6f}".rstrip("0").rstrip(".")
+
+
+def to_str(value, nested: bool = False) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return format_number(value)
+    if isinstance(value, str):
+        if not nested:
+            return value
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+    if isinstance(value, list):
+        if len(value) > 50:
+            inner = ", ".join(to_str(v, True) for v in value[:50])
+            return f"[{inner}, ... {len(value) - 50} more]"
+        return "[" + ", ".join(to_str(v, True) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {to_str(v, True)}" for k, v in value.items()) + "}"
+    return repr(value)
+
+
+def type_name(value) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "dict"
+    if isinstance(value, (Function, Builtin)):
+        return "function"
+    return getattr(value, "dsl_type", type(value).__name__.lower())
+
+
+def truthy(value) -> bool:
+    """false, null, 0, "" and empty collections are 'falsy'; all else is true."""
+    if value is None or value is False:
+        return False
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, (str, list, dict)):
+        return len(value) > 0
+    return True
+
+
+# ---------------------------------------------------------------------------
+# The interpreter
+# ---------------------------------------------------------------------------
+
+class Interpreter:
+    def __init__(self, max_steps: int = 2_000_000, max_seconds: float = 5.0,
+                 max_depth: int = 120, max_output: int = 2000):
+        self.max_steps = max_steps
+        self.max_seconds = max_seconds
+        self.max_depth = max_depth
+        self.max_output = max_output
+        self.steps = 0
+        self.depth = 0
+        self.output: list[dict] = []        # [{"type": "text", "text": ...}, ...]
+        self.globals = Environment()
+        self._deadline = 0.0
+        from .builtins import install       # local import avoids a cycle
+        install(self)
+
+    # -- public API ---------------------------------------------------------
+    def run(self, source: str) -> dict:
+        """Parse and execute a program.  Never raises: errors are returned."""
+        started = time.perf_counter()
+        self._deadline = started + self.max_seconds
+        self.steps = 0
+        error = None
+        result = None
+        try:
+            program = parse(source)
+            for stmt in program.body:
+                result = self.execute(stmt, self.globals)
+        except DSLError as exc:
+            error = exc
+        except ReturnSignal:
+            error = DSLRuntimeError("'return' used outside of a function")
+        except (BreakSignal, ContinueSignal):
+            error = DSLRuntimeError("'break'/'continue' used outside of a loop")
+        except RecursionError:
+            error = DSLLimitError("Recursion too deep")
+        return {
+            "ok": error is None,
+            "output": self.output,
+            "result": None if result is None else to_str(result, True),
+            "error": None if error is None else {**error.to_dict(),
+                                                 "pretty": error.format_with_source(source)},
+            "steps": self.steps,
+            "ms": round((time.perf_counter() - started) * 1000, 2),
+        }
+
+    def emit(self, item: dict):
+        if len(self.output) >= self.max_output:
+            raise DSLLimitError(f"Too much output (limit {self.max_output} items)")
+        self.output.append(item)
+
+    def print(self, text: str):
+        self.emit({"type": "text", "text": text})
+
+    def define_builtin(self, name, fn, doc="", min_args=0, max_args=None, category="core"):
+        self.globals.define(name, Builtin(name, fn, doc, min_args, max_args, category))
+
+    # -- the step counter: our sandbox --------------------------------------
+    def tick(self, node):
+        self.steps += 1
+        if self.steps > self.max_steps:
+            raise DSLLimitError(f"Step limit exceeded ({self.max_steps:,} steps). "
+                                "Infinite loop?", node.line, node.col)
+        if self.steps % 2000 == 0 and time.perf_counter() > self._deadline:
+            raise DSLLimitError(f"Time limit exceeded ({self.max_seconds}s)",
+                                node.line, node.col)
+
+    def error(self, node, message):
+        raise DSLRuntimeError(message, node.line, node.col)
+
+    # -- statements ---------------------------------------------------------
+    def execute(self, node, env):
+        self.tick(node)
+        method = getattr(self, "exec_" + type(node).__name__)
+        return method(node, env)
+
+    def execute_block(self, body, env):
+        for stmt in body:
+            self.execute(stmt, env)
+
+    def exec_ExprStmt(self, node, env):
+        return self.eval(node.expr, env)
+
+    def exec_Let(self, node, env):
+        if node.name in env.vars and not isinstance(env.vars[node.name], Builtin):
+            if env is not self.globals:
+                self.error(node, f"'{node.name}' is already declared in this scope; "
+                                 f"use '{node.name} = ...' to change it")
+        env.define(node.name, self.eval(node.value, env))
+
+    def exec_FnDecl(self, node, env):
+        env.define(node.name, Function(node.name, node.params, node.body, env))
+
+    def exec_Return(self, node, env):
+        raise ReturnSignal(None if node.value is None else self.eval(node.value, env))
+
+    def exec_If(self, node, env):
+        for cond, body in node.branches:
+            if truthy(self.eval(cond, env)):
+                self.execute_block(body, Environment(env))
+                return
+        if node.else_body is not None:
+            self.execute_block(node.else_body, Environment(env))
+
+    def exec_While(self, node, env):
+        while truthy(self.eval(node.cond, env)):
+            try:
+                self.execute_block(node.body, Environment(env))
+            except BreakSignal:
+                break
+            except ContinueSignal:
+                continue
+
+    def exec_For(self, node, env):
+        iterable = self.eval(node.iterable, env)
+        if isinstance(iterable, dict):
+            iterable = list(iterable.keys())
+        elif isinstance(iterable, str):
+            iterable = list(iterable)
+        elif hasattr(iterable, "dsl_iter"):
+            iterable = iterable.dsl_iter()
+        elif not isinstance(iterable, list):
+            self.error(node, f"Cannot loop over a {type_name(iterable)}")
+        for item in list(iterable):
+            scope = Environment(env)
+            scope.define(node.var, item)
+            try:
+                self.execute_block(node.body, scope)
+            except BreakSignal:
+                break
+            except ContinueSignal:
+                continue
+
+    def exec_Break(self, node, env):
+        raise BreakSignal()
+
+    def exec_Continue(self, node, env):
+        raise ContinueSignal()
+
+    # -- expressions --------------------------------------------------------
+    def eval(self, node, env):
+        self.tick(node)
+        return getattr(self, "eval_" + type(node).__name__)(node, env)
+
+    def eval_Number(self, node, env):
+        return node.value
+
+    def eval_String(self, node, env):
+        return node.value
+
+    def eval_Bool(self, node, env):
+        return node.value
+
+    def eval_Null(self, node, env):
+        return None
+
+    def eval_Name(self, node, env):
+        scope = env.lookup(node.id)
+        if scope is None:
+            self.error(node, f"Undefined variable '{node.id}'." + suggest(node.id, env.all_names()))
+        return scope.vars[node.id]
+
+    def eval_ListLit(self, node, env):
+        return [self.eval(item, env) for item in node.items]
+
+    def eval_DictLit(self, node, env):
+        return {key: self.eval(value, env) for key, value in node.pairs}
+
+    def eval_FnLit(self, node, env):
+        return Function(node.name, node.params, node.body, env)
+
+    def eval_Unary(self, node, env):
+        value = self.eval(node.operand, env)
+        if node.op == "not":
+            return not truthy(value)
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            self.error(node, f"Cannot negate a {type_name(value)}")
+        return -value
+
+    def eval_Logical(self, node, env):
+        left = self.eval(node.left, env)
+        if node.op == "and":
+            return self.eval(node.right, env) if truthy(left) else left
+        return left if truthy(left) else self.eval(node.right, env)
+
+    def eval_Binary(self, node, env):
+        left = self.eval(node.left, env)
+        right = self.eval(node.right, env)
+        return self.binary_op(node, node.op, left, right)
+
+    def binary_op(self, node, op, a, b):
+        num = (int, float)
+        is_num = (isinstance(a, num) and not isinstance(a, bool)
+                  and isinstance(b, num) and not isinstance(b, bool))
+        try:
+            if op == "+":
+                if is_num:
+                    return a + b
+                if isinstance(a, str) or isinstance(b, str):
+                    return to_str(a) + to_str(b)       # friendly string building
+                if isinstance(a, list) and isinstance(b, list):
+                    return a + b
+                if isinstance(a, dict) and isinstance(b, dict):
+                    return {**a, **b}
+            elif op == "-" and is_num:
+                return a - b
+            elif op == "*":
+                if is_num:
+                    return a * b
+                if isinstance(a, (str, list)) and isinstance(b, int) and not isinstance(b, bool):
+                    if len(a) * b > 1_000_000:
+                        self.error(node, "Result would be too large")
+                    return a * b
+            elif op == "/" and is_num:
+                if b == 0:
+                    self.error(node, "Division by zero")
+                result = a / b
+                return int(result) if isinstance(a, int) and isinstance(b, int) and result.is_integer() else result
+            elif op == "%" and is_num:
+                if b == 0:
+                    self.error(node, "Modulo by zero")
+                return a % b
+            elif op == "**" and is_num:
+                if abs(b) > 1000 and abs(a) > 1:
+                    self.error(node, "Exponent too large")
+                return a ** b
+            elif op == "==":
+                return a == b
+            elif op == "!=":
+                return a != b
+            elif op in ("<", ">", "<=", ">="):
+                if is_num or (isinstance(a, str) and isinstance(b, str)):
+                    return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+            elif op == "in":
+                if isinstance(b, (list, str, dict)):
+                    if isinstance(b, str) and not isinstance(a, str):
+                        self.error(node, "Left side of 'in <string>' must be a string")
+                    return a in b
+        except (OverflowError, ValueError) as exc:
+            self.error(node, f"Math error: {exc}")
+        self.error(node, f"Unsupported operation: {type_name(a)} {op} {type_name(b)}")
+
+    def eval_Index(self, node, env):
+        obj = self.eval(node.obj, env)
+        index = self.eval(node.index, env)
+        if isinstance(obj, (list, str)):
+            if not isinstance(index, int) or isinstance(index, bool):
+                self.error(node, f"List index must be a whole number, got {type_name(index)}")
+            if not -len(obj) <= index < len(obj):
+                self.error(node, f"Index {index} out of range (length {len(obj)})")
+            return obj[index]
+        if isinstance(obj, dict):
+            if index not in obj:
+                self.error(node, f"Key {to_str(index, True)} not found." +
+                           suggest(str(index), [str(k) for k in obj]))
+            return obj[index]
+        if hasattr(obj, "dsl_index"):
+            return obj.dsl_index(index)
+        self.error(node, f"Cannot index into a {type_name(obj)}")
+
+    def eval_Member(self, node, env):
+        obj = self.eval(node.obj, env)
+        if isinstance(obj, dict):
+            if node.name not in obj:
+                self.error(node, f"Dict has no key '{node.name}'." + suggest(node.name, obj.keys()))
+            return obj[node.name]
+        if hasattr(obj, "dsl_member"):
+            try:
+                return obj.dsl_member(node.name)
+            except KeyError:
+                fields = getattr(obj, "dsl_fields", ())
+                self.error(node, f"{type_name(obj)} has no field '{node.name}'. "
+                                 f"Fields: {', '.join(fields)}")
+        if isinstance(obj, list) and node.name == "length":
+            return len(obj)
+        if isinstance(obj, str) and node.name == "length":
+            return len(obj)
+        self.error(node, f"A {type_name(obj)} has no field '{node.name}'")
+
+    def eval_Assign(self, node, env):
+        value = self.eval(node.value, env)
+        target = node.target
+        if node.op != "=":                       # x += 1  ->  x = x + 1
+            current = self.eval(target, env)
+            value = self.binary_op(node, node.op[0], current, value)
+        if isinstance(target, A.Name):
+            scope = env.lookup(target.id)
+            if scope is None:
+                self.error(node, f"Cannot assign to undeclared variable '{target.id}'. "
+                                 f"Use 'let {target.id} = ...' first")
+            if isinstance(scope.vars[target.id], Builtin):
+                self.error(node, f"Cannot overwrite built-in function '{target.id}'")
+            scope.vars[target.id] = value
+        elif isinstance(target, A.Index):
+            obj = self.eval(target.obj, env)
+            key = self.eval(target.index, env)
+            if isinstance(obj, list):
+                if not isinstance(key, int) or not -len(obj) <= key < len(obj):
+                    self.error(node, f"Index {to_str(key)} out of range")
+                obj[key] = value
+            elif isinstance(obj, dict):
+                obj[key] = value
+            else:
+                self.error(node, f"Cannot assign into a {type_name(obj)}")
+        else:  # Member
+            obj = self.eval(target.obj, env)
+            if not isinstance(obj, dict):
+                self.error(node, f"Cannot set field on a {type_name(obj)}")
+            obj[target.name] = value
+        return value
+
+    def eval_Call(self, node, env):
+        callee = self.eval(node.callee, env)
+        args = [self.eval(arg, env) for arg in node.args]
+        return self.call(callee, args, node)
+
+    # -- calling functions --------------------------------------------------
+    def call(self, callee, args, node):
+        if isinstance(callee, Builtin):
+            if len(args) < callee.min_args or (callee.max_args is not None
+                                               and len(args) > callee.max_args):
+                expected = (str(callee.min_args) if callee.min_args == callee.max_args else
+                            f"{callee.min_args}+" if callee.max_args is None else
+                            f"{callee.min_args}-{callee.max_args}")
+                self.error(node, f"{callee.name}() takes {expected} arguments, got {len(args)}")
+            try:
+                return callee.fn(self, args, node)
+            except DSLError as exc:
+                if exc.line is None:
+                    exc.line, exc.col = node.line, node.col
+                raise
+            except (ValueError, TypeError, ZeroDivisionError, KeyError, IndexError) as exc:
+                self.error(node, f"{callee.name}(): {exc}")
+        if isinstance(callee, Function):
+            if len(args) != len(callee.params):
+                self.error(node, f"{callee.name}() takes {len(callee.params)} arguments, "
+                                 f"got {len(args)}")
+            self.depth += 1
+            if self.depth > self.max_depth:
+                self.depth = 0
+                raise DSLLimitError(f"Maximum recursion depth ({self.max_depth}) exceeded",
+                                    node.line, node.col)
+            scope = Environment(callee.closure)
+            for name, value in zip(callee.params, args):
+                scope.define(name, value)
+            try:
+                self.execute_block(callee.body, scope)
+                return None
+            except ReturnSignal as ret:
+                return ret.value
+            finally:
+                self.depth -= 1
+        self.error(node, f"{type_name(callee)} is not callable")
+
+
+def run(source: str, **limits) -> dict:
+    """Convenience: run a program in a fresh interpreter."""
+    return Interpreter(**limits).run(source)

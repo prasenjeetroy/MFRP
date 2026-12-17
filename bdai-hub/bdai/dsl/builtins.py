@@ -1,0 +1,582 @@
+"""
+bdai.dsl.builtins -- The standard library of BDAI Script.
+
+Every built-in is a Python function with the signature
+
+        fn(interp, args, node) -> value
+
+and is registered with a name, docstring, argument count and category.
+The web IDE reads this registry to show autocomplete-style help, and
+`help()` inside a script prints it.
+
+Higher-order functions (map, filter, reduce, sort with a key) must call
+back INTO the script -- that's what `interp.call(fn, args, node)` does.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+import time
+
+from .errors import DSLRuntimeError
+from .interpreter import Builtin, Function, format_number, to_str, truthy, type_name
+
+_REGISTRY: list[tuple] = []
+
+
+def builtin(name: str, min_args: int = 0, max_args: int | None = None, category: str = "core"):
+    """Decorator that records a function as a DSL built-in.
+
+    This is the same pattern Flask uses for @app.route(...):
+    a decorator that *registers* the function and returns it unchanged.
+    """
+    def decorator(fn):
+        _REGISTRY.append((name, fn, (fn.__doc__ or "").strip(), min_args, max_args, category))
+        return fn
+    return decorator
+
+
+def install(interp):
+    """Copy every registered built-in (and constant) into a fresh interpreter."""
+    from . import ml_builtins  # noqa: F401  -- importing registers the ML functions
+    for name, fn, doc, lo, hi, cat in _REGISTRY:
+        interp.define_builtin(name, fn, doc, lo, hi, cat)
+    interp.globals.define("pi", math.pi)
+    interp.globals.define("e", math.e)
+    interp._rng = random.Random(42)
+
+
+def catalog() -> list[dict]:
+    """Documentation of all built-ins (for the IDE side panel)."""
+    from . import ml_builtins  # noqa: F401
+    return [{"name": n, "doc": d, "category": c} for n, _, d, _, _, c in _REGISTRY]
+
+
+# -- argument helpers ---------------------------------------------------------
+
+def _num(value, what="argument"):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise DSLRuntimeError(f"{what} must be a number, got {type_name(value)}")
+    return value
+
+
+def _int(value, what="argument"):
+    v = _num(value, what)
+    if isinstance(v, float):
+        if not v.is_integer():
+            raise DSLRuntimeError(f"{what} must be a whole number, got {format_number(v)}")
+        v = int(v)
+    return v
+
+
+def _list(value, what="argument"):
+    if not isinstance(value, list):
+        raise DSLRuntimeError(f"{what} must be a list, got {type_name(value)}")
+    return value
+
+
+def _str(value, what="argument"):
+    if not isinstance(value, str):
+        raise DSLRuntimeError(f"{what} must be a string, got {type_name(value)}")
+    return value
+
+
+def _callable(value, what="argument"):
+    if not isinstance(value, (Function, Builtin)):
+        raise DSLRuntimeError(f"{what} must be a function, got {type_name(value)}")
+    return value
+
+
+def _numbers(values, what="list"):
+    return [_num(v, f"every item of the {what}") for v in _list(values, what)]
+
+
+# ---------------------------------------------------------------------------
+# Output & introspection
+# ---------------------------------------------------------------------------
+
+@builtin("print", category="io")
+def b_print(interp, args, node):
+    """print(a, b, ...) -- show values separated by spaces."""
+    interp.print(" ".join(to_str(a) for a in args))
+
+
+@builtin("type", 1, 1, "core")
+def b_type(interp, args, node):
+    """type(x) -- the type name: number, string, bool, list, dict, function, null, dataset, model."""
+    return type_name(args[0])
+
+
+@builtin("help", 0, 1, "io")
+def b_help(interp, args, node):
+    """help() lists all built-ins; help(fn) explains one."""
+    if args:
+        fn = args[0]
+        if isinstance(fn, Builtin):
+            interp.print(fn.doc or f"{fn.name}: no documentation")
+        elif isinstance(fn, Function):
+            interp.print(f"fn {fn.name}({', '.join(fn.params)}) -- user-defined function")
+        else:
+            interp.print(f"{to_str(fn, True)} is a {type_name(fn)}, not a function")
+        return None
+    groups: dict = {}
+    for item in catalog():
+        groups.setdefault(item["category"], []).append(item["name"])
+    for cat, names in groups.items():
+        interp.print(f"{cat:>6}: {', '.join(names)}")
+    return None
+
+
+@builtin("assert", 1, 2, "core")
+def b_assert(interp, args, node):
+    """assert(condition, message?) -- stop with an error if condition is false."""
+    if not truthy(args[0]):
+        raise DSLRuntimeError("Assertion failed" + (f": {to_str(args[1])}" if len(args) > 1 else ""))
+    return True
+
+
+@builtin("table", 1, 2, "io")
+def b_table(interp, args, node):
+    """table(rows, title?) -- display a list of dicts (or list of lists) as a table."""
+    rows = _list(args[0], "rows")
+    title = to_str(args[1]) if len(args) > 1 else None
+    if rows and isinstance(rows[0], dict):
+        columns = list(rows[0].keys())
+        body = [[to_str(r.get(c)) for c in columns] for r in rows if isinstance(r, dict)]
+    else:
+        width = max((len(r) for r in rows if isinstance(r, list)), default=0)
+        columns = [f"col{i}" for i in range(width)]
+        body = [[to_str(v) for v in r] if isinstance(r, list) else [to_str(r)] for r in rows]
+    interp.emit({"type": "table", "title": title, "columns": columns, "rows": body[:500]})
+
+
+@builtin("chart", 2, 3, "io")
+def b_chart(interp, args, node):
+    """chart(kind, data, options?) -- draw a chart. kind: "line", "bar", "scatter".
+    line: list of numbers, or dict of name -> list.  bar: dict label -> number.
+    scatter: a dataset (first 2 features, coloured by class) or list of [x, y]."""
+    from .ml_builtins import chart_spec
+    kind = _str(args[0], "chart kind")
+    options = args[2] if len(args) > 2 and isinstance(args[2], dict) else {}
+    interp.emit({"type": "chart", "spec": chart_spec(kind, args[1], options)})
+
+
+# ---------------------------------------------------------------------------
+# Conversion
+# ---------------------------------------------------------------------------
+
+@builtin("str", 1, 1, "core")
+def b_str(interp, args, node):
+    """str(x) -- convert anything to text."""
+    return to_str(args[0])
+
+
+@builtin("num", 1, 1, "core")
+def b_num(interp, args, node):
+    """num("3.5") -- convert text (or a bool) to a number."""
+    v = args[0]
+    if isinstance(v, bool):
+        return 1 if v else 0
+    if isinstance(v, (int, float)):
+        return v
+    try:
+        text = _str(v).strip()
+        return int(text) if text.lstrip("-").isdigit() else float(text)
+    except ValueError:
+        raise DSLRuntimeError(f"Cannot convert {to_str(v, True)} to a number") from None
+
+
+@builtin("int", 1, 1, "core")
+def b_int(interp, args, node):
+    """int(x) -- drop the fractional part: int(3.9) == 3."""
+    return int(_num(b_num(interp, args, node)))
+
+
+@builtin("bool", 1, 1, "core")
+def b_bool(interp, args, node):
+    """bool(x) -- truthiness: 0, "", [], {}, null and false are false."""
+    return truthy(args[0])
+
+
+# ---------------------------------------------------------------------------
+# Math
+# ---------------------------------------------------------------------------
+
+def _math1(name, fn, doc):
+    def impl(interp, args, node):
+        try:
+            return fn(_num(args[0]))
+        except (ValueError, OverflowError):
+            raise DSLRuntimeError(f"{name}() is undefined for {format_number(args[0])}") from None
+    impl.__doc__ = doc
+    builtin(name, 1, 1, "math")(impl)
+
+
+_math1("sqrt", math.sqrt, "sqrt(x) -- square root.")
+_math1("exp", math.exp, "exp(x) -- e to the power x.")
+_math1("log", math.log, "log(x) -- natural logarithm.")
+_math1("log10", math.log10, "log10(x) -- base-10 logarithm.")
+_math1("sin", math.sin, "sin(x) -- sine (radians).")
+_math1("cos", math.cos, "cos(x) -- cosine (radians).")
+_math1("tan", math.tan, "tan(x) -- tangent (radians).")
+_math1("floor", math.floor, "floor(x) -- round down.")
+_math1("ceil", math.ceil, "ceil(x) -- round up.")
+_math1("abs", abs, "abs(x) -- distance from zero.")
+_math1("sigmoid", lambda z: 1 / (1 + math.exp(-z)) if z > -700 else 0.0,
+       "sigmoid(x) -- squash into (0, 1); the classic neuron activation.")
+_math1("tanh", math.tanh, "tanh(x) -- squash into (-1, 1).")
+_math1("relu", lambda z: max(0.0, z), "relu(x) -- max(0, x); the modern default activation.")
+
+
+@builtin("round", 1, 2, "math")
+def b_round(interp, args, node):
+    """round(x, digits?) -- round to the given number of decimals (default 0)."""
+    digits = _int(args[1], "digits") if len(args) > 1 else 0
+    r = round(_num(args[0]), digits)
+    return int(r) if digits == 0 else r
+
+
+@builtin("pow", 2, 2, "math")
+def b_pow(interp, args, node):
+    """pow(x, y) -- x to the power y (same as x ** y)."""
+    return interp.binary_op(node, "**", args[0], args[1])
+
+
+@builtin("min", 1, None, "math")
+def b_min(interp, args, node):
+    """min(list) or min(a, b, ...) -- the smallest value."""
+    values = args[0] if len(args) == 1 and isinstance(args[0], list) else args
+    if not values:
+        raise DSLRuntimeError("min() of an empty list")
+    return min(values)
+
+
+@builtin("max", 1, None, "math")
+def b_max(interp, args, node):
+    """max(list) or max(a, b, ...) -- the largest value."""
+    values = args[0] if len(args) == 1 and isinstance(args[0], list) else args
+    if not values:
+        raise DSLRuntimeError("max() of an empty list")
+    return max(values)
+
+
+@builtin("sum", 1, 1, "math")
+def b_sum(interp, args, node):
+    """sum(list) -- add up a list of numbers."""
+    return sum(_numbers(args[0]))
+
+
+@builtin("mean", 1, 1, "math")
+def b_mean(interp, args, node):
+    """mean(list) -- the average."""
+    xs = _numbers(args[0])
+    if not xs:
+        raise DSLRuntimeError("mean() of an empty list")
+    return sum(xs) / len(xs)
+
+
+@builtin("median", 1, 1, "math")
+def b_median(interp, args, node):
+    """median(list) -- the middle value (robust to outliers)."""
+    xs = sorted(_numbers(args[0]))
+    if not xs:
+        raise DSLRuntimeError("median() of an empty list")
+    m = len(xs) // 2
+    return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
+
+
+@builtin("std", 1, 1, "math")
+def b_std(interp, args, node):
+    """std(list) -- standard deviation: how spread out the values are."""
+    xs = _numbers(args[0])
+    if not xs:
+        raise DSLRuntimeError("std() of an empty list")
+    m = sum(xs) / len(xs)
+    return math.sqrt(sum((x - m) ** 2 for x in xs) / len(xs))
+
+
+@builtin("dot", 2, 2, "math")
+def b_dot(interp, args, node):
+    """dot(a, b) -- dot product of two equal-length number lists."""
+    a, b = _numbers(args[0]), _numbers(args[1])
+    if len(a) != len(b):
+        raise DSLRuntimeError(f"dot(): lengths differ ({len(a)} vs {len(b)})")
+    return sum(x * y for x, y in zip(a, b))
+
+
+@builtin("random", 0, 2, "math")
+def b_random(interp, args, node):
+    """random() -> float in [0,1); random(n) -> int in [0,n); random(a, b) -> int in [a,b]."""
+    rng = interp._rng
+    if not args:
+        return rng.random()
+    if len(args) == 1:
+        return rng.randrange(_int(args[0]))
+    return rng.randint(_int(args[0]), _int(args[1]))
+
+
+@builtin("seed", 1, 1, "math")
+def b_seed(interp, args, node):
+    """seed(n) -- make random() reproducible."""
+    interp._rng.seed(_int(args[0]))
+
+
+@builtin("clock", 0, 0, "core")
+def b_clock(interp, args, node):
+    """clock() -- milliseconds since an arbitrary point; subtract two to time code."""
+    return round(time.perf_counter() * 1000, 3)
+
+
+# ---------------------------------------------------------------------------
+# Lists & dicts
+# ---------------------------------------------------------------------------
+
+@builtin("len", 1, 1, "list")
+def b_len(interp, args, node):
+    """len(x) -- number of items in a list, dict or string (or rows in a dataset)."""
+    v = args[0]
+    if isinstance(v, (list, dict, str)):
+        return len(v)
+    if hasattr(v, "dsl_len"):
+        return v.dsl_len()
+    raise DSLRuntimeError(f"len() of a {type_name(v)}")
+
+
+@builtin("range", 1, 3, "list")
+def b_range(interp, args, node):
+    """range(stop) / range(start, stop, step?) -- list of whole numbers."""
+    nums = [_int(a) for a in args]
+    r = range(*nums)
+    if len(r) > 1_000_000:
+        raise DSLRuntimeError("range() too large (max 1,000,000 items)")
+    return list(r)
+
+
+@builtin("push", 2, 2, "list")
+def b_push(interp, args, node):
+    """push(list, value) -- append to the end (modifies the list) and return it."""
+    _list(args[0]).append(args[1])
+    return args[0]
+
+
+@builtin("pop", 1, 2, "list")
+def b_pop(interp, args, node):
+    """pop(list, index?) -- remove and return the last (or given) item."""
+    lst = _list(args[0])
+    if not lst:
+        raise DSLRuntimeError("pop() from an empty list")
+    return lst.pop(_int(args[1]) if len(args) > 1 else -1)
+
+
+@builtin("slice", 2, 3, "list")
+def b_slice(interp, args, node):
+    """slice(list_or_string, start, end?) -- a portion, like Python's x[start:end]."""
+    v = args[0]
+    if not isinstance(v, (list, str)):
+        raise DSLRuntimeError("slice() needs a list or string")
+    start = _int(args[1])
+    end = _int(args[2]) if len(args) > 2 and args[2] is not None else None
+    return v[start:end]
+
+
+@builtin("contains", 2, 2, "list")
+def b_contains(interp, args, node):
+    """contains(collection, value) -- is value in the list/string/dict keys?"""
+    coll = args[0]
+    if not isinstance(coll, (list, str, dict)):
+        raise DSLRuntimeError("contains() needs a list, string or dict")
+    return args[1] in coll
+
+
+@builtin("index_of", 2, 2, "list")
+def b_index_of(interp, args, node):
+    """index_of(list, value) -- position of value, or -1."""
+    lst = args[0]
+    return lst.index(args[1]) if args[1] in lst else -1
+
+
+@builtin("reverse", 1, 1, "list")
+def b_reverse(interp, args, node):
+    """reverse(list) -- a new list in reverse order."""
+    v = args[0]
+    if isinstance(v, str):
+        return v[::-1]
+    return list(reversed(_list(v)))
+
+
+@builtin("sort", 1, 3, "list")
+def b_sort(interp, args, node):
+    """sort(list, key_fn?, descending?) -- a new sorted list."""
+    lst = list(_list(args[0]))
+    key = _callable(args[1], "key") if len(args) > 1 and args[1] is not None else None
+    desc = truthy(args[2]) if len(args) > 2 else False
+    try:
+        if key:
+            keys = [interp.call(key, [v], node) for v in lst]
+            order = sorted(range(len(lst)), key=lambda i: keys[i], reverse=desc)
+            return [lst[i] for i in order]
+        return sorted(lst, reverse=desc)
+    except TypeError:
+        raise DSLRuntimeError("sort(): items cannot be compared (mixed types?)") from None
+
+
+@builtin("unique", 1, 1, "list")
+def b_unique(interp, args, node):
+    """unique(list) -- remove duplicates, keeping first occurrences."""
+    out = []
+    for v in _list(args[0]):
+        if v not in out:
+            out.append(v)
+    return out
+
+
+@builtin("map", 2, 2, "func")
+def b_map(interp, args, node):
+    """map(list, fn) -- apply fn to every item.  [1,2,3] |> map(fn(x) => x * 2)"""
+    fn = _callable(args[1], "map function")
+    return [interp.call(fn, [v], node) for v in _list(args[0])]
+
+
+@builtin("filter", 2, 2, "func")
+def b_filter(interp, args, node):
+    """filter(list, fn) -- keep items where fn(item) is true."""
+    fn = _callable(args[1], "filter function")
+    return [v for v in _list(args[0]) if truthy(interp.call(fn, [v], node))]
+
+
+@builtin("reduce", 3, 3, "func")
+def b_reduce(interp, args, node):
+    """reduce(list, fn, start) -- combine items: reduce([1,2,3], fn(a,b) => a+b, 0) == 6."""
+    fn = _callable(args[1], "reduce function")
+    acc = args[2]
+    for v in _list(args[0]):
+        acc = interp.call(fn, [acc, v], node)
+    return acc
+
+
+@builtin("zip", 2, 2, "list")
+def b_zip(interp, args, node):
+    """zip(a, b) -- pair up items: [[a0, b0], [a1, b1], ...]."""
+    return [[x, y] for x, y in zip(_list(args[0]), _list(args[1]))]
+
+
+@builtin("enumerate", 1, 1, "list")
+def b_enumerate(interp, args, node):
+    """enumerate(list) -- [[0, item0], [1, item1], ...]."""
+    return [[i, v] for i, v in enumerate(_list(args[0]))]
+
+
+@builtin("count", 1, 1, "list")
+def b_count(interp, args, node):
+    """count(list) -- dict of value -> how many times it appears."""
+    out: dict = {}
+    for v in _list(args[0]):
+        key = v if isinstance(v, str) else to_str(v)
+        out[key] = out.get(key, 0) + 1
+    return out
+
+
+@builtin("keys", 1, 1, "list")
+def b_keys(interp, args, node):
+    """keys(dict) -- list of keys."""
+    if not isinstance(args[0], dict):
+        raise DSLRuntimeError("keys() needs a dict")
+    return list(args[0].keys())
+
+
+@builtin("values", 1, 1, "list")
+def b_values(interp, args, node):
+    """values(dict) -- list of values."""
+    if not isinstance(args[0], dict):
+        raise DSLRuntimeError("values() needs a dict")
+    return list(args[0].values())
+
+
+@builtin("items", 1, 1, "list")
+def b_items(interp, args, node):
+    """items(dict) -- list of [key, value] pairs."""
+    if not isinstance(args[0], dict):
+        raise DSLRuntimeError("items() needs a dict")
+    return [[k, v] for k, v in args[0].items()]
+
+
+@builtin("get", 2, 3, "list")
+def b_get(interp, args, node):
+    """get(dict, key, default?) -- value for key, or default (null) if missing."""
+    if not isinstance(args[0], dict):
+        raise DSLRuntimeError("get() needs a dict")
+    return args[0].get(args[1], args[2] if len(args) > 2 else None)
+
+
+# ---------------------------------------------------------------------------
+# Strings
+# ---------------------------------------------------------------------------
+
+@builtin("upper", 1, 1, "string")
+def b_upper(interp, args, node):
+    """upper(s) -- UPPER CASE."""
+    return _str(args[0]).upper()
+
+
+@builtin("lower", 1, 1, "string")
+def b_lower(interp, args, node):
+    """lower(s) -- lower case."""
+    return _str(args[0]).lower()
+
+
+@builtin("trim", 1, 1, "string")
+def b_trim(interp, args, node):
+    """trim(s) -- remove surrounding whitespace."""
+    return _str(args[0]).strip()
+
+
+@builtin("split", 1, 3, "string")
+def b_split(interp, args, node):
+    """split(s, sep?) -- split text into a list.  On a DATASET, split(ds, ratio) makes train/test."""
+    from .ml_builtins import DatasetValue, split_dataset
+    if isinstance(args[0], DatasetValue):
+        return split_dataset(interp, args, node)
+    text = _str(args[0])
+    sep = _str(args[1], "separator") if len(args) > 1 else None
+    return text.split(sep) if sep else text.split()
+
+
+@builtin("join", 1, 2, "string")
+def b_join(interp, args, node):
+    """join(list, sep?) -- glue items into one string."""
+    sep = _str(args[1], "separator") if len(args) > 1 else ""
+    return sep.join(to_str(v) for v in _list(args[0]))
+
+
+@builtin("replace", 3, 3, "string")
+def b_replace(interp, args, node):
+    """replace(s, old, new) -- replace every occurrence."""
+    return _str(args[0]).replace(_str(args[1]), _str(args[2]))
+
+
+@builtin("starts_with", 2, 2, "string")
+def b_starts_with(interp, args, node):
+    """starts_with(s, prefix) -- true if s begins with prefix."""
+    return _str(args[0]).startswith(_str(args[1]))
+
+
+@builtin("format", 1, None, "string")
+def b_format(interp, args, node):
+    """format("{} scored {}", name, value) -- fill {} placeholders in order."""
+    template = _str(args[0])
+    parts = template.split("{}")
+    if len(parts) - 1 != len(args) - 1:
+        raise DSLRuntimeError(f"format(): {len(parts) - 1} placeholders but "
+                              f"{len(args) - 1} values")
+    out = parts[0]
+    for value, rest in zip(args[1:], parts[1:]):
+        out += to_str(value) + rest
+    return out
+
+
+@builtin("pct", 1, 2, "string")
+def b_pct(interp, args, node):
+    """pct(0.953, digits?) -- format a fraction as a percentage: "95.3%"."""
+    digits = _int(args[1]) if len(args) > 1 else 1
+    return f"{_num(args[0]) * 100:.{digits}f}%"

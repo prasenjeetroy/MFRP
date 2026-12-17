@@ -1,0 +1,113 @@
+# BDAI Hub
+
+**Big Data + AI learning server.** A self-contained, hi-tech web platform you can read from top to bottom: a Python HTTP framework, a login system, a machine-learning library, a programming language (BDAI Script) and 12 apps, all written from scratch on the Python standard library and vanilla HTML/CSS/JS. It comes with a 12-lesson Academy that teaches you how every part works.
+
+No `pip install`, no `npm install`, no build step.
+
+## Quick start
+
+```bash
+cd bdai-hub
+python3 server.py --demo
+```
+
+Open <http://127.0.0.1:8000> and log in as **demo / demo12345**, or register your own account. The first account ever registered becomes the admin.
+
+Requires Python 3.10+. Useful flags:
+
+| Flag | Meaning |
+|---|---|
+| `--port 9000` | listen on another port (default 8000) |
+| `--host 0.0.0.0` | reachable from other devices on your network |
+| `--db path.sqlite3` | database file (default `data/bdai.sqlite3`) |
+| `--demo` | create the demo account with a sample note and tasks |
+| `--quiet` | don't log every request |
+| `--secure-cookies` | mark cookies `Secure` (use when running behind HTTPS) |
+
+## The 12 apps
+
+| App | What you learn |
+|---|---|
+| **ML Lab** | Train 10 algorithms on 8 datasets. See decision boundaries, confusion matrices, loss curves, feature importances and tree rules; save models and predict |
+| **Neural Playground** | Build a network layer by layer and watch the boundary form epoch by epoch |
+| **Cluster Lab** | k-means with the elbow curve, silhouette score and convergence |
+| **DSL Studio** | Write BDAI Script with syntax highlighting, see tokens and the syntax tree, save scripts |
+| **Data Explorer** | Upload a CSV for an automatic profile, histograms, a correlation heatmap and insights; train on your own data |
+| **Text AI** | Naive Bayes sentiment with per-word evidence, per-sentence analysis and term frequencies |
+| **Academy** | 12 lessons, with runnable code blocks and progress tracking |
+| **Notes** | Markdown notes with search, tags and pins |
+| **Tasks** | Kanban board with drag and drop and optimistic updates |
+| **API Explorer** | Every endpoint listed from the live router; send requests and see raw JSON |
+| **System Monitor** | Live requests, status codes, busiest routes, memory, CPU and database rows |
+| **Profile** | Display name, password change, active sessions, sign out everywhere |
+
+Press **Ctrl/⌘ + K** anywhere to open the command palette.
+
+## The Academy (learning path)
+
+| # | Lesson | Topics |
+|---|---|---|
+| 1 | Welcome | architecture tour, request lifecycle |
+| 2 | Python functions | closures, decorators, `*args/**kwargs`, generators, introspection |
+| 3 | HTTP and a web framework | routing, middleware, static files, SQLite |
+| 4 | Login and security | PBKDF2, sessions, cookies, rate limits, CSRF, XSS, IDOR |
+| 5 | Frontend | ES modules, DOM building, fetch, routing, canvas, CSS grid |
+| 6 | ML foundations | train/test, overfitting, metrics, cross-validation |
+| 7 | Linear models | gradient descent by hand, logistic regression, softmax |
+| 8 | Trees, kNN, Bayes | Gini, random forests, choosing an algorithm |
+| 9 | Neural networks | backpropagation, initialisation, momentum, PyTorch mapping |
+| 10 | Unsupervised | k-means++, silhouette, PCA by power iteration |
+| 11 | Building a language | lexer, recursive-descent parser, interpreter, sandbox |
+| 12 | Text AI and roadmap | TF-IDF, EDA, NumPy → pandas → scikit-learn → PyTorch |
+
+Lessons are Markdown files in `lessons/`. Add `13-anything.md` and it appears in the Academy.
+
+## BDAI Script
+
+```bdai
+let parts = dataset("iris") |> shuffle(7) |> split(0.75)
+let model = train("tree", parts[0], {max_depth: 3})
+print("accuracy:", pct(evaluate(model, parts[1]).accuracy))
+explain(model)
+```
+
+Run it in DSL Studio, or from the terminal:
+
+```bash
+python3 -m bdai.dsl examples/04-house-prices.bdai   # run a file
+python3 -m bdai.dsl -e 'print(2 ** 10)'             # one-liner
+python3 -m bdai.dsl                                 # interactive REPL
+python3 -m bdai.dsl --tokens examples/01-hello.bdai # lexer output
+python3 -m bdai.dsl --ast examples/01-hello.bdai    # syntax tree
+```
+
+## Project layout
+
+```text
+bdai-hub/
+├── server.py              entry point
+├── bdai/
+│   ├── web/               framework.py (routing, middleware), security.py, db.py
+│   ├── api/               HTTP endpoints: auth, ml, dsl, data, notes/tasks, system
+│   ├── ml/                linalg, linear, neighbors, naive_bayes, tree, neural,
+│   │                      unsupervised, preprocessing, metrics, model_selection, text
+│   └── dsl/               lexer, parser, ast, interpreter, builtins, ml_builtins
+├── static/                index.html, css/, js/core/, js/apps/ (one module per app)
+├── lessons/               the Academy (Markdown)
+├── examples/              .bdai scripts
+└── tests/                 unittest suites (ML, DSL, HTTP end-to-end)
+```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+There are 87 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction.
+
+## Security notes
+
+This is a learning project, but it follows real practices: salted PBKDF2-SHA256 password hashing (240k iterations), hashed session tokens in HttpOnly SameSite cookies, login and registration rate limits, JSON-only API writes (CSRF), a strict Content-Security-Policy, parameterised SQL, per-user authorisation checks, and a sandboxed DSL with step, time, depth and output limits. Lesson 4 explains each one.
+
+Before exposing it to the internet, run it behind an HTTPS reverse proxy with `--secure-cookies`. Rate limits are kept in memory, so they reset on restart.

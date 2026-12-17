@@ -1,0 +1,203 @@
+"""
+bdai.dsl.ast -- The Abstract Syntax Tree.
+
+The parser turns a flat list of tokens into a TREE that reflects the
+structure of the program.  For example  `1 + 2 * 3`  becomes:
+
+            Binary(+)
+           /         \\
+     Number(1)     Binary(*)
+                  /         \\
+            Number(2)    Number(3)
+
+Notice that precedence (* before +) is now encoded in the SHAPE of the
+tree, so the interpreter never has to think about it.
+
+Each node is a small dataclass.  `line`/`col` are kept for error messages.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Node:
+    line: int = field(default=0, kw_only=True, repr=False, compare=False)
+    col: int = field(default=0, kw_only=True, repr=False, compare=False)
+
+
+# ---------------------------------------------------------------------------
+# Expressions -- things that produce a value
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Number(Node):
+    value: float
+
+
+@dataclass
+class String(Node):
+    value: str
+
+
+@dataclass
+class Bool(Node):
+    value: bool
+
+
+@dataclass
+class Null(Node):
+    pass
+
+
+@dataclass
+class Name(Node):
+    id: str
+
+
+@dataclass
+class ListLit(Node):
+    items: list
+
+
+@dataclass
+class DictLit(Node):
+    pairs: list          # [(key_string, value_expr), ...]
+
+
+@dataclass
+class FnLit(Node):
+    params: list
+    body: list           # list of statements
+    name: str = "<lambda>"
+
+
+@dataclass
+class Unary(Node):
+    op: str              # "-" or "not"
+    operand: Node
+
+
+@dataclass
+class Binary(Node):
+    op: str              # + - * / % ** == != < > <= >=
+    left: Node
+    right: Node
+
+
+@dataclass
+class Logical(Node):
+    op: str              # "and" / "or"  (short-circuit!)
+    left: Node
+    right: Node
+
+
+@dataclass
+class Call(Node):
+    callee: Node
+    args: list
+
+
+@dataclass
+class Index(Node):
+    obj: Node
+    index: Node
+
+
+@dataclass
+class Member(Node):
+    obj: Node
+    name: str
+
+
+@dataclass
+class Assign(Node):
+    target: Node         # Name, Index or Member
+    op: str              # "=", "+=", "-=", "*=", "/="
+    value: Node
+
+
+# ---------------------------------------------------------------------------
+# Statements -- things that DO something
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Let(Node):
+    name: str
+    value: Node
+
+
+@dataclass
+class FnDecl(Node):
+    name: str
+    params: list
+    body: list
+
+
+@dataclass
+class Return(Node):
+    value: Node | None
+
+
+@dataclass
+class If(Node):
+    branches: list       # [(condition, body), ...]  -- if + elifs
+    else_body: list | None
+
+
+@dataclass
+class While(Node):
+    cond: Node
+    body: list
+
+
+@dataclass
+class For(Node):
+    var: str
+    iterable: Node
+    body: list
+
+
+@dataclass
+class Break(Node):
+    pass
+
+
+@dataclass
+class Continue(Node):
+    pass
+
+
+@dataclass
+class ExprStmt(Node):
+    expr: Node
+
+
+@dataclass
+class Program(Node):
+    body: list
+
+
+def dump(node, indent: int = 0) -> str:
+    """Pretty-print a tree -- try `bdai.dsl.parse(src)` then `dump(...)`."""
+    pad = "  " * indent
+    if isinstance(node, list):
+        return "\n".join(dump(n, indent) for n in node)
+    if isinstance(node, tuple):
+        return "\n".join(dump(n, indent) for n in node)
+    if not isinstance(node, Node):
+        return f"{pad}{node!r}"
+    simple = {k: v for k, v in vars(node).items()
+              if k not in ("line", "col") and not isinstance(v, (Node, list, tuple))}
+    children = {k: v for k, v in vars(node).items()
+                if k not in ("line", "col") and isinstance(v, (Node, list, tuple))}
+    head = f"{pad}{type(node).__name__}" + (
+        "(" + ", ".join(f"{k}={v!r}" for k, v in simple.items()) + ")" if simple else "")
+    parts = [head]
+    for key, child in children.items():
+        if child is None or child == []:
+            continue
+        parts.append(f"{pad}  .{key}:")
+        parts.append(dump(child, indent + 2))
+    return "\n".join(parts)

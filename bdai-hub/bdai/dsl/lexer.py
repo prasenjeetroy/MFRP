@@ -1,0 +1,202 @@
+"""
+bdai.dsl.lexer -- Step 1 of running a language: turn characters into TOKENS.
+
+Source code is just a string.  The lexer (a.k.a. tokenizer or scanner)
+walks it one character at a time and groups characters into meaningful
+chunks:
+
+    let acc = 0.95   # comment
+    ^^^ ^^^ ^ ^^^^
+    LET IDENT = NUMBER          (whitespace and comments are dropped)
+
+Each token remembers its line and column, so error messages can point at
+the exact spot ("line 3, col 9: unexpected ')'").
+
+Newlines matter in BDAI Script because they end statements, BUT:
+  * newlines inside (...) and [...] are ignored, so long calls can wrap
+    (but inside a { } block nested in a call, newlines count again)
+  * a line that starts with `|>` or `.` continues the previous line, so
+    pipelines can be written vertically:
+        dataset("iris")
+          |> shuffle()
+          |> split(0.8)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .errors import DSLSyntaxError
+
+KEYWORDS = {
+    "let", "fn", "return", "if", "elif", "else", "while", "for", "in",
+    "break", "continue", "true", "false", "null", "and", "or", "not",
+}
+
+# Longest operators first, so "**" is matched before "*".
+OPERATORS = [
+    "|>", "=>", "**", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
+    "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}",
+    ",", ":", ".", ";",
+]
+
+ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "'": "'", "0": "\0"}
+
+
+@dataclass(frozen=True)
+class Token:
+    type: str      # NUMBER, STRING, IDENT, KEYWORD, OP, NEWLINE, EOF
+    value: object
+    line: int
+    col: int
+
+    def __repr__(self) -> str:
+        return f"Token({self.type}, {self.value!r}, {self.line}:{self.col})"
+
+
+class Lexer:
+    def __init__(self, source: str):
+        self.src = source
+        self.pos = 0
+        self.line = 1
+        self.col = 1
+        self.tokens: list[Token] = []
+        # Stack of open brackets.  Newlines are ignored while the innermost
+        # open bracket is ( or [, but significant inside { } (code blocks).
+        self.brackets: list[str] = []
+
+    # -- character helpers --------------------------------------------------
+    def peek(self, offset: int = 0) -> str:
+        i = self.pos + offset
+        return self.src[i] if i < len(self.src) else ""
+
+    def advance(self) -> str:
+        ch = self.src[self.pos]
+        self.pos += 1
+        if ch == "\n":
+            self.line += 1
+            self.col = 1
+        else:
+            self.col += 1
+        return ch
+
+    def error(self, msg: str):
+        raise DSLSyntaxError(msg, self.line, self.col)
+
+    def add(self, type_: str, value, line: int, col: int):
+        self.tokens.append(Token(type_, value, line, col))
+
+    # -- main loop ----------------------------------------------------------
+    def tokenize(self) -> list[Token]:
+        while self.pos < len(self.src):
+            ch = self.peek()
+            line, col = self.line, self.col
+            if ch in " \t\r":
+                self.advance()
+            elif ch == "#":
+                while self.peek() and self.peek() != "\n":
+                    self.advance()
+            elif ch == "\n":
+                self.advance()
+                self._newline(line, col)
+            elif ch.isdigit() or (ch == "." and self.peek(1).isdigit()):
+                self._number(line, col)
+            elif ch in "\"'":
+                self._string(line, col)
+            elif ch.isalpha() or ch == "_":
+                self._identifier(line, col)
+            else:
+                self._operator(line, col)
+        self._newline(self.line, self.col)
+        self.add("EOF", None, self.line, self.col)
+        return self.tokens
+
+    def _newline(self, line, col):
+        if self.brackets and self.brackets[-1] in "([":
+            return
+        if not self.tokens or self.tokens[-1].type == "NEWLINE":
+            return                  # collapse blank lines
+        if self.tokens[-1].type == "OP" and self.tokens[-1].value in ("{", ",", "|>", "=>"):
+            return                  # obviously unfinished line
+        if self._next_line_continues():
+            return
+        self.add("NEWLINE", "\n", line, col)
+
+    def _next_line_continues(self) -> bool:
+        """Does the next non-blank, non-comment line start with |> or . ?"""
+        i = self.pos
+        while i < len(self.src):
+            ch = self.src[i]
+            if ch in " \t\r\n":
+                i += 1
+            elif ch == "#":
+                while i < len(self.src) and self.src[i] != "\n":
+                    i += 1
+            else:
+                rest = self.src[i:i + 2]
+                return rest == "|>" or (ch == "." and not rest[1:].isdigit())
+        return False
+
+    def _number(self, line, col):
+        start = self.pos
+        seen_dot = seen_exp = False
+        while True:
+            ch = self.peek()
+            if ch.isdigit() or ch == "_":
+                self.advance()
+            elif ch == "." and not seen_dot and not seen_exp and self.peek(1).isdigit():
+                seen_dot = True
+                self.advance()
+            elif ch in "eE" and not seen_exp and (self.peek(1).isdigit() or
+                                                   (self.peek(1) in "+-" and self.peek(2).isdigit())):
+                seen_exp = True
+                self.advance()
+                if self.peek() in "+-":
+                    self.advance()
+            else:
+                break
+        text = self.src[start:self.pos].replace("_", "")
+        value = float(text) if (seen_dot or seen_exp) else int(text)
+        self.add("NUMBER", value, line, col)
+
+    def _string(self, line, col):
+        quote = self.advance()
+        chars = []
+        while True:
+            if self.pos >= len(self.src) or self.peek() == "\n":
+                raise DSLSyntaxError("Unterminated string (missing closing quote)", line, col)
+            ch = self.advance()
+            if ch == quote:
+                break
+            if ch == "\\":
+                esc = self.advance() if self.pos < len(self.src) else ""
+                if esc not in ESCAPES:
+                    self.error(f"Unknown escape sequence '\\{esc}'")
+                chars.append(ESCAPES[esc])
+            else:
+                chars.append(ch)
+        self.add("STRING", "".join(chars), line, col)
+
+    def _identifier(self, line, col):
+        start = self.pos
+        while self.peek() and (self.peek().isalnum() or self.peek() == "_"):
+            self.advance()
+        word = self.src[start:self.pos]
+        self.add("KEYWORD" if word in KEYWORDS else "IDENT", word, line, col)
+
+    def _operator(self, line, col):
+        for op in OPERATORS:
+            if self.src.startswith(op, self.pos):
+                for _ in op:
+                    self.advance()
+                if op in "([{":
+                    self.brackets.append(op)
+                elif op in ")]}" and self.brackets:
+                    self.brackets.pop()
+                self.add("OP", op, line, col)
+                return
+        self.error(f"Unexpected character {self.peek()!r}")
+
+
+def tokenize(source: str) -> list[Token]:
+    return Lexer(source).tokenize()

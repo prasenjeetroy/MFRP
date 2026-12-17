@@ -1,0 +1,13 @@
+# 05-clustering.bdai -- k-means, the elbow and silhouette, PCA (lesson 10)
+
+let iris = dataset("iris")
+let flat = pca(iris, 2)
+
+print("k   inertia   silhouette")
+for k in range(2, 7) {
+  let km = kmeans(iris, k)
+  print(format("{}   {}   {}", k, round(km.inertia, 1), round(km.silhouette, 3)))
+}
+
+let km = kmeans(iris, 3)
+chart("scatter", flat, {title: "k-means (k = 3) on Iris, PCA view", color: km.labels})

@@ -1,0 +1,23 @@
+# 03-model-shootout.bdai -- compare classifiers with 3-fold CV (lessons 6 & 8)
+# Each algorithm gets small, fast settings so the whole script runs in seconds.
+
+let settings = {
+  logistic: {epochs: 60},
+  knn: {k: 5},
+  naive_bayes: {},
+  tree: {max_depth: 6},
+  forest: {n_estimators: 8, max_depth: 6},
+  mlp: {hidden_layers: [12], epochs: 40}
+}
+
+for name in ["moons", "circles", "spiral"] {
+  let data = dataset(name, {n_samples: 150})
+  let results = {}
+  for algo in keys(settings) {
+    results[algo] = round(cross_validate(algo, data, 3, settings[algo]).mean, 3)
+  }
+  let ranked = keys(results) |> sort(fn(a) => -results[a])
+  print(format("{}: best {} ({}), worst {} ({})", name, ranked[0], pct(results[ranked[0]]),
+               ranked[len(ranked) - 1], pct(results[ranked[len(ranked) - 1]])))
+  chart("bar", results, {title: "3-fold CV accuracy on " + name})
+}

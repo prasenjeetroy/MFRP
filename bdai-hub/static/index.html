@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="BDAI Hub - a Big Data & AI learning server with a built-in DSL, ML lab and 12 apps.">
+  <meta name="color-scheme" content="dark">
+  <title>BDAI Hub</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/components.css">
+  <link rel="stylesheet" href="/static/css/apps.css">
+  <!-- type="module" lets us use import/export in the browser: no bundler needed -->
+  <script type="module" src="/static/js/main.js"></script>
+</head>
+<body>
+  <!-- The animated "tech landscape" is painted on this canvas by js/core/landscape.js -->
+  <canvas id="landscape" aria-hidden="true"></canvas>
+
+  <a class="skip-link" href="#view">Skip to content</a>
+
+  <header class="topbar" id="topbar" hidden>
+    <a class="brand" href="#/" aria-label="BDAI Hub home">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">BDAI<span class="brand-dot">◆</span>HUB</span>
+    </a>
+    <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+    <div class="topbar-right">
+      <button class="icon-btn" id="palette-btn" title="Quick launch (Ctrl+K)" aria-label="Quick launch"></button>
+      <div class="status-pill" id="server-status" title="Server status"><span class="dot"></span><span>online</span></div>
+      <button class="user-chip" id="user-chip" aria-haspopup="menu"></button>
+    </div>
+  </header>
+
+  <main id="view" tabindex="-1">
+    <div class="boot">
+      <div class="boot-ring"></div>
+      <p>Booting BDAI Hub…</p>
+    </div>
+  </main>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <noscript><p class="noscript">BDAI Hub needs JavaScript enabled.</p></noscript>
+</body>
+</html>

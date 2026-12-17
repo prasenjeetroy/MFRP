@@ -1,0 +1,178 @@
+"""
+bdai.dsl -- BDAI Script, a small Domain-Specific Language for data & AI.
+
+A DSL is a language designed for ONE domain (SQL for databases, CSS for
+styling, regex for text patterns).  BDAI Script is designed for writing
+data-science pipelines in a few readable lines:
+
+    let parts = dataset("iris") |> shuffle(7) |> split(0.8)
+    let model = train("tree", parts[0], {max_depth: 3})
+    print("accuracy:", pct(evaluate(model, parts[1]).accuracy))
+    explain(model)
+
+How it works -- the classic 3-stage pipeline used by Python itself:
+
+    source text --lexer--> tokens --parser--> AST --interpreter--> result
+    (lexer.py)             (parser.py, ast.py)    (interpreter.py)
+
+Built-in functions live in builtins.py (general) and ml_builtins.py (data/AI).
+"""
+
+from .errors import DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError
+from .interpreter import Interpreter, run
+from .lexer import tokenize
+from .parser import parse
+
+__all__ = ["Interpreter", "run", "parse", "tokenize", "DSLError", "DSLSyntaxError",
+           "DSLRuntimeError", "DSLLimitError", "EXAMPLES"]
+
+
+EXAMPLES = {
+    "hello": {
+        "title": "1. Hello, BDAI",
+        "source": '''# Variables, functions and loops
+let name = "Data Scientist"
+print("Hello,", name + "!")
+
+fn square(x) {
+  return x * x
+}
+
+for i in range(1, 6) {
+  print(i, "squared is", square(i))
+}
+
+# Lambdas + the pipe operator: x |> f(y) means f(x, y)
+let evens = range(10) |> filter(fn(n) => n % 2 == 0) |> map(fn(n) => n * 10)
+print("evens x10:", evens)
+''',
+    },
+    "functions": {
+        "title": "2. Functions & closures",
+        "source": '''# Functions are values: pass them around, return them
+fn make_counter() {
+  let count = 0
+  return fn() {
+    count += 1
+    return count
+  }
+}
+
+let next = make_counter()
+next()
+next()
+print("counter is at", next())
+
+# Recursion
+fn fib(n) {
+  if n < 2 { return n }
+  return fib(n - 1) + fib(n - 2)
+}
+print("fib(15) =", fib(15))
+
+# Higher-order functions
+let total = reduce([1, 2, 3, 4, 5], fn(acc, x) => acc + x, 0)
+print("sum via reduce:", total)
+let words = ["banana", "kiwi", "apple"]
+print("sorted by length:", sort(words, fn(w) => len(w)))
+''',
+    },
+    "iris": {
+        "title": "3. Classify Iris flowers",
+        "source": '''let iris = dataset("iris")
+print(iris)
+head(iris, 5)
+describe(iris)
+
+let parts = iris |> shuffle(7) |> split(0.75)
+let train_set = parts[0]
+let test_set = parts[1]
+
+let model = train("tree", train_set, {max_depth: 3})
+let m = evaluate(model, test_set)
+print("accuracy:", pct(m.accuracy), " f1:", round(m.f1, 3))
+confusion(model, test_set)
+explain(model)
+
+# Predict a brand-new flower
+let flower = {sepal_length: 6.1, sepal_width: 2.8, petal_length: 4.7, petal_width: 1.2}
+print("new flower is a", predict(model, flower))
+''',
+    },
+    "compare": {
+        "title": "4. Compare algorithms",
+        "source": '''# Which algorithm is best on the "moons" dataset?
+let data = dataset("moons", {n_samples: 240, noise: 0.25})
+let scores = {}
+for algo in ["logistic", "knn", "naive_bayes", "tree", "forest"] {
+  let cv = cross_validate(algo, data, 5)
+  scores[algo] = round(cv.mean, 3)
+  print(format("{}: {} +/- {}", algo, pct(cv.mean), pct(cv.std)))
+}
+chart("bar", scores, {title: "5-fold CV accuracy on moons"})
+chart("scatter", data)
+''',
+    },
+    "regression": {
+        "title": "5. Predict house prices",
+        "source": '''let homes = dataset("housing") |> shuffle(1) |> split(0.8)
+let model = train("linear", homes[0], {scale: true})
+let r = evaluate(model, homes[1])
+print("R^2:", round(r.r2, 3), " RMSE: $" + str(round(r.rmse, 1)) + "k")
+explain(model)
+
+let house = {size_m2: 120, rooms: 4, age_years: 10, distance_km: 5}
+print("predicted price: $" + str(round(predict(model, house))) + "k")
+
+# Gradient descent: watch the loss fall
+let gd = train("linear", homes[0], {method: "gd", learning_rate: 0.05, epochs: 150, scale: true})
+chart("line", gd.loss_history, {title: "Gradient descent: MSE per epoch"})
+''',
+    },
+    "tuning": {
+        "title": "6. Hyper-parameter tuning",
+        "source": '''let data = dataset("iris")
+let best = tune("knn", data, {k: [1, 3, 5, 9, 15], weights: ["uniform", "distance"]}, 5)
+print("best params:", best.best_params, "score:", pct(best.best_score))
+''',
+    },
+    "unsupervised": {
+        "title": "7. Clustering & PCA",
+        "source": '''# Pretend we don't know the species: can k-means find them?
+let iris = dataset("iris")
+let flat = pca(iris, 2)
+let km = kmeans(iris, 3)
+print("inertia:", round(km.inertia, 2), " silhouette:", round(km.silhouette, 3))
+chart("scatter", flat, {title: "True species (PCA view)"})
+chart("scatter", flat, {title: "k-means clusters", color: km.labels})
+
+# Elbow method: inertia vs k
+let curve = map(range(1, 8), fn(k) => kmeans(iris, k).inertia)
+chart("line", curve, {title: "Elbow curve (k = 1..7)"})
+''',
+    },
+    "neural": {
+        "title": "8. Neural network vs spiral",
+        "source": '''let parts = dataset("spiral", {n_samples: 210}) |> shuffle(3) |> split(0.8)
+let linear = train("logistic", parts[0])
+let net = train("mlp", parts[0], {hidden_layers: [24, 24], epochs: 120, learning_rate: 0.05})
+print("logistic regression:", pct(evaluate(linear, parts[1]).accuracy))
+print("neural network:     ", pct(evaluate(net, parts[1]).accuracy))
+chart("line", net.loss_history, {title: "MLP training loss"})
+''',
+    },
+    "text": {
+        "title": "9. Text AI",
+        "source": '''let reviews = [
+  "The tutorial was clear and the examples were awesome",
+  "Slow server and broken login, very frustrating",
+  "I love how simple this framework is"
+]
+for r in reviews {
+  let s = sentiment(r)
+  print(format("[{} {}] {}", s.label, pct(s.confidence, 0), r))
+}
+print(tokenize("The quick brown fox jumps over the lazy dog"))
+''',
+    },
+}

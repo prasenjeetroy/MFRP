@@ -1,0 +1,153 @@
+"""
+python3 -m bdai.dsl -- Run BDAI Script from the terminal.
+
+    python3 -m bdai.dsl examples/01-hello.bdai     # run a file
+    python3 -m bdai.dsl -e 'print(2 ** 10)'        # run a one-liner
+    python3 -m bdai.dsl                            # interactive REPL
+    python3 -m bdai.dsl --tokens file.bdai         # show the lexer's output
+    python3 -m bdai.dsl --ast file.bdai            # show the parser's output
+
+The web DSL Studio draws tables and charts graphically.  Here they are
+rendered as plain text: tables get aligned columns, line charts become a
+sparkline and bar charts become rows of block characters.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import ast as A
+from .interpreter import Interpreter
+from .lexer import tokenize
+from .parser import parse
+
+SPARKS = "▁▂▃▄▅▆▇█"
+
+
+def sparkline(values: list[float], width: int = 60) -> str:
+    if not values:
+        return ""
+    if len(values) > width:                      # downsample long series
+        step = len(values) / width
+        values = [values[int(i * step)] for i in range(width)]
+    lo, hi = min(values), max(values)
+    span = (hi - lo) or 1.0
+    return "".join(SPARKS[int((v - lo) / span * (len(SPARKS) - 1))] for v in values)
+
+
+def render_table(item: dict) -> str:
+    columns = [str(c) for c in item.get("columns", [])]
+    rows = [[_cell(v) for v in row] for row in item.get("rows", [])]
+    widths = [max([len(c)] + [len(r[i]) for r in rows if i < len(r)]) for i, c in enumerate(columns)]
+    line = "  ".join(c.ljust(w) for c, w in zip(columns, widths))
+    out = [item.get("title", ""), line, "  ".join("-" * w for w in widths)] if item.get("title") else [line]
+    out += ["  ".join(v.rjust(w) if _is_num(v) else v.ljust(w) for v, w in zip(r, widths)) for r in rows]
+    return "\n".join(out)
+
+
+def _cell(v) -> str:
+    if isinstance(v, float):
+        return f"{v:.4g}"
+    return str(v)
+
+
+def _is_num(text: str) -> bool:
+    try:
+        float(text)
+        return True
+    except ValueError:
+        return False
+
+
+def render_chart(spec: dict) -> str:
+    kind, title = spec.get("kind"), spec.get("title") or spec.get("kind", "chart")
+    lines = [f"[{kind} chart] {title}"]
+    if kind == "line":
+        for name, values in (spec.get("series") or {}).items():
+            vals = [float(v) for v in values]
+            lines.append(f"  {name}: {sparkline(vals)}  ({vals[0]:.4g} → {vals[-1]:.4g})")
+    elif kind == "bar":
+        labels, values = spec.get("labels", []), [float(v) for v in spec.get("values", [])]
+        top = max([abs(v) for v in values] or [1]) or 1
+        pad = max([len(str(l)) for l in labels] or [0])
+        for label, v in zip(labels, values):
+            lines.append(f"  {str(label).ljust(pad)} {'█' * max(1, round(abs(v) / top * 40))} {v:.4g}")
+    else:
+        lines.append(f"  {len(spec.get('points', []))} points (open DSL Studio to see the plot)")
+    return "\n".join(lines)
+
+
+def render(item: dict) -> str:
+    kind = item.get("type")
+    if kind == "table":
+        return render_table(item)
+    if kind == "chart":
+        return render_chart(item.get("spec", {}))
+    return item.get("text", "")
+
+
+def run_source(interp: Interpreter, source: str, show_result: bool = False) -> bool:
+    interp.output = []
+    result = interp.run(source)
+    for item in result["output"]:
+        print(render(item))
+    if result["ok"] and show_result and result["result"] is not None and not result["output"]:
+        print(result["result"])
+    if not result["ok"]:
+        print(result["error"]["pretty"], file=sys.stderr)
+    return result["ok"]
+
+
+def repl():
+    interp = Interpreter(max_seconds=30)
+    print("BDAI Script REPL -- type help() for built-ins, exit or Ctrl+D to quit.")
+    buffer = []
+    while True:
+        try:
+            line = input("... " if buffer else ">>> ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if not buffer and line.strip() in ("exit", "quit"):
+            return
+        buffer.append(line)
+        source = "\n".join(buffer)
+        # Keep reading while brackets are still open (a multi-line block).
+        if sum(source.count(o) - source.count(c) for o, c in ("{}", "()", "[]")) > 0:
+            continue
+        buffer = []
+        if source.strip():
+            run_source(interp, source, show_result=True)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="python3 -m bdai.dsl", description="Run BDAI Script programs.")
+    p.add_argument("file", nargs="?", help="a .bdai file (omit for the REPL)")
+    p.add_argument("-e", "--execute", help="run this source text instead of a file")
+    p.add_argument("--tokens", action="store_true", help="print the tokens and exit")
+    p.add_argument("--ast", action="store_true", help="print the syntax tree and exit")
+    p.add_argument("--timeout", type=float, default=30.0, help="time limit in seconds (default 30)")
+    args = p.parse_args(argv)
+
+    if args.execute is not None:
+        source = args.execute
+    elif args.file:
+        with open(args.file, encoding="utf-8") as f:
+            source = f.read()
+    else:
+        repl()
+        return 0
+
+    if args.tokens:
+        for t in tokenize(source):
+            print(f"{t.line:>4}:{t.col:<3} {t.type:<8} {t.value!r}")
+        return 0
+    if args.ast:
+        print(A.dump(parse(source)))
+        return 0
+    return 0 if run_source(Interpreter(max_seconds=args.timeout), source) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,305 @@
+"""
+tests/test_server.py -- End-to-end tests over real HTTP.
+
+A real ThreadingHTTPServer is started on a free port with an in-memory
+database, and the tests talk to it with urllib, exactly as a browser would
+(including cookies).  This catches bugs that unit tests miss: middleware
+order, headers, status codes, JSON encoding.
+"""
+
+import json
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.cookiejar import CookieJar
+
+from bdai.api import create_app
+from bdai.web.framework import serve
+from bdai.web.security import RateLimiter, hash_password, password_problems, verify_password
+
+
+class Client:
+    """A tiny browser: keeps cookies, sends JSON, returns (status, headers, body)."""
+
+    def __init__(self, base):
+        self.base = base
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+
+    def request(self, method, path, body=None, headers=None, raw=None):
+        h = {"X-Requested-With": "fetch", **(headers or {})}
+        data = raw
+        if body is not None:
+            data = json.dumps(body).encode()
+            h.setdefault("Content-Type", "application/json")
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers=h)
+        try:
+            with self.opener.open(req, timeout=30) as resp:
+                status, hdrs, payload = resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as exc:
+            status, hdrs, payload = exc.code, exc.headers, exc.read()
+        ctype = hdrs.get("Content-Type", "")
+        parsed = json.loads(payload) if "json" in ctype and payload else payload.decode("utf-8", "replace")
+        return status, hdrs, parsed
+
+    def get(self, path, **kw):
+        return self.request("GET", path, **kw)
+
+    def post(self, path, body=None, **kw):
+        return self.request("POST", path, body if body is not None else {}, **kw)
+
+    def put(self, path, body, **kw):
+        return self.request("PUT", path, body, **kw)
+
+    def delete(self, path, **kw):
+        return self.request("DELETE", path, **kw)
+
+
+class ServerTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app, cls.ctx = create_app(":memory:", quiet=True)
+        ready = threading.Event()
+        holder = {}
+
+        def on_ready(httpd):
+            holder["httpd"] = httpd
+            ready.set()
+
+        threading.Thread(target=serve, args=(cls.app, "127.0.0.1", 0, on_ready), daemon=True).start()
+        ready.wait(10)
+        cls.httpd = holder["httpd"]
+        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
+        # One shared admin account (the first account becomes admin).
+        cls.admin = Client(cls.base)
+        status, _, body = cls.admin.post("/api/auth/register",
+                                         {"username": "ada", "password": "lovelace1815"})
+        assert status == 201 and body["user"]["role"] == "admin", body
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def new_user(self, name):
+        c = Client(self.base)
+        status, _, body = c.post("/api/auth/register", {"username": name, "password": "secret1234"})
+        self.assertEqual(status, 201, body)
+        self.assertEqual(body["user"]["role"], "user")
+        return c
+
+
+class AuthTests(ServerTestCase):
+    def test_health_is_public(self):
+        status, _, body = Client(self.base).get("/api/system/health")
+        self.assertEqual((status, body["status"]), (200, "ok"))
+
+    def test_protected_routes_need_login(self):
+        anon = Client(self.base)
+        for path in ("/api/notes", "/api/dashboard", "/api/ml/models"):
+            with self.subTest(path=path):
+                self.assertEqual(anon.get(path)[0], 401)
+
+    def test_me(self):
+        self.assertEqual(Client(self.base).get("/api/auth/me")[2]["user"], None)
+        self.assertEqual(self.admin.get("/api/auth/me")[2]["user"]["username"], "ada")
+
+    def test_register_validation(self):
+        c = Client(self.base)
+        self.assertEqual(c.post("/api/auth/register", {"username": "x", "password": "secret1234"})[0], 400)
+        self.assertEqual(c.post("/api/auth/register", {"username": "weakling", "password": "short"})[0], 400)
+        self.assertEqual(c.post("/api/auth/register", {"username": "ada", "password": "another123"})[0], 409)
+
+    def test_session_cookie_flags(self):
+        c = Client(self.base)
+        _, headers, _ = c.post("/api/auth/register", {"username": "cookie_monster", "password": "secret1234"})
+        cookie = headers.get("Set-Cookie")
+        self.assertIn("bdai_session=", cookie)
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Lax", cookie)
+
+    def test_login_logout_cycle(self):
+        self.new_user("grace")
+        c = Client(self.base)
+        self.assertEqual(c.post("/api/auth/login", {"username": "grace", "password": "wrong-pass1"})[0], 401)
+        self.assertEqual(c.post("/api/auth/login", {"username": "grace", "password": "secret1234"})[0], 200)
+        self.assertEqual(c.get("/api/notes")[0], 200)
+        self.assertEqual(c.post("/api/auth/logout")[0], 200)
+        self.assertEqual(c.get("/api/notes")[0], 401)
+
+    def test_unknown_user_gets_same_error(self):
+        c = Client(self.base)
+        _, _, a = c.post("/api/auth/login", {"username": "nobody_here", "password": "whatever123"})
+        _, _, b = c.post("/api/auth/login", {"username": "ada", "password": "whatever123"})
+        self.assertEqual(a["error"], b["error"])
+
+    def test_login_rate_limit(self):
+        self.new_user("target")
+        c = Client(self.base)
+        codes = [c.post("/api/auth/login", {"username": "target", "password": f"guess{i}abc"})[0]
+                 for i in range(6)]
+        self.assertEqual(codes, [401] * 5 + [429])
+        # even the right password is refused while locked out
+        self.assertEqual(c.post("/api/auth/login", {"username": "target", "password": "secret1234"})[0], 429)
+
+    def test_admin_only(self):
+        user = self.new_user("not_admin")
+        self.assertEqual(user.get("/api/admin/users")[0], 403)
+        self.assertEqual(self.admin.get("/api/admin/users")[0], 200)
+
+
+class SecurityTests(ServerTestCase):
+    def test_security_headers(self):
+        _, headers, _ = self.admin.get("/api/dashboard")
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_errors_still_get_security_headers(self):
+        _, headers, _ = Client(self.base).get("/api/notes")      # 401 from auth middleware
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+
+    def test_csrf_form_post_rejected(self):
+        status, _, _ = self.admin.request("POST", "/api/notes", raw=b"title=hi",
+                                          headers={"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(status, 415)
+
+    def test_bodyless_write_needs_header(self):
+        req = urllib.request.Request(self.base + "/api/auth/logout", method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(cm.exception.code, 403)
+
+    def test_path_traversal(self):
+        c = Client(self.base)
+        for path in ("/static/../server.py", "/static/%2e%2e/server.py", "/static/..%2fserver.py",
+                     "/static/css/../../bdai/web/security.py"):
+            with self.subTest(path=path):
+                self.assertIn(c.get(path)[0], (403, 404))
+                self.assertNotIn("PBKDF2", str(c.get(path)[2]))
+
+    def test_static_and_spa(self):
+        c = Client(self.base)
+        status, headers, body = c.get("/static/js/main.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", headers["Content-Type"])
+        status, _, body = c.get("/some/client/route")
+        self.assertEqual(status, 200)
+        self.assertIn("<!DOCTYPE html>", body)
+
+    def test_method_not_allowed_and_not_found(self):
+        self.assertEqual(self.admin.delete("/api/dashboard")[0], 405)
+        self.assertEqual(self.admin.get("/api/nope")[0], 404)
+
+    def test_bad_json(self):
+        status, _, body = self.admin.request("POST", "/api/notes", raw=b"{not json",
+                                             headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+
+
+class IsolationTests(ServerTestCase):
+    def test_users_cannot_touch_each_others_notes(self):
+        alice, bob = self.new_user("alice"), self.new_user("bob")
+        status, _, body = alice.post("/api/notes", {"title": "secret plan", "body": "42"})
+        self.assertEqual(status, 201)
+        note_id = body["note"]["id"]
+        self.assertEqual(bob.put(f"/api/notes/{note_id}", {"title": "hacked"})[0], 404)
+        self.assertEqual(bob.delete(f"/api/notes/{note_id}")[0], 404)
+        self.assertEqual(bob.get("/api/notes")[2]["notes"], [])
+        self.assertEqual(alice.get("/api/notes")[2]["notes"][0]["title"], "secret plan")
+
+
+class FeatureTests(ServerTestCase):
+    def test_notes_crud(self):
+        _, _, body = self.admin.post("/api/notes", {"title": "Gradient descent", "body": "w -= lr * g", "tags": "ml"})
+        nid = body["note"]["id"]
+        self.assertEqual(self.admin.put(f"/api/notes/{nid}", {"pinned": True})[0], 200)
+        found = self.admin.get("/api/notes?q=gradient")[2]["notes"]
+        self.assertTrue(any(n["id"] == nid and n["pinned"] for n in found))
+        self.assertIn(self.admin.delete(f"/api/notes/{nid}")[0], (200, 204))
+
+    def test_tasks(self):
+        _, _, body = self.admin.post("/api/tasks", {"title": "Learn backprop", "priority": 3})
+        tid = body["task"]["id"]
+        self.assertEqual(self.admin.put(f"/api/tasks/{tid}", {"status": "done"})[0], 200)
+        statuses = {t["id"]: t["status"] for t in self.admin.get("/api/tasks")[2]["tasks"]}
+        self.assertEqual(statuses[tid], "done")
+        self.assertEqual(self.admin.put(f"/api/tasks/{tid}", {"status": "exploded"})[0], 400)
+
+    def test_train_save_predict(self):
+        status, _, result = self.admin.post("/api/ml/train", {
+            "algorithm": "tree", "dataset": "iris", "params": {"max_depth": 3},
+            "save": True, "name": "test tree"})
+        self.assertEqual(status, 200, result)
+        self.assertGreater(result["metrics"]["accuracy"], 0.85)
+        mid = result["model_id"]
+        _, _, pred = self.admin.post(f"/api/ml/models/{mid}/predict", {"rows": [
+            {"sepal_length": 5.1, "sepal_width": 3.5, "petal_length": 1.4, "petal_width": 0.2}]})
+        self.assertEqual(pred["labels"], ["setosa"])
+        self.assertEqual(self.admin.post(f"/api/ml/models/{mid}/predict", {"rows": [[1, 2]]})[0], 400)
+        other = self.new_user("model_thief")
+        self.assertEqual(other.post(f"/api/ml/models/{mid}/predict", {"rows": [[1, 2, 3, 4]]})[0], 404)
+
+    def test_regression_training(self):
+        _, _, result = self.admin.post("/api/ml/train", {"algorithm": "linear", "dataset": "housing"})
+        self.assertGreater(result["metrics"]["r2"], 0.9)
+
+    def test_unknown_algorithm(self):
+        self.assertEqual(self.admin.post("/api/ml/train", {"algorithm": "magic"})[0], 400)
+
+    def test_dsl_run(self):
+        _, _, r = self.admin.post("/api/dsl/run", {"source": 'print("hi", 6 * 7)'})
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["output"][0]["text"], "hi 42")
+        _, _, r = self.admin.post("/api/dsl/run", {"source": "while true { }"})
+        self.assertFalse(r["ok"])
+
+    def test_text_sentiment(self):
+        _, _, r = self.admin.post("/api/ml/text", {"text": "This is wonderful and fast"})
+        self.assertEqual(r["label"], "positive")
+        self.assertTrue(r["evidence"])
+
+    def test_lessons(self):
+        _, _, body = self.admin.get("/api/lessons")
+        slugs = [l["slug"] for l in body["lessons"]]
+        self.assertGreaterEqual(len(slugs), 12)
+        self.assertIn("01-welcome", slugs)
+        status, _, md = self.admin.get("/api/lessons/01-welcome")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.admin.post("/api/lessons/01-welcome/complete")[0], 200)
+        done = {l["slug"]: l["completed_at"] for l in self.admin.get("/api/lessons")[2]["lessons"]}
+        self.assertIsNotNone(done["01-welcome"])
+        self.assertEqual(self.admin.get("/api/lessons/..%2fserver")[0], 404)
+
+    def test_route_listing(self):
+        _, _, body = self.admin.get("/api/system/routes")
+        self.assertGreater(len(body["routes"]), 40)
+
+
+class SecurityUnitTests(unittest.TestCase):
+    def test_hash_and_verify(self):
+        h = hash_password("correct horse 1", iterations=1000)
+        self.assertTrue(h.startswith("pbkdf2_sha256$1000$"))
+        self.assertTrue(verify_password("correct horse 1", h))
+        self.assertFalse(verify_password("correct horse 2", h))
+        self.assertFalse(verify_password("x", "garbage"))
+
+    def test_salts_differ(self):
+        self.assertNotEqual(hash_password("same1234", 1000), hash_password("same1234", 1000))
+
+    def test_password_rules(self):
+        self.assertTrue(password_problems("short1"))
+        self.assertTrue(password_problems("onlyletters"))
+        self.assertEqual(password_problems("good enough 42"), [])
+
+    def test_rate_limiter_window(self):
+        rl = RateLimiter(limit=2, window=0.2)
+        rl.hit("k"); rl.hit("k")
+        self.assertGreater(rl.blocked("k"), 0)
+        time.sleep(0.25)
+        self.assertEqual(rl.blocked("k"), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
