@@ -1,5 +1,5 @@
 # runtime data (SQLite database with users, sessions, notes...)
-data/
+/data/
 
 # Python
 __pycache__/
