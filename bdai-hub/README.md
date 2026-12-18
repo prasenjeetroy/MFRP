@@ -26,7 +26,43 @@ Requires Python 3.10+. Useful flags:
 
 ## Run it in the cloud (no download)
 
-**Render** (free web service):
+### PythonAnywhere (free, keeps your data)
+
+PythonAnywhere's free plan keeps files permanently, so the SQLite database (accounts, notes, tasks, progress, saved models) survives. The app talks to it through WSGI (`wsgi.py`, `bdai/web/wsgi.py`).
+
+1. Create a free **Beginner** account at pythonanywhere.com.
+2. **Consoles → Bash**, then run:
+   `git clone -b claude/vibrant-feynman-h2hcmo https://github.com/prasenjeetroy/MFRP.git`
+3. **Web → Add a new web app → Next → Manual configuration** (not Flask or Django) **→** the newest Python 3 offered (3.10+) **→ Next**.
+4. On the **Web** tab, open the **WSGI configuration file** link (`/var/www/<username>_pythonanywhere_com_wsgi.py`), delete everything in it, paste the template below, fill in your values and **Save**. This file is private to your account; never put the real values in this repository.
+5. On the **Web** tab, under **Security**, switch **Force HTTPS** on.
+6. Press the green **Reload** button and open `https://<username>.pythonanywhere.com`.
+
+```python
+import os
+import sys
+
+os.environ["BDAI_ADMIN_USER"] = "your_username"
+os.environ["BDAI_ADMIN_PASSWORD"] = "a long password with digits 2026"
+os.environ["BDAI_ACCESS_KEY"] = "key that normal users type to log in"
+os.environ["BDAI_ADMIN_KEY"] = "key that admin accounts type to log in"
+os.environ["BDAI_ALLOW_REGISTRATION"] = "1"   # "0" = nobody else can sign up
+os.environ["BDAI_SECURE_COOKIES"] = "1"       # needs Force HTTPS
+os.environ["BDAI_TRUST_X_REAL_IP"] = "1"      # PythonAnywhere's proxy sends the visitor's IP
+
+sys.path.insert(0, "/home/YOUR_PYTHONANYWHERE_USERNAME/MFRP/bdai-hub")
+from wsgi import application  # noqa: E402,F401
+```
+
+Delete the `BDAI_ACCESS_KEY` / `BDAI_ADMIN_KEY` lines if you don't want keys. If a value contains a `"`, wrap it in single quotes instead.
+
+- **Something wrong?** The **Error log** link on the Web tab shows the reason (for example a weak `BDAI_ADMIN_PASSWORD`).
+- **Updating:** in a Bash console run `cd ~/MFRP && git pull`, then press **Reload**. Your data stays.
+- **Keeping it on:** free web apps must be extended every 3 months with the **Run until 3 months from today** button on the Web tab.
+
+### Render (free, but the data is wiped)
+
+Free web service:
 
 | Setting | Value |
 |---|---|
@@ -134,7 +170,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 87 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction.
+There are 100 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction.
 
 ## Security notes
 
