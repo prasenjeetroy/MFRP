@@ -24,6 +24,23 @@ Requires Python 3.10+. Useful flags:
 | `--quiet` | don't log every request |
 | `--secure-cookies` | mark cookies `Secure` (use when running behind HTTPS) |
 
+## Run it in the cloud (no download)
+
+**Render** (free web service):
+
+| Setting | Value |
+|---|---|
+| Branch | the branch that contains `bdai-hub/` |
+| Root Directory | `bdai-hub` |
+| Language / Runtime | Python 3 |
+| Build Command | `echo "no dependencies"` |
+| Start Command | `python3 -u server.py --host 0.0.0.0 --secure-cookies` |
+| Health Check Path | `/api/system/health` |
+
+Render tells the server which port to use through the `PORT` variable, and the server reads it. The site is public, so register your own account straight away: the first account becomes admin. Don't use `--demo` on a public site. On the free plan the service sleeps when idle, and its database resets on every deploy.
+
+**GitHub Codespaces:** create a codespace on the branch, then run `cd bdai-hub` and `python3 server.py --demo`, and open the forwarded port 8000.
+
 ## The 12 apps
 
 | App | What you learn |

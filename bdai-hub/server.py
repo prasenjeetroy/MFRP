@@ -38,7 +38,9 @@ BANNER = r"""
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Run the BDAI Hub learning server.")
     p.add_argument("--host", default=os.environ.get("BDAI_HOST", "127.0.0.1"))
-    p.add_argument("--port", type=int, default=int(os.environ.get("BDAI_PORT", 8000)))
+    # Cloud hosts such as Render tell the app which port to use in $PORT.
+    p.add_argument("--port", type=int,
+                   default=int(os.environ.get("BDAI_PORT") or os.environ.get("PORT") or 8000))
     p.add_argument("--db", default=os.environ.get("BDAI_DB", os.path.join(HERE, "data", "bdai.sqlite3")))
     p.add_argument("--demo", action="store_true", help="create a demo account (demo / demo12345)")
     p.add_argument("--quiet", action="store_true", help="don't log every request")
