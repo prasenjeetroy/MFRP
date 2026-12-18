@@ -255,6 +255,12 @@ class FeatureTests(ServerTestCase):
         _, _, r = self.admin.post("/api/dsl/run", {"source": "while true { }"})
         self.assertFalse(r["ok"])
 
+    def test_dsl_run_sends_waits_and_clears_for_playback(self):
+        _, _, r = self.admin.post("/api/dsl/run", {"source": 'print("a")\n-- after time(5000) clr_scrn\nprint("b")'})
+        self.assertTrue(r["ok"])
+        self.assertEqual([o["type"] for o in r["output"]], ["text", "wait", "clear", "text"])
+        self.assertEqual(r["output"][1]["ms"], 5000)
+
     def test_text_sentiment(self):
         _, _, r = self.admin.post("/api/ml/text", {"text": "This is wonderful and fast"})
         self.assertEqual(r["label"], "positive")

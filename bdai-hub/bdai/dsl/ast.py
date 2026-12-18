@@ -175,6 +175,41 @@ class ExprStmt(Node):
 
 
 @dataclass
+class Delay(Node):
+    """-- delay time(ms): wait, then carry on with the next line."""
+    ms: Node
+
+
+@dataclass
+class After(Node):
+    """-- after time(ms) <statement or { block }>: wait, then do it."""
+    ms: Node
+    body: list
+    is_block: bool      # a { block } gets its own scope, a single statement does not
+
+
+@dataclass
+class GroupDecl(Node):
+    """group Name { let field = value   fn __constructor__(...) { }   fn method() { } }"""
+    name: str
+    fields: list         # [(field_name, default_expr or None), ...]
+    methods: list        # [FnDecl, ...]
+
+
+@dataclass
+class ModuleDecl(Node):
+    """module name : start ... end"""
+    name: str
+    body: list
+
+
+@dataclass
+class Use(Node):
+    """use name -- copy a module's members into the current scope."""
+    name: str
+
+
+@dataclass
 class Program(Node):
     body: list
 

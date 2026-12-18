@@ -12,9 +12,9 @@ import { escapeHtml } from "./dom.js";
 
 const LANGS = {
   bdai: {
-    keywords: "let fn return if elif else while for in break continue and or not",
-    constants: "true false null pi e",
-    builtins: "print len range map filter reduce sort dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std sqrt str num help keys values push pop zip enumerate",
+    keywords: "let fn return if elif else while for in break continue and or not group module start end use after delay",
+    constants: "true false null pi e self",
+    builtins: "print clr_scrn time clock len range map filter reduce sort dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std sqrt str num help keys values push pop zip enumerate",
     comment: "#",
   },
   python: {

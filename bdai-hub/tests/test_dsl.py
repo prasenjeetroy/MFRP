@@ -159,6 +159,184 @@ class SandboxTests(unittest.TestCase):
         self.assertTrue(err["message"])
 
 
+def items(source):
+    """Run `source` and return its output as compact tuples: ("text", ...), ("wait", ms), ("clear",)."""
+    result = run(source)
+    if not result["ok"]:
+        raise AssertionError(result["error"]["pretty"])
+    out = []
+    for o in result["output"]:
+        if o["type"] == "text":
+            out.append(("text", o["text"]))
+        elif o["type"] == "wait":
+            out.append(("wait", o["ms"]))
+        else:
+            out.append((o["type"],))
+    return out
+
+
+class TimingTests(unittest.TestCase):
+    def test_the_examples_as_written(self):
+        src = """print("first")
+-- after time(5000) clr_scrn
+# Clears screen after 5000 milliseconds (5 seconds), and then does the next work
+print("second")
+-- delay time(20000)
+# Delays for 20000 milliseconds (20 seconds), and then does the after lines
+print("third")
+"""
+        self.assertEqual(items(src), [("text", "first"), ("wait", 5000), ("clear",), ("text", "second"),
+                                      ("wait", 20000), ("text", "third")])
+
+    def test_after_takes_a_statement_or_a_block(self):
+        src = """let x = 1
+-- after time(10) x += 1
+-- after time(20) {
+  let y = 10
+  print(x + y)
+}
+print(x)"""
+        self.assertEqual(items(src), [("wait", 10), ("wait", 20), ("text", "12"), ("text", "2")])
+
+    def test_waits_inside_loops_and_functions(self):
+        src = """fn beep(n) {
+  -- delay time(n * 100)
+  return n
+}
+for i in range(1, 4) {
+  -- after time(5) if i == 3 { break }
+  print(beep(i))
+}"""
+        self.assertEqual(items(src), [("wait", 5), ("wait", 100), ("text", "1"),
+                                      ("wait", 5), ("wait", 200), ("text", "2"), ("wait", 5)])
+
+    def test_clr_scrn_with_or_without_brackets(self):
+        self.assertEqual(items("clr_scrn\nclr_scrn()\nif true { clr_scrn }"), [("clear",)] * 3)
+
+    def test_waits_do_not_block_the_server_but_clock_counts_them(self):
+        result = run("let t = clock()\n-- delay time(600000)\nprint(clock() - t >= 600000)")
+        self.assertTrue(result["ok"])
+        self.assertLess(result["ms"], 2000)
+        self.assertEqual(result["output"][-1]["text"], "true")
+
+    def test_timing_errors(self):
+        cases = {
+            "-- delay time(-1)": "can't be negative",
+            "-- delay time(600001)": "10 minutes",
+            '-- delay time("soon")': "number of milliseconds",
+            "-- after time(100)": "say what to do",
+            "-- delay 100": "expected time(milliseconds)",
+            "-- wait time(5)": "after '--' write",
+            "for i in range(7) { -- delay time(600000) }": "more than an hour",
+        }
+        for src, fragment in cases.items():
+            with self.subTest(src=src):
+                err = error_of(src)
+                self.assertIn(fragment, err["message"].lower())
+                self.assertEqual(err["line"], 1)
+
+    def test_double_minus_is_still_subtraction_inside_expressions(self):
+        self.assertEqual(output("print(5 --3)\nlet x = 2 --2\nprint(x)\nprint(max(1,\n--4))"), ["8", "4", "4"])
+
+
+class GroupTests(unittest.TestCase):
+    def test_constructor_fields_and_methods(self):
+        src = """group Point {
+  let x = 0
+  let y = 0
+  fn __constructor__(x, y) {
+    self.x = x
+    self.y = y
+  }
+  fn length() { return (self.x ** 2 + self.y ** 2) ** 0.5 }
+  fn moved(dx) { return Point(self.x + dx, self.y) }
+}
+let p = Point(3, 4)
+print(p.length(), p.moved(1).x, p.x)
+p.y = 0
+print(p.length(), p, type(p), type(Point))"""
+        self.assertEqual(output(src), ["5 4 3", '3 <Point x=3, y=0> Point group'])
+
+    def test_defaults_are_fresh_for_every_object(self):
+        src = """group Bag {
+  let items = []
+  fn add(x) { push(self.items, x) }
+}
+let a = Bag()
+let b = Bag()
+a.add(1)
+print(len(a.items), len(b.items))"""
+        self.assertEqual(output(src), ["1 0"])
+
+    def test_the_example_shape(self):
+        src = """group GroupName {
+    fn __constructor__(prm) {
+        self.prm = prm
+    }
+}
+print(GroupName(7).prm)"""
+        self.assertEqual(output(src), ["7"])
+
+    def test_group_errors(self):
+        cases = {
+            "group G { }\nG(1)": "no __constructor__",
+            "group G { fn __constructor__(a) { } }\nG()": "takes 1 arguments",
+            "group G { let a = 1 }\nprint(G().b)": "has no field 'b'",
+            "group G { print(1) }": "inside a group",
+            "group G { let a = 1\nlet a = 2 }": "already has a member",
+        }
+        for src, fragment in cases.items():
+            with self.subTest(src=src):
+                self.assertIn(fragment, error_of(src)["message"].lower())
+
+
+class ModuleTests(unittest.TestCase):
+    def test_members_assignment_and_use(self):
+        src = """module tools : start
+  let factor = 2
+  fn scale(n) { return n * factor }
+end
+print(tools.scale(5), tools.factor, tools)
+tools.factor = 10
+print(tools.scale(5))
+use tools
+print(scale(1), factor)"""
+        self.assertEqual(output(src), ["10 2 <module tools>", "50", "10 10"])
+
+    def test_the_example_shape(self):
+        src = "module module_name : start\n# Write your code\nlet hi = \"hello\"\nend\nprint(module_name.hi)"
+        self.assertEqual(output(src), ["hello"])
+
+    def test_module_errors(self):
+        cases = {
+            "module m : start\nlet a = 1": "needs an 'end' line",
+            "module m : begin\nend": "expected 'start'",
+            "let x = 1\nuse x": "not a module",
+            "use nothing": "undefined module",
+            "module m : start\nreturn 1\nend": "directly inside a module",
+            "module m : start\nend\nprint(m.zzz)": "has no field",
+        }
+        for src, fragment in cases.items():
+            with self.subTest(src=src):
+                self.assertIn(fragment, error_of(src)["message"].lower())
+
+
+class ContextualKeywordTests(unittest.TestCase):
+    def test_new_words_still_work_as_names(self):
+        src = """let start = 1
+let end = 2
+let group = 3
+let module = {a: 4}
+let use = 5
+let after = 6
+let delay = 7
+let time = 8
+print(start + end + group + module.a + use + after + delay + time)
+group = group + 1
+print(group)"""
+        self.assertEqual(output(src), ["36", "4"])
+
+
 class MLBuiltinTests(unittest.TestCase):
     def test_train_and_evaluate(self):
         src = """

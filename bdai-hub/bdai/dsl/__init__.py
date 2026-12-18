@@ -175,4 +175,64 @@ for r in reviews {
 print(tokenize("The quick brown fox jumps over the lazy dog"))
 ''',
     },
+    "timers": {
+        "title": "10. Timers & clr_scrn",
+        "source": '''# Timed screens. "-- delay" waits; "-- after" waits, then does one thing.
+let started = clock()
+let n = 3
+while n > 0 {
+  clr_scrn
+  print("Launching in", n, "...")
+  -- delay time(1000)
+  n -= 1
+}
+clr_scrn
+print("Lift-off!")
+
+-- after time(2000) clr_scrn
+# Clears the screen after 2000 ms (2 seconds), then carries on
+print("The screen was cleared.")
+
+-- after time(1000) {
+  print("A { block } can follow 'after' too.")
+  print("clock() counts the waits:", round(clock() - started) >= 6000)
+}
+''',
+    },
+    "groups": {
+        "title": "11. Groups & modules",
+        "source": '''# group: like a class.  module: code kept together under one name.
+group Account {
+  let owner = "nobody"
+  let balance = 0
+  fn __constructor__(owner, balance) {
+    self.owner = owner
+    self.balance = balance
+  }
+  fn deposit(amount) {
+    self.balance += amount
+    return self
+  }
+  fn describe() {
+    return format("{} has {}", self.owner, self.balance)
+  }
+}
+
+let account = Account("Ada", 100)
+account.deposit(50).deposit(25)
+print(account.describe())
+print(account, type(account))
+
+module stats : start
+  let version = "1.0"
+  fn spread(xs) {
+    return max(xs) - min(xs)
+  }
+end
+
+print("spread:", stats.spread([3, 9, 4]), "version", stats.version)
+use stats
+print([[1, 5], [2, 8]] |> map(spread))
+''',
+    },
 }

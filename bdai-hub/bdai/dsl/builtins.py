@@ -102,9 +102,15 @@ def b_print(interp, args, node):
     interp.print(" ".join(to_str(a) for a in args))
 
 
+@builtin("clr_scrn", 0, 0, "io")
+def b_clr_scrn(interp, args, node):
+    """clr_scrn -- clear the output screen. Brackets are optional: write it alone on a line, or after a wait:  -- after time(5000) clr_scrn"""
+    interp.emit({"type": "clear"})
+
+
 @builtin("type", 1, 1, "core")
 def b_type(interp, args, node):
-    """type(x) -- the type name: number, string, bool, list, dict, function, null, dataset, model."""
+    """type(x) -- the type name: number, string, bool, list, dict, function, null, dataset, model, group, module, or a group's name for an object made from it."""
     return type_name(args[0])
 
 
@@ -324,8 +330,8 @@ def b_seed(interp, args, node):
 
 @builtin("clock", 0, 0, "core")
 def b_clock(interp, args, node):
-    """clock() -- milliseconds since an arbitrary point; subtract two to time code."""
-    return round(time.perf_counter() * 1000, 3)
+    """clock() -- milliseconds since an arbitrary point; subtract two to time code. Includes the time spent in -- delay and -- after waits."""
+    return round(time.perf_counter() * 1000 + interp.waited_ms, 3)
 
 
 # ---------------------------------------------------------------------------

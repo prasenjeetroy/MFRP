@@ -9,13 +9,24 @@ Grammar (EBNF-ish, lowest precedence first):
 
     program    := statement* EOF
     statement  := let | fn_decl | return | if | while | for
-                | "break" | "continue" | expression
+                | "break" | "continue" | timing | group | module | use
+                | "clr_scrn" | expression
     let        := "let" IDENT "=" expression
     fn_decl    := "fn" IDENT "(" params? ")" block
     if         := "if" expr block ("elif" expr block)* ("else" block)?
     while      := "while" expr block
     for        := "for" IDENT "in" expr block
     block      := "{" statement* "}"
+
+    timing     := "--" "delay" "time" "(" expr ")"
+                | "--" "after" "time" "(" expr ")" ( block | statement )
+    group      := "group" IDENT "{" ( "let" IDENT ("=" expr)? | fn_decl )* "}"
+    module     := "module" IDENT ":" "start" statement* "end"
+    use        := "use" IDENT
+
+`group`, `module`, `use`, `start`, `end`, `after`, `delay`, `time` and
+`clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
+positions, so older scripts that use them as variable names still work.
 
     expression := assignment
     assignment := pipe (("=" | "+=" | "-=" | "*=" | "/=") assignment)?
@@ -118,8 +129,33 @@ class Parser:
             self.error(f"Expected end of statement, found {self.describe(self.tok)}. "
                        "Put each statement on its own line or separate them with ';'")
 
+    def peek_tok(self, offset: int = 1) -> Token:
+        return self.tokens[min(self.i + offset, len(self.tokens) - 1)]
+
+    def at_end_of_statement(self, offset: int = 0) -> bool:
+        t = self.peek_tok(offset)
+        return t.type in ("NEWLINE", "EOF") or (t.type == "OP" and t.value in (";", "}"))
+
     def statement(self):
         t = self.tok
+        if self.check_op("--"):
+            return self.timing_stmt()
+        if t.type == "IDENT":
+            nxt, after_next = self.peek_tok(1), self.peek_tok(2)
+            if t.value == "group" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == "{":
+                return self.group_stmt()
+            if t.value == "module" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == ":":
+                return self.module_stmt()
+            if t.value == "use" and nxt.type == "IDENT" and self.at_end_of_statement(2):
+                self.advance()
+                return self.node(A.Use, t, self.advance().value)
+            if t.value == "clr_scrn" and self.at_end_of_statement(1):
+                # `clr_scrn` on its own means clr_scrn(): no brackets needed
+                self.advance()
+                call = self.node(A.Call, t, self.node(A.Name, t, "clr_scrn"), [])
+                return self.node(A.ExprStmt, t, call)
         if t.type == "KEYWORD":
             handler = {
                 "let": self.let_stmt, "fn": self.fn_stmt, "return": self.return_stmt,
@@ -150,6 +186,76 @@ class Parser:
             self.end_statement()
         self.advance()
         return body
+
+    # -- timing, groups and modules -------------------------------------------
+    def timing_stmt(self):
+        t = self.advance()                       # the "--"
+        if not (self.check("IDENT", "after") or self.check("IDENT", "delay")):
+            self.error("After '--' write 'after time(ms) ...' or 'delay time(ms)'")
+        word = self.advance().value
+        if not self.check("IDENT", "time"):
+            self.error(f"Expected time(milliseconds) after '{word}', e.g. -- {word} time(2000)")
+        self.advance()
+        self.expect_op("(", " after 'time'")
+        ms = self.expression()
+        self.expect_op(")", " to close time(...)")
+        if word == "delay":
+            return self.node(A.Delay, t, ms)
+        if self.at_end_of_statement():
+            self.error("Say what to do after the wait, e.g. -- after time(5000) clr_scrn")
+        if self.check_op("{"):
+            return self.node(A.After, t, ms, self.block("after"), True)
+        return self.node(A.After, t, ms, [self.statement()], False)
+
+    def group_stmt(self):
+        t = self.advance()                       # "group"
+        name = self.advance().value
+        self.expect_op("{", f" after the group name '{name}'")
+        fields, methods, seen = [], [], set()
+        self.skip_newlines()
+        while not self.check_op("}"):
+            if self.check("EOF"):
+                self.error(f"Group '{name}' is missing its closing '}}'", t)
+            member = self.tok
+            if self.check_kw("fn") and self.peek_tok().type == "IDENT":
+                method = self.fn_stmt()
+                member_name = method.name
+                methods.append(method)
+            elif self.check_kw("let"):
+                self.advance()
+                member_name = self.expect_ident(" after 'let'")
+                value = None
+                if self.check_op("="):
+                    self.advance()
+                    value = self.expression()
+                fields.append((member_name, value))
+            else:
+                self.error("Inside a group, write 'let field = value' or "
+                           f"'fn name() {{ ... }}', not {self.describe(member)}")
+            if member_name in seen:
+                self.error(f"Group '{name}' already has a member called '{member_name}'", member)
+            seen.add(member_name)
+            self.end_statement()
+            self.skip_newlines()
+        self.advance()
+        return self.node(A.GroupDecl, t, name, fields, methods)
+
+    def module_stmt(self):
+        t = self.advance()                       # "module"
+        name = self.advance().value
+        self.expect_op(":", " after the module name (module name : start)")
+        if not self.check("IDENT", "start"):
+            self.error("Expected 'start' (module name : start)")
+        self.advance()
+        body = []
+        self.end_statement()
+        while not (self.check("IDENT", "end") and self.at_end_of_statement(1)):
+            if self.check("EOF"):
+                self.error(f"Module '{name}' needs an 'end' line", t)
+            body.append(self.statement())
+            self.end_statement()
+        self.advance()                           # "end"
+        return self.node(A.ModuleDecl, t, name, body)
 
     def let_stmt(self):
         t = self.advance()

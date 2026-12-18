@@ -184,6 +184,32 @@ help(map)
 
 ML values (`DatasetValue`, `ModelValue`) are Python objects that expose `dsl_member` and `dsl_index`, so `iris.features` and `iris["petal_length"]` work.
 
+### Adding features: timers, groups and modules
+
+Each new feature touches the same three stages. Here is how four of them were added.
+
+**`-- delay time(2000)` and `-- after time(5000) clr_scrn`.** In the lexer, `--` is one token only at the *start* of a statement (`_at_statement_start`). Everywhere else it is still two minus signs, so `5 --3` is still 8. The parser then expects `after` or `delay`, then `time(...)`. These words are **contextual keywords**: they are only special right there, so a variable called `time` still works. The interpreter does *not* sleep. A sleeping script would tie up a server thread, so `exec_Delay` records `{"type": "wait", "ms": 2000}` in the output. DSL Studio plays the output back with the real pauses, and `clr_scrn` arrives as `{"type": "clear"}`. This "record now, replay later" design is how many game engines and test tools handle time.
+
+**`group`** is BDAI Script's class:
+
+```bdai
+group Counter {
+  let count = 0
+  fn __constructor__(start) { self.count = start }
+  fn up() {
+    self.count += 1
+    return self.count
+  }
+}
+let c = Counter(10)
+c.up()
+print(c.up(), c)
+```
+
+Calling a group makes an `Instance`. Each field's default is evaluated again for every object, so two objects never share one list. A method is an ordinary `Function` whose closure has one extra variable, `self`. That is all a "bound method" is: the closure trick from section 3, used again.
+
+**`module name : start ... end`** runs its body in a new scope and keeps that scope's variables as the module's members. Functions in the module share that scope. So after `tools.factor = 10`, `tools.scale(5)` sees the new value. `use tools` copies every member into the current scope.
+
 ## 4. The sandbox: running untrusted code safely
 
 Anyone logged in can run code on the server, so the interpreter enforces limits (`bdai/dsl/interpreter.py`):
@@ -194,6 +220,7 @@ Anyone logged in can run code on the server, so the interpreter enforces limits 
 | time | 5 s | slow loops that stay under the step limit |
 | call depth | 120 | runaway recursion |
 | output | 2,000 items | printing forever |
+| waits | 10 min each, 1 h per run | `-- delay` that never ends (waits are replayed, never slept on the server) |
 | repetition / exponent size | capped | memory bombs such as `"x" * 1000000000` |
 
 `tick()` counts every node evaluated and checks the clock every 2,000 steps.

@@ -5,6 +5,11 @@
  * trick: you type into a real <textarea> (so undo, selection, IME and
  * accessibility all just work) whose text is invisible, while a <pre> behind
  * it shows the same text with syntax colours.  We keep their scroll in sync.
+ *
+ * Scripts run on the server, which sends back the whole output at once.
+ * `-- delay time(ms)` and `clr_scrn` arrive as "wait" and "clear" items, and
+ * play() shows the output in real time: it pauses for each wait and empties
+ * the screen for each clear.  Stop, or running again, ends the playback.
  */
 
 import { api } from "../core/api.js";
@@ -70,7 +75,10 @@ export async function mount(root) {
   const tabsHost = h("div", { class: "tabs" });
   let mode = "output";
 
+  let playback = 0;   // the output being played back; bumping it ends that playback
   const runBtn = h("button", { class: "btn primary", onClick: () => busy(runBtn, run) }, icon("play"), "Run");
+  const stopBtn = h("button", { class: "btn", hidden: true, title: "Stop the waits and the rest of the output",
+    onClick: () => { stopPlayback(); fill(consoleMeta, h("span", {}, "■ stopped")); } }, icon("x"), "Stop");
   const inspectBtn = h("button", { class: "btn", onClick: () => busy(inspectBtn, inspect), title: "Show tokens & syntax tree" }, icon("layers"), "Inspect");
   const saveBtn = h("button", { class: "btn", onClick: save }, icon("save"), "Save");
   const exampleSel = h("select", { class: "select", style: { width: "auto" }, onChange: () => {
@@ -92,7 +100,7 @@ export async function mount(root) {
         h("section", { class: "card small muted" }, h("div", { class: "card-head" }, h("h3", {}, "Cheat sheet")),
           h("pre", { class: "code", style: { fontSize: "0.72rem" }, html: highlight(CHEAT, "bdai") }))),
       h("section", { class: "card flush editor-wrap" },
-        h("div", { class: "editor-toolbar" }, runBtn, inspectBtn, saveBtn, h("div", { class: "grow" }), exampleSel),
+        h("div", { class: "editor-toolbar" }, runBtn, stopBtn, inspectBtn, saveBtn, h("div", { class: "grow" }), exampleSel),
         editor),
       h("section", { class: "card flush console" },
         h("div", { style: { padding: "0 12px" } }, tabsHost),
@@ -107,21 +115,64 @@ export async function mount(root) {
   async function run() {
     mode = "output";
     setTabs();
+    const id = stopPlayback();
     try {
       const r = await api.post("/api/dsl/run", { source });
+      if (id !== playback) return;
       errorLine = r.error?.line ?? null;
       sync();
-      fill(consoleBody, r.output.map(renderItem), r.error ? h("div", { class: "console-line err" }, r.error.pretty) : null,
-        !r.output.length && !r.error ? h("div", { class: "faint small" }, "(no output — use print(...))") : null);
-      fill(consoleMeta, h("span", {}, r.ok ? "✓ finished" : "✗ error"), h("span", {}, `${r.steps.toLocaleString()} steps`), h("span", {}, `${r.ms} ms`),
-        r.result && r.ok ? h("span", { class: "mono" }, `→ ${r.result.slice(0, 60)}`) : null);
+      play(r, id);    // not awaited: Run stays usable while the output plays
     } catch (err) {
-      fill(consoleBody, h("div", { class: "console-line err" }, err.message));
+      if (id === playback) fill(consoleBody, h("div", { class: "console-line err" }, err.message));
     }
+  }
+
+  function stopPlayback() {
+    stopBtn.hidden = true;
+    return ++playback;
+  }
+
+  async function play(r, id) {
+    fill(consoleBody);
+    stopBtn.hidden = !r.output.some((item) => item.type === "wait");
+    for (const item of r.output) {
+      if (item.type === "clear") fill(consoleBody);
+      else if (item.type === "wait") {
+        if (!(await countdown(item.ms, id))) return;
+      } else {
+        consoleBody.append(renderItem(item));
+        consoleBody.scrollTop = consoleBody.scrollHeight;
+      }
+    }
+    stopBtn.hidden = true;
+    if (r.error) consoleBody.append(h("div", { class: "console-line err" }, r.error.pretty));
+    if (!r.error && !r.output.some((item) => item.type !== "wait" && item.type !== "clear")) {
+      consoleBody.append(h("div", { class: "faint small" }, "(no output — use print(...))"));
+    }
+    const waited = r.output.reduce((total, item) => total + (item.type === "wait" ? item.ms : 0), 0);
+    fill(consoleMeta, h("span", {}, r.ok ? "✓ finished" : "✗ error"), h("span", {}, `${r.steps.toLocaleString()} steps`), h("span", {}, `${r.ms} ms`),
+      waited ? h("span", {}, `⏳ ${fmtSeconds(waited)} of waits`) : null,
+      r.result && r.ok ? h("span", { class: "mono" }, `→ ${r.result.slice(0, 60)}`) : null);
+  }
+
+  // Wait `ms`, showing a countdown.  Resolves false if the playback was stopped.
+  function countdown(ms, id) {
+    const end = performance.now() + ms;
+    return new Promise((resolve) => {
+      const tick = () => {
+        if (id !== playback) return resolve(false);
+        const left = end - performance.now();
+        if (left <= 0) return resolve(true);
+        fill(consoleMeta, h("span", {}, `⏳ waiting ${fmtSeconds(left)}…`));
+        setTimeout(tick, Math.min(100, left));
+      };
+      tick();
+    });
   }
 
   async function inspect() {
     if (mode === "output") mode = "tokens";
+    stopPlayback();
     setTabs();
     const r = await api.post("/api/dsl/inspect", { source });
     if (!r.ok) return fill(consoleBody, h("div", { class: "console-line err" }, r.error.pretty));
@@ -168,6 +219,11 @@ export async function mount(root) {
   sync();
   loadScripts();
   run();
+  return () => { playback += 1; };   // leaving the page ends any playback
+}
+
+function fmtSeconds(ms) {
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
 // ------------------------------------------------------------------ output items
@@ -218,4 +274,13 @@ for i in range(3) { print(i) }
 while x > 0 { x -= 1 }
 let d = {k: 5}      # dict: d.k
 let l = [1, 2, 3]   # list: l[0]
-l |> map(sq)        # pipe = map(l, sq)`;
+l |> map(sq)        # pipe = map(l, sq)
+-- delay time(2000)  # wait 2 s
+-- after time(5000) clr_scrn
+group Point {       # like a class
+  let x = 0
+  fn __constructor__(x) { self.x = x }
+}
+module tools : start
+  fn twice(n) { return n * 2 }
+end                 # tools.twice(4), use tools`;

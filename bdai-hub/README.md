@@ -122,7 +122,7 @@ Keep the values out of the code and the start command: the repository is public,
 | **ML Lab** | Train 10 algorithms on 8 datasets. See decision boundaries, confusion matrices, loss curves, feature importances and tree rules; save models and predict |
 | **Neural Playground** | Build a network layer by layer and watch the boundary form epoch by epoch |
 | **Cluster Lab** | k-means with the elbow curve, silhouette score and convergence |
-| **DSL Studio** | Write BDAI Script with syntax highlighting, see tokens and the syntax tree, save scripts |
+| **DSL Studio** | Write BDAI Script with syntax highlighting, see tokens and the syntax tree, save scripts. Output plays back in real time, with `-- delay` waits and `clr_scrn` |
 | **Data Explorer** | Upload a CSV for an automatic profile, histograms, a correlation heatmap and insights; train on your own data |
 | **Text AI** | Naive Bayes sentiment with per-word evidence, per-sentence analysis and term frequencies |
 | **Academy** | 12 lessons, with runnable code blocks and progress tracking |
@@ -170,7 +170,44 @@ python3 -m bdai.dsl -e 'print(2 ** 10)'             # one-liner
 python3 -m bdai.dsl                                 # interactive REPL
 python3 -m bdai.dsl --tokens examples/01-hello.bdai # lexer output
 python3 -m bdai.dsl --ast examples/01-hello.bdai    # syntax tree
+python3 -m bdai.dsl --fast examples/06-groups-and-modules.bdai  # skip the waits
 ```
+
+### Timers, groups and modules
+
+```bdai
+print("Get ready")
+-- after time(5000) clr_scrn
+# Clears the screen after 5000 milliseconds (5 seconds), then does the next work
+-- delay time(2000)
+# Waits 2000 milliseconds (2 seconds), then runs the lines after it
+
+group Point {                      # like a class
+  let x = 0
+  fn __constructor__(x) {
+    self.x = x
+  }
+  fn show() { print("x =", self.x) }
+}
+Point(3).show()
+
+module tools : start
+  fn twice(n) { return n * 2 }
+end
+print(tools.twice(4))              # name.member
+use tools                          # or bring every member in
+print(twice(5))
+```
+
+| Statement | What it does |
+|---|---|
+| `-- delay time(ms)` | Waits `ms` milliseconds, then carries on (at most 10 minutes; 1 hour in total per run) |
+| `-- after time(ms) ...` | Waits, then does one statement or a `{ block }` |
+| `clr_scrn` | Clears the output screen; the brackets are optional |
+| `group Name { ... }` | Fields (`let`), methods (`fn`), `__constructor__` runs on `Name(...)`, `self` is the object |
+| `module name : start ... end` | Runs its code once and keeps what it defines under `name`; `use name` copies it all in |
+
+Scripts run on the server, which never sleeps: a wait is recorded in the output, and DSL Studio plays the output back with the real pauses (Stop ends it early). `clock()` counts the waits. In the terminal, waits really pause and `clr_scrn` clears the terminal. `group`, `module`, `use`, `start`, `end`, `after`, `delay` and `time` are only special in these positions, so they still work as variable names.
 
 ## Project layout
 
@@ -196,7 +233,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 117 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 133 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups and modules) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 

@@ -13,6 +13,10 @@ Key ideas you'll meet here:
     of deeply nested evaluation, which Python exceptions do naturally.
   * SANDBOXING: the script runs on our server, so we count every step and
     enforce limits on time, recursion depth and output size.
+  * WAITS WITHOUT SLEEPING: `-- delay time(ms)` must not tie up a server
+    thread, so it records {"type": "wait", "ms": ...} in the output instead.
+    DSL Studio plays the output back with the real pauses, and clock()
+    moves forward by every wait, so timing code still adds up.
 """
 
 from __future__ import annotations
@@ -27,6 +31,9 @@ from .parser import parse
 
 # Each script-level call uses ~10 Python frames; make room for max_depth.
 sys.setrecursionlimit(max(sys.getrecursionlimit(), 8000))
+
+MAX_WAIT_MS = 10 * 60 * 1000          # one -- delay / -- after: 10 minutes
+MAX_TOTAL_WAIT_MS = 60 * 60 * 1000    # all waits in one run: 1 hour
 
 
 # ---------------------------------------------------------------------------
@@ -46,6 +53,84 @@ class Function:
 
     def __repr__(self):
         return f"<fn {self.name}({', '.join(self.params)})>"
+
+
+class Group:
+    """A group (BDAI Script's class): fields with defaults plus methods.
+
+    Calling a group makes an Instance.  Each method runs in a scope where
+    `self` is that instance.
+    """
+
+    dsl_type = "group"
+
+    def __init__(self, name, fields, methods, closure):
+        self.name = name
+        self.fields = fields          # [(name, default_expr or None), ...]
+        self.methods = methods        # {name: FnDecl}
+        self.closure = closure
+
+    def bind(self, instance, method_name):
+        decl = self.methods[method_name]
+        scope = Environment(self.closure)
+        scope.define("self", instance)
+        return Function(f"{self.name}.{method_name}", decl.params, decl.body, scope)
+
+    def __repr__(self):
+        return f"<group {self.name}>"
+
+
+class Instance:
+    """One object made from a group: `let p = Point(3, 4)`."""
+
+    def __init__(self, group):
+        self.group = group
+        self.fields: dict[str, Any] = {}
+
+    @property
+    def dsl_type(self):
+        return self.group.name
+
+    @property
+    def dsl_fields(self):
+        return list(self.fields) + [m for m in self.group.methods if m not in self.fields]
+
+    def dsl_member(self, name):
+        if name in self.fields:
+            return self.fields[name]
+        if name in self.group.methods:
+            return self.group.bind(self, name)
+        raise KeyError(name)
+
+    def dsl_set(self, name, value):
+        self.fields[name] = value
+
+    def __repr__(self):
+        inner = ", ".join(f"{k}={to_str(v, True)}" for k, v in self.fields.items())
+        return f"<{self.group.name}{' ' + inner if inner else ''}>"
+
+
+class Module:
+    """`module name : start ... end` -- everything the body defined, under one name."""
+
+    dsl_type = "module"
+
+    def __init__(self, name, members):
+        self.name = name
+        self.members = members        # the module scope's own variables
+
+    @property
+    def dsl_fields(self):
+        return list(self.members)
+
+    def dsl_member(self, name):
+        return self.members[name]     # KeyError -> "module has no field ..."
+
+    def dsl_set(self, name, value):
+        self.members[name] = value
+
+    def __repr__(self):
+        return f"<module {self.name}>"
 
 
 class Builtin:
@@ -192,6 +277,7 @@ class Interpreter:
         self.depth = 0
         self.output: list[dict] = []        # [{"type": "text", "text": ...}, ...]
         self.globals = Environment()
+        self.waited_ms = 0.0                # total of every -- delay / -- after
         self._deadline = 0.0
         from .builtins import install       # local import avoids a cycle
         install(self)
@@ -202,6 +288,7 @@ class Interpreter:
         started = time.perf_counter()
         self._deadline = started + self.max_seconds
         self.steps = 0
+        self.waited_ms = 0.0
         error = None
         result = None
         try:
@@ -312,6 +399,66 @@ class Interpreter:
                 break
             except ContinueSignal:
                 continue
+
+    # -- waits, groups and modules -----------------------------------------
+    def wait(self, node, env):
+        ms = self.eval(node.ms, env)
+        if not isinstance(ms, (int, float)) or isinstance(ms, bool):
+            self.error(node, f"time() needs a number of milliseconds, not a {type_name(ms)}")
+        if ms != ms or ms < 0:
+            self.error(node, "time() can't be negative")
+        if ms > MAX_WAIT_MS:
+            self.error(node, f"time() is limited to {MAX_WAIT_MS} ms (10 minutes)")
+        if self.waited_ms + ms > MAX_TOTAL_WAIT_MS:
+            raise DSLLimitError("All the waits together come to more than an hour",
+                                node.line, node.col)
+        self.waited_ms += ms
+        self.emit({"type": "wait", "ms": ms})
+
+    def exec_Delay(self, node, env):
+        self.wait(node, env)
+
+    def exec_After(self, node, env):
+        self.wait(node, env)
+        if node.is_block:
+            self.execute_block(node.body, Environment(env))
+        else:
+            return self.execute(node.body[0], env)
+
+    def exec_GroupDecl(self, node, env):
+        methods = {m.name: m for m in node.methods}
+        env.define(node.name, Group(node.name, node.fields, methods, env))
+
+    def instantiate(self, group, args, node):
+        instance = Instance(group)
+        for name, default in group.fields:
+            instance.fields[name] = None if default is None else self.eval(default, group.closure)
+        if "__constructor__" in group.methods:
+            self.call(group.bind(instance, "__constructor__"), args, node)
+        elif args:
+            self.error(node, f"{group.name} has no __constructor__, so it takes no values "
+                             f"(got {len(args)})")
+        return instance
+
+    def exec_ModuleDecl(self, node, env):
+        scope = Environment(env)
+        try:
+            self.execute_block(node.body, scope)
+        except ReturnSignal:
+            self.error(node, "'return' can't be used directly inside a module")
+        except (BreakSignal, ContinueSignal):
+            self.error(node, "'break'/'continue' can't be used directly inside a module")
+        env.define(node.name, Module(node.name, scope.vars))
+
+    def exec_Use(self, node, env):
+        scope = env.lookup(node.name)
+        if scope is None:
+            self.error(node, f"Undefined module '{node.name}'." + suggest(node.name, env.all_names()))
+        module = scope.vars[node.name]
+        if not isinstance(module, Module):
+            self.error(node, f"'{node.name}' is a {type_name(module)}, not a module")
+        for name, value in module.members.items():
+            env.define(name, value)
 
     def exec_Break(self, node, env):
         raise BreakSignal()
@@ -486,9 +633,12 @@ class Interpreter:
                 self.error(node, f"Cannot assign into a {type_name(obj)}")
         else:  # Member
             obj = self.eval(target.obj, env)
-            if not isinstance(obj, dict):
+            if isinstance(obj, dict):
+                obj[target.name] = value
+            elif hasattr(obj, "dsl_set"):
+                obj.dsl_set(target.name, value)
+            else:
                 self.error(node, f"Cannot set field on a {type_name(obj)}")
-            obj[target.name] = value
         return value
 
     def eval_Call(self, node, env):
@@ -532,6 +682,8 @@ class Interpreter:
                 return ret.value
             finally:
                 self.depth -= 1
+        if isinstance(callee, Group):
+            return self.instantiate(callee, args, node)
         self.error(node, f"{type_name(callee)} is not callable")
 
 

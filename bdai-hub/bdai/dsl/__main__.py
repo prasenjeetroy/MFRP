@@ -6,16 +6,19 @@ python3 -m bdai.dsl -- Run BDAI Script from the terminal.
     python3 -m bdai.dsl                            # interactive REPL
     python3 -m bdai.dsl --tokens file.bdai         # show the lexer's output
     python3 -m bdai.dsl --ast file.bdai            # show the parser's output
+    python3 -m bdai.dsl --fast file.bdai           # don't pause for -- delay / -- after
 
 The web DSL Studio draws tables and charts graphically.  Here they are
 rendered as plain text: tables get aligned columns, line charts become a
-sparkline and bar charts become rows of block characters.
+sparkline and bar charts become rows of block characters.  Waits really
+pause here (Ctrl+C stops), and clr_scrn clears the terminal.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 
 from . import ast as A
 from .interpreter import Interpreter
@@ -87,11 +90,31 @@ def render(item: dict) -> str:
     return item.get("text", "")
 
 
-def run_source(interp: Interpreter, source: str, show_result: bool = False) -> bool:
+def show(item: dict, pause: bool = True):
+    kind = item.get("type")
+    if kind == "wait":
+        if pause:
+            sys.stdout.flush()
+            time.sleep(item["ms"] / 1000)
+    elif kind == "clear":
+        if sys.stdout.isatty():
+            print("\033[2J\033[H", end="", flush=True)    # ANSI: clear screen, cursor home
+        else:
+            print("--- screen cleared ---")
+    else:
+        print(render(item))
+
+
+def run_source(interp: Interpreter, source: str, show_result: bool = False,
+               pause: bool = True) -> bool:
     interp.output = []
     result = interp.run(source)
-    for item in result["output"]:
-        print(render(item))
+    try:
+        for item in result["output"]:
+            show(item, pause)
+    except KeyboardInterrupt:
+        print("\nStopped.", file=sys.stderr)
+        return False
     if result["ok"] and show_result and result["result"] is not None and not result["output"]:
         print(result["result"])
     if not result["ok"]:
@@ -128,6 +151,7 @@ def main(argv=None) -> int:
     p.add_argument("--tokens", action="store_true", help="print the tokens and exit")
     p.add_argument("--ast", action="store_true", help="print the syntax tree and exit")
     p.add_argument("--timeout", type=float, default=30.0, help="time limit in seconds (default 30)")
+    p.add_argument("--fast", action="store_true", help="don't pause for -- delay / -- after waits")
     args = p.parse_args(argv)
 
     if args.execute is not None:
@@ -146,7 +170,7 @@ def main(argv=None) -> int:
     if args.ast:
         print(A.dump(parse(source)))
         return 0
-    return 0 if run_source(Interpreter(max_seconds=args.timeout), source) else 1
+    return 0 if run_source(Interpreter(max_seconds=args.timeout), source, pause=not args.fast) else 1
 
 
 if __name__ == "__main__":

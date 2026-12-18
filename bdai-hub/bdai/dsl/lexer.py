@@ -20,6 +20,10 @@ Newlines matter in BDAI Script because they end statements, BUT:
         dataset("iris")
           |> shuffle()
           |> split(0.8)
+
+`--` at the START of a statement is one token, the timing marker in
+`-- delay time(2000)` and `-- after time(5000) clr_scrn`.  Anywhere else
+it is still two minus signs, so `5 --3` is 5 - (-3) = 8.
 """
 
 from __future__ import annotations
@@ -103,6 +107,10 @@ class Lexer:
                 self._number(line, col)
             elif ch in "\"'":
                 self._string(line, col)
+            elif ch == "-" and self.peek(1) == "-" and self._at_statement_start():
+                self.advance()
+                self.advance()
+                self.add("OP", "--", line, col)
             elif ch.isalpha() or ch == "_":
                 self._identifier(line, col)
             else:
@@ -121,6 +129,15 @@ class Lexer:
         if self._next_line_continues():
             return
         self.add("NEWLINE", "\n", line, col)
+
+    def _at_statement_start(self) -> bool:
+        """Is the next token the first one of a statement?"""
+        if self.brackets and self.brackets[-1] in "([":
+            return False
+        if not self.tokens:
+            return True
+        last = self.tokens[-1]
+        return last.type == "NEWLINE" or (last.type == "OP" and last.value in ("{", ";"))
 
     def _next_line_continues(self) -> bool:
         """Does the next non-blank, non-comment line start with |> or . ?"""
