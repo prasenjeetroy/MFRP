@@ -13,6 +13,40 @@ const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 let pyodide = null;
 let inputLines = [];
 
+// Python output is sent a line at a time. A line without its newline yet (such as
+// an input() prompt) waits here, so the answer can be shown after it as in a terminal.
+const decoder = new TextDecoder();
+let pendingOut = "";
+
+function writeOut(bytes) {
+  const lines = (pendingOut + decoder.decode(bytes, { stream: true })).split("\n");
+  pendingOut = lines.pop();
+  for (const text of lines) postMessage({ type: "out", text });
+  return bytes.length;
+}
+
+function flushOut(extra = "") {
+  if (pendingOut || extra) postMessage({ type: "out", text: pendingOut + extra });
+  pendingOut = "";
+}
+
+// At the end of a run: empty Python's own buffers, then send what is left.
+function endOutput() {
+  try {
+    pyodide.runPython("import sys\nsys.stdout.flush()\nsys.stderr.flush()");
+  } catch {
+    // a program that replaced sys.stdout may not flush; nothing to show then
+  }
+  flushOut();
+}
+
+function readLine() {
+  if (!inputLines.length) return null;   // no more input: input() raises EOFError
+  const line = inputLines.shift();
+  flushOut(line);   // echo the answer after its prompt
+  return `${line}\n`;
+}
+
 // Python's own frames (inside Pyodide) only get in the way of the user's traceback.
 function cleanTraceback(text) {
   const out = [];
@@ -30,10 +64,10 @@ async function load() {
   postMessage({ type: "status", text: "Loading Python… (about 10 MB the first time)" });
   const { loadPyodide } = await import(`${PYODIDE_URL}pyodide.mjs`);
   pyodide = await loadPyodide({ indexURL: PYODIDE_URL });
-  pyodide.setStdout({ batched: (text) => postMessage({ type: "out", text }) });
+  pyodide.setStdout({ write: writeOut });
   pyodide.setStderr({ batched: (text) => postMessage({ type: "err", text }) });
   // input() reads the lines typed in the "Input" box, one per call.
-  pyodide.setStdin({ stdin: () => (inputLines.length ? `${inputLines.shift()}\n` : null) });
+  pyodide.setStdin({ stdin: readLine });
   postMessage({ type: "ready", version: pyodide.version });
 }
 
@@ -59,8 +93,10 @@ self.onmessage = async (event) => {
       errorCallback: (text) => postMessage({ type: "err", text }),
     });
     await pyodide.runPythonAsync(code, { globals, filename: "main.py" });
+    endOutput();
     postMessage({ type: "done", ms: Math.round(performance.now() - started) });
   } catch (error) {
+    endOutput();
     const text = cleanTraceback(String(error && error.message || error));
     const match = [...text.matchAll(/File "main\.py", line (\d+)/g)].pop();
     postMessage({ type: "error", text, line: match ? Number(match[1]) : null });
