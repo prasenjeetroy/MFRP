@@ -3,6 +3,7 @@
 // Each page has a load function. They talk to the Python API with fetch().
 // =========================================================================
 
+import { BdaiError, runBdai } from "./bdai-script.js";
 import { renderChart, redrawCharts } from "./charts.js";
 
 // ------------------------------------------------------------------ helpers
@@ -120,6 +121,7 @@ const PAGES = {
   ask: initAsk,
   people: loadPeople,
   mathopea: initMathopea,
+  studio: initStudio,
   experimentium: initExperimentium,
   databell: initDatabell,
   knowledge: initKnowledge,
@@ -1164,6 +1166,637 @@ async function runPlan() {
     const field = $(`#plan-rows tr[data-dept="${CSS.escape(d.department)}"] [name="salary"]`);
     if (field) field.placeholder = d.hire_salary ? String(Math.round(d.hire_salary)) : "required";
   }
+}
+
+// ================================================================== DSL STUDIO
+
+const BDAI_EXAMPLES = {
+  "Countdown: delay, after and clr_scrn": `# A countdown that redraws the screen every second.
+let n = 5
+while n > 0 {
+    clr_scrn
+    print("Launching in", n, "...")
+    -- delay time(1000)
+    n -= 1
+}
+print("Lift-off!")
+
+-- after time(2000) clr_scrn
+# Clears the screen after 2 seconds, then carries on
+print("The screen was cleared. Bye!")`,
+  "Hello, BDAI": `# Lines starting with # are comments.
+let name = "BDAI"
+let year = 2026
+print("Hello from", name, "in", year)
+
+let languages = ["BDAI Script", "Python", "JavaScript"]
+for lang in languages {
+    print("-", lang, "has", len(lang), "letters")
+}
+
+if len(languages) > 2 {
+    print("That's", len(languages), "languages!")
+} else {
+    print("Just a few languages.")
+}`,
+  "Groups (like classes)": `# A group bundles data (fields) and functions together, like a class.
+group Account {
+    let balance = 0
+
+    fn __constructor__(owner) {
+        self.owner = owner
+    }
+
+    fn deposit(amount) {
+        self.balance += amount
+        return self
+    }
+
+    fn report() {
+        print(self.owner, "has", self.balance)
+    }
+}
+
+let a = Account("Bhavyam")
+a.deposit(100).deposit(50)
+a.report()
+
+let b = Account("Mathopea")
+b.report()
+print(type(a), a)`,
+  "Modules": `# A module keeps related code together under one name.
+module geometry : start
+    let pi = 3.14159
+
+    fn circle_area(r) {
+        return round(pi * r * r, 2)
+    }
+
+    fn square_area(side) {
+        return side * side
+    }
+end
+
+print("Circle:", geometry.circle_area(2))
+print("Square:", geometry.square_area(3))
+
+# 'use' brings everything from the module in by name
+use geometry
+print("Circle again:", circle_area(1), "with pi =", pi)`,
+  "Loading bar": `# Draws a loading bar, then clears it.
+for step in range(0, 11) {
+    clr_scrn
+    print("Loading [" + "#" * step + "." * (10 - step) + "]", step * 10, "%")
+    -- delay time(300)
+}
+-- after time(1000) clr_scrn
+print("Done loading.")`,
+};
+
+const BDAI_GUIDE = [
+  { title: "-- after time(ms) ...", isNew: true, text: "Waits, then does one thing (a statement or a { block }), then carries on.",
+    code: "-- after time(5000) clr_scrn\n# clears the screen after 5 seconds\n\n-- after time(1000) print(\"hi\")" },
+  { title: "-- delay time(ms)", isNew: true, text: "Waits that many milliseconds before the next line. The longest wait is 10 minutes; Stop ends it early.",
+    code: "print(\"Ready\")\n-- delay time(20000)\nprint(\"20 seconds later\")" },
+  { title: "clr_scrn", isNew: true, text: "Clears the screen. Works on its own line or after a wait.",
+    code: "print(\"gone soon\")\nclr_scrn" },
+  { title: "group (like a class)", isNew: true, text: "Fields with let, functions with fn, and __constructor__ runs when you make one. Inside, self is the object.",
+    code: "group Point {\n    let x = 0\n    fn __constructor__(x) {\n        self.x = x\n    }\n    fn show() { print(\"x =\", self.x) }\n}\nlet p = Point(3)\np.show()" },
+  { title: "module name : start ... end", isNew: true, text: "Groups code under a name. Use name.thing, or 'use name' to bring it all in.",
+    code: "module tools : start\n    fn double(n) { return n * 2 }\nend\nprint(tools.double(4))\nuse tools\nprint(double(5))" },
+  { title: "Variables and printing", text: "let makes a variable; = changes it. print shows values separated by spaces.",
+    code: "let name = \"BDAI\"\nlet n = 2\nn += 1\nprint(\"Hi\", name, n * 10)" },
+  { title: "Choices and loops", text: "if / elif / else, while, and for ... in. break and continue work in loops.",
+    code: "for i in range(1, 4) {\n    if i == 2 { continue }\n    print(i)\n}\nwhile false { }" },
+  { title: "Functions", text: "fn name(params) { return value }. Functions can also be values: fn (x) { ... }.",
+    code: "fn add(a, b) {\n    return a + b\n}\nlet twice = fn (x) { return x * 2 }\nprint(add(1, 2), twice(5))" },
+  { title: "Lists and dicts", text: "Lists: push, pop, sort, join, contains. Dicts: d[\"key\"], d.key, keys(d).",
+    code: "let items = [3, 1, 2]\nitems.push(4)\nprint(items.sort(), items[0], len(items))\nlet ages = {\"ana\": 30, bo: 25}\nprint(ages.bo, \"ana\" in ages)" },
+  { title: "Built-in functions", text: "print, len, range, str, num, int, round, abs, sqrt, floor, ceil, min, max, random, type, now, keys. Text: upper, lower, trim, split, replace, contains.",
+    code: "print(round(sqrt(2), 3), random(1, 6))\nprint(\"Mathopea\".upper(), str(42) + \"!\")" },
+];
+
+const PY_EXAMPLES = {
+  "Hello and input()": `# Python 3 runs right here in your browser.
+name = input("What's your name? ")
+print(f"Hello, {name}!")
+
+squares = [n * n for n in range(1, 11)]
+print("Squares:", squares)
+print("Sum:", sum(squares))`,
+  "Primes and Fibonacci": `def primes(limit):
+    sieve = [True] * (limit + 1)
+    sieve[0:2] = [False, False]
+    for n in range(2, int(limit ** 0.5) + 1):
+        if sieve[n]:
+            sieve[n * n::n] = [False] * len(sieve[n * n::n])
+    return [n for n, is_prime in enumerate(sieve) if is_prime]
+
+def fibonacci(count):
+    a, b = 0, 1
+    for _ in range(count):
+        yield a
+        a, b = b, a + b
+
+print("Primes under 50:", primes(50))
+print("Fibonacci:", list(fibonacci(15)))`,
+  "Classes and errors": `class Employee:
+    def __init__(self, name, salary):
+        self.name = name
+        self.salary = salary
+
+    def raise_pay(self, percent):
+        self.salary *= 1 + percent / 100
+        return self
+
+team = [Employee("Aarav", 72000), Employee("Priya", 81000)]
+for person in team:
+    person.raise_pay(5)
+    print(f"{person.name}: {person.salary:,.0f}")
+
+# Errors point at the line:
+print(team[5].name)`,
+};
+
+const WEB_EXAMPLES = {
+  "Click counter": {
+    html: `<main class="card">
+  <h1>Hello from BDAI</h1>
+  <p>You clicked <b id="count">0</b> times.</p>
+  <button id="btn">Click me</button>
+</main>`,
+    css: `body {
+  font-family: system-ui, sans-serif;
+  display: grid;
+  place-items: center;
+  min-height: 90vh;
+  background: linear-gradient(135deg, #e8f1fc, #fdf0e6);
+}
+.card {
+  background: white;
+  padding: 2rem 2.5rem;
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+  text-align: center;
+}
+button {
+  font: inherit;
+  padding: 0.6rem 1.2rem;
+  border: none;
+  border-radius: 8px;
+  background: #1b64be;
+  color: white;
+  cursor: pointer;
+}`,
+    js: `let count = 0;
+document.getElementById("btn").addEventListener("click", () => {
+  count += 1;
+  document.getElementById("count").textContent = count;
+  console.log("Clicked", count, "times");
+});`,
+  },
+  "Clock": {
+    html: `<div id="clock">--:--:--</div>
+<p>The time updates every second.</p>`,
+    css: `body {
+  font-family: ui-monospace, monospace;
+  text-align: center;
+  padding-top: 3rem;
+  background: #0f1720;
+  color: #e6edf3;
+}
+#clock {
+  font-size: 4rem;
+  letter-spacing: 0.1em;
+}`,
+    js: `const clock = document.getElementById("clock");
+function tick() {
+  clock.textContent = new Date().toLocaleTimeString();
+}
+tick();
+setInterval(tick, 1000);
+console.info("Clock started");`,
+  },
+};
+
+const JS_EXAMPLES = {
+  "Basics and await": `// console.log prints below. Top-level await works.
+const fruits = ["mango", "apple", "kiwi"];
+console.log("Sorted:", [...fruits].sort());
+console.log("Lengths:", fruits.map((f) => f.length));
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+for (let i = 3; i > 0; i--) {
+  console.log(i);
+  await sleep(500);
+}
+console.log("Done!");`,
+  "Classes and JSON": `class Studio {
+  constructor(name, parent) {
+    this.name = name;
+    this.parent = parent;
+  }
+  describe() {
+    return \`\${this.name} is a studio of \${this.parent}\`;
+  }
+}
+
+const studios = [new Studio("Mathopea", "BDAI"), new Studio("DSL Studio", "BDAI")];
+studios.forEach((s) => console.log(s.describe()));
+console.log(JSON.stringify(studios, null, 2));
+console.warn("Warnings look like this");`,
+  "Endless loop (press Stop)": `// This never ends on its own. It runs in a worker, so the page stays
+// responsive: press Stop to end it.
+let n = 0;
+while (true) {
+  n++;
+  if (n % 50_000_000 === 0) console.log("Still counting:", n);
+}`,
+};
+
+const studio = { ready: false, editors: {}, sandboxes: new Map() };
+
+/** A textarea with line numbers, Tab to indent, auto-indent, Ctrl+Enter to run and saving. */
+function codeEditor(textarea, key, onRun) {
+  const gutter = textarea.previousElementSibling;
+  const storageKey = () => `mfrp-studio:${app.user ? app.user.username : "guest"}:${key}`;
+  let errorLine = null;
+  let lines = 0;
+  let escaped = false;
+
+  const renderGutter = (force = false) => {
+    const count = textarea.value.split("\n").length;
+    if (!force && count === lines) return;
+    lines = count;
+    gutter.replaceChildren(...Array.from({ length: count }, (_, i) =>
+      el("span", { class: i + 1 === errorLine ? "err" : "", text: `${i + 1}\n` })));
+    gutter.scrollTop = textarea.scrollTop;
+  };
+  const save = debounce(() => {
+    try { localStorage.setItem(storageKey(), textarea.value); } catch { /* storage full or blocked */ }
+  }, 400);
+  const insert = (text) => {
+    // execCommand keeps the browser's undo history; setRangeText is the fallback.
+    if (!document.execCommand("insertText", false, text)) {
+      textarea.setRangeText(text, textarea.selectionStart, textarea.selectionEnd, "end");
+      textarea.dispatchEvent(new Event("input"));
+    }
+  };
+
+  textarea.addEventListener("input", () => {
+    if (errorLine !== null) { errorLine = null; renderGutter(true); } else renderGutter();
+    save();
+  });
+  textarea.addEventListener("scroll", () => { gutter.scrollTop = textarea.scrollTop; });
+  textarea.addEventListener("keydown", (event) => {
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (event.key === "Escape") { escaped = true; return; }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      if (onRun) onRun();
+    } else if (event.key === "Tab" && plain && !event.shiftKey && !escaped) {
+      event.preventDefault();
+      insert("    ");
+    } else if (event.key === "Enter" && plain && !event.shiftKey) {
+      const before = textarea.value.slice(0, textarea.selectionStart);
+      const current = before.slice(before.lastIndexOf("\n") + 1);
+      let indent = /^[ \t]*/.exec(current)[0];
+      if (/[{:[(]\s*$/.test(current)) indent += "    ";
+      event.preventDefault();
+      insert(`\n${indent}`);
+    }
+    escaped = false;
+  });
+
+  return {
+    textarea,
+    get value() { return textarea.value; },
+    set value(text) {
+      textarea.value = text;
+      errorLine = null;
+      renderGutter(true);
+      save();
+    },
+    load(fallback) {
+      let saved = null;
+      try { saved = localStorage.getItem(storageKey()); } catch { /* ignore */ }
+      textarea.value = saved ?? fallback;
+      renderGutter(true);
+    },
+    markError(line) {
+      errorLine = line;
+      renderGutter(true);
+      if (!line) return;
+      const all = textarea.value.split("\n");
+      const start = all.slice(0, line - 1).reduce((sum, l) => sum + l.length + 1, 0);
+      textarea.setSelectionRange(start, start + (all[line - 1] || "").length);
+      const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 20;
+      textarea.scrollTop = Math.max(0, (line - 4) * lineHeight);
+    },
+    clearError() {
+      if (errorLine !== null) { errorLine = null; renderGutter(true); }
+    },
+  };
+}
+
+/** An output panel: lines of text, optionally coloured. */
+function outputScreen(pre) {
+  return {
+    write(text, kind = "") {
+      pre.append(kind ? el("span", { class: kind, text: `${text}\n` }) : document.createTextNode(`${text}\n`));
+      while (pre.childNodes.length > 5000) pre.firstChild.remove();
+      pre.scrollTop = pre.scrollHeight;
+    },
+    clear() { pre.replaceChildren(); },
+  };
+}
+
+function setRunStatus(selector, text, kind = "") {
+  const box = $(selector);
+  box.textContent = text;
+  box.className = `run-status ${kind}`;
+}
+
+function examplePicker(select, examples, onPick) {
+  select.replaceChildren(el("option", { value: "", text: "Choose…" }),
+    ...Object.keys(examples).map((name) => el("option", { value: name, text: name })));
+  select.addEventListener("change", () => {
+    const name = select.value;
+    select.value = "";
+    if (name && confirm(`Replace your code with the "${name}" example?`)) onPick(examples[name]);
+  });
+}
+
+function initStudio() {
+  $$("#studio-tabs button").forEach((button) => button.addEventListener("click", () => {
+    $$("#studio-tabs button").forEach((b) => b.classList.toggle("active", b === button));
+    $$("#page-studio [data-panel]").forEach((panel) => { panel.hidden = panel.dataset.panel !== button.dataset.tab; });
+  }));
+
+  // Messages from sandboxed frames (they have the opaque origin "null").
+  window.addEventListener("message", (event) => {
+    if (event.origin !== "null") return;
+    const handler = studio.sandboxes.get(event.source);
+    if (handler) handler(event.data || {});
+  });
+
+  setupBdai();
+  setupPython();
+  setupWeb();
+  setupJs();
+}
+
+// ---- BDAI Script
+
+const bdaiRun = { running: false, stop: false, wake: null };
+
+function setupBdai() {
+  const editor = codeEditor($("#bdai-code"), "bdai", runBdaiProgram);
+  studio.editors.bdai = editor;
+  editor.load(Object.values(BDAI_EXAMPLES)[0]);
+  examplePicker($("#bdai-examples"), BDAI_EXAMPLES, (code) => { editor.value = code; });
+  $("#bdai-run").addEventListener("click", runBdaiProgram);
+  $("#bdai-stop").addEventListener("click", () => { bdaiRun.stop = true; if (bdaiRun.wake) bdaiRun.wake(); });
+  $("#bdai-clear").addEventListener("click", () => outputScreen($("#bdai-screen")).clear());
+  $("#bdai-guide-body").replaceChildren(...BDAI_GUIDE.map((item) => el("div", { class: item.isNew ? "guide-item new" : "guide-item" },
+    el("h3", {}, el("code", { text: item.title }), item.isNew ? el("span", { class: "badge good", text: "new" }) : null),
+    el("p", { text: item.text }),
+    el("pre", { text: item.code }))));
+}
+
+async function runBdaiProgram() {
+  if (bdaiRun.running) return;
+  const editor = studio.editors.bdai;
+  const out = outputScreen($("#bdai-screen"));
+  out.clear();
+  editor.clearError();
+  Object.assign(bdaiRun, { running: true, stop: false, wake: null });
+  $("#bdai-run").disabled = true;
+  $("#bdai-stop").disabled = false;
+  setRunStatus("#bdai-status", "Running…", "running");
+  const started = performance.now();
+  let countdown = null;
+  try {
+    const result = await runBdai(editor.value, {
+      print: (text) => out.write(text),
+      clear: () => out.clear(),
+      stopped: () => bdaiRun.stop,
+      sleep: (ms) => new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        bdaiRun.wake = () => { clearTimeout(timer); resolve(); };
+      }),
+      onWait: (ms) => {
+        clearInterval(countdown);
+        if (!ms) { setRunStatus("#bdai-status", "Running…", "running"); return; }
+        const until = Date.now() + ms;
+        const show = () => setRunStatus("#bdai-status",
+          `Waiting ${Math.max(0, (until - Date.now()) / 1000).toFixed(1)} s…`, "running");
+        show();
+        countdown = setInterval(show, 100);
+      },
+    });
+    const seconds = ((performance.now() - started) / 1000).toFixed(2);
+    if (result.stopped) setRunStatus("#bdai-status", "Stopped");
+    else setRunStatus("#bdai-status", `Finished in ${seconds} s`, "done");
+  } catch (error) {
+    if (error instanceof BdaiError) {
+      out.write(`Error on line ${error.line}: ${error.message}`, "err");
+      setRunStatus("#bdai-status", `Error on line ${error.line}`, "error");
+      editor.markError(error.line);
+    } else {
+      out.write(`Something went wrong inside BDAI Script: ${error.message}`, "err");
+      setRunStatus("#bdai-status", "Error", "error");
+    }
+  } finally {
+    clearInterval(countdown);
+    bdaiRun.running = false;
+    bdaiRun.wake = null;
+    $("#bdai-run").disabled = false;
+    $("#bdai-stop").disabled = true;
+  }
+}
+
+// ---- Python (Pyodide in a worker)
+
+const pyRun = { worker: null, busy: false, ready: false, started: 0 };
+
+function setupPython() {
+  const editor = codeEditor($("#py-code"), "python", runPython);
+  studio.editors.python = editor;
+  editor.load(Object.values(PY_EXAMPLES)[0]);
+  const stdin = $("#py-stdin");
+  try { stdin.value = localStorage.getItem(`mfrp-studio:${app.user.username}:python-stdin`) ?? "Bhavyam"; } catch { stdin.value = "Bhavyam"; }
+  stdin.addEventListener("input", debounce(() => {
+    try { localStorage.setItem(`mfrp-studio:${app.user.username}:python-stdin`, stdin.value); } catch { /* ignore */ }
+  }, 400));
+  examplePicker($("#py-examples"), PY_EXAMPLES, (code) => { editor.value = code; });
+  $("#py-run").addEventListener("click", runPython);
+  $("#py-stop").addEventListener("click", () => stopPython("Stopped. Python starts again on the next run."));
+  $("#py-clear").addEventListener("click", () => outputScreen($("#py-screen")).clear());
+}
+
+function pythonWorker() {
+  if (pyRun.worker) return pyRun.worker;
+  const worker = new Worker("js/python-worker.js", { type: "module" });
+  worker.onmessage = (event) => onPythonMessage(event.data || {});
+  worker.onerror = (event) => {
+    if (event.preventDefault) event.preventDefault();
+    stopPython(`The Python worker could not start${event.message ? `: ${event.message}` : ""}.`, true);
+  };
+  pyRun.worker = worker;
+  pyRun.ready = false;
+  return worker;
+}
+
+function finishPython(text, kind) {
+  pyRun.busy = false;
+  $("#py-run").disabled = false;
+  $("#py-stop").disabled = true;
+  setRunStatus("#py-status", text, kind);
+}
+
+function stopPython(note, isError = false) {
+  if (pyRun.worker) pyRun.worker.terminate();
+  pyRun.worker = null;
+  pyRun.ready = false;
+  outputScreen($("#py-screen")).write(note, isError ? "err" : "note");
+  finishPython(isError ? "Error" : "Stopped", isError ? "error" : "");
+}
+
+function onPythonMessage(message) {
+  const out = outputScreen($("#py-screen"));
+  switch (message.type) {
+    case "status": setRunStatus("#py-status", message.text, "running"); break;
+    case "ready":
+      pyRun.ready = true;
+      if (pyRun.busy) setRunStatus("#py-status", "Running…", "running");
+      break;
+    case "out": out.write(message.text); break;
+    case "err": out.write(message.text, "err"); break;
+    case "done": finishPython(`Finished in ${(message.ms / 1000).toFixed(2)} s`, "done"); break;
+    case "error":
+      out.write(message.text, "err");
+      if (message.line) studio.editors.python.markError(message.line);
+      finishPython(message.line ? `Error on line ${message.line}` : "Error", "error");
+      break;
+    case "fatal":
+      out.write(`Couldn't load Python: ${message.text}`, "err");
+      out.write("The Python playground downloads Python from cdn.jsdelivr.net the first time, so it needs an internet connection.", "note");
+      if (pyRun.worker) pyRun.worker.terminate();
+      pyRun.worker = null;
+      finishPython("Couldn't load Python", "error");
+      break;
+    default: break;
+  }
+}
+
+function runPython() {
+  if (pyRun.busy) return;
+  const editor = studio.editors.python;
+  editor.clearError();
+  outputScreen($("#py-screen")).clear();
+  pyRun.busy = true;
+  $("#py-run").disabled = true;
+  $("#py-stop").disabled = false;
+  const worker = pythonWorker();
+  setRunStatus("#py-status", pyRun.ready ? "Running…" : "Loading Python…", "running");
+  worker.postMessage({ code: editor.value, stdin: $("#py-stdin").value });
+}
+
+// ---- sandboxed frames for HTML/CSS/JS and JavaScript
+
+/** Load sandbox.html in a fresh sandboxed iframe, send it the code, and pass its messages on. */
+function openSandbox(host, payload, onMessage, title) {
+  const frame = el("iframe", { sandbox: "allow-scripts allow-modals", src: "sandbox.html", title });
+  host.replaceChildren(frame);
+  const win = frame.contentWindow;
+  // The frame's origin is opaque, so "*" is the only possible target. It only ever receives this code.
+  studio.sandboxes.set(win, (data) => (data.type === "ready" ? win.postMessage(payload, "*") : onMessage(data)));
+  return { close() { studio.sandboxes.delete(win); frame.remove(); } };
+}
+
+const webRun = { sandbox: null };
+
+function setupWeb() {
+  const files = ["html", "css", "js"];
+  const example = Object.values(WEB_EXAMPLES)[0];
+  const editors = Object.fromEntries(files.map((f) => {
+    const editor = codeEditor($(`#web-${f}`), `web-${f}`, runWeb);
+    editor.load(example[f]);
+    return [f, editor];
+  }));
+  studio.editors.web = editors;
+  $$("#web-tabs button").forEach((button) => button.addEventListener("click", () => {
+    $$("#web-tabs button").forEach((b) => b.classList.toggle("active", b === button));
+    $$("[data-file-panel]").forEach((panel) => { panel.hidden = panel.dataset.filePanel !== button.dataset.file; });
+  }));
+  examplePicker($("#web-examples"), WEB_EXAMPLES, (chosen) => {
+    files.forEach((f) => { editors[f].value = chosen[f]; });
+    runWeb();
+  });
+  const live = debounce(() => { if ($("#web-auto").checked) runWeb(); }, 700);
+  files.forEach((f) => editors[f].textarea.addEventListener("input", live));
+  $("#web-run").addEventListener("click", runWeb);
+  $("#web-clear").addEventListener("click", () => outputScreen($("#web-console")).clear());
+  // Show the preview the first time the tab is opened.
+  $('#studio-tabs [data-tab="web"]').addEventListener("click", () => { if (!webRun.sandbox) runWeb(); });
+}
+
+function runWeb() {
+  const editors = studio.editors.web;
+  const out = outputScreen($("#web-console"));
+  out.clear();
+  editors.js.clearError();
+  if (webRun.sandbox) webRun.sandbox.close();
+  webRun.sandbox = openSandbox($("#web-preview"),
+    { mode: "web", html: editors.html.value, css: editors.css.value, js: editors.js.value },
+    (message) => {
+      if (message.type === "console") out.write(message.text, { error: "err", warn: "warn", info: "info" }[message.level] || "");
+      else if (message.type === "error") {
+        out.write(message.line ? `JS line ${message.line}: ${message.text}` : message.text, "err");
+        if (message.line) editors.js.markError(message.line);
+      }
+    }, "Preview of your page");
+}
+
+const jsRun = { sandbox: null };
+
+function setupJs() {
+  const editor = codeEditor($("#js-code"), "javascript", runJs);
+  studio.editors.js = editor;
+  editor.load(Object.values(JS_EXAMPLES)[0]);
+  examplePicker($("#js-examples"), JS_EXAMPLES, (code) => { editor.value = code; });
+  $("#js-run").addEventListener("click", runJs);
+  $("#js-stop").addEventListener("click", () => {
+    if (jsRun.sandbox) jsRun.sandbox.close();
+    jsRun.sandbox = null;
+    outputScreen($("#js-screen")).write("Stopped.", "note");
+    setRunStatus("#js-status", "Stopped");
+    $("#js-stop").disabled = true;
+    $("#js-run").disabled = false;
+  });
+  $("#js-clear").addEventListener("click", () => outputScreen($("#js-screen")).clear());
+}
+
+function runJs() {
+  const editor = studio.editors.js;
+  const out = outputScreen($("#js-screen"));
+  out.clear();
+  editor.clearError();
+  if (jsRun.sandbox) jsRun.sandbox.close();
+  $("#js-stop").disabled = false;
+  setRunStatus("#js-status", "Running…", "running");
+  jsRun.sandbox = openSandbox($("#sandbox-host"), { mode: "js", js: editor.value }, (message) => {
+    if (message.type === "console") out.write(message.text, { error: "err", warn: "warn", info: "info" }[message.level] || "");
+    else if (message.type === "done") {
+      // Timers the code started may still print; Stop ends them.
+      setRunStatus("#js-status", `Finished in ${(message.ms / 1000).toFixed(2)} s`, "done");
+    } else if (message.type === "error") {
+      out.write(message.line ? `Line ${message.line}: ${message.text}` : message.text, "err");
+      if (message.line) editor.markError(message.line);
+      setRunStatus("#js-status", message.line ? `Error on line ${message.line}` : "Error", "error");
+    }
+  }, "JavaScript runner");
 }
 
 // ================================================================== SIGN-IN

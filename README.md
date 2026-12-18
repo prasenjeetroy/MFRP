@@ -11,6 +11,7 @@ projects together in one place, including its studio **Mathopea**:
 | **Dashboard** | Overview of employees, projects and the latest articles | Python API + JavaScript |
 | **Ask your data** | Ask a question in plain English; Claude writes SQL, runs it read-only, and answers with the numbers, a chart and the query it used | Claude API + SQL |
 | **Mathopea** (a BDAI studio) | Function plotter (roots, min/max, area), number explorer, harmonic numbers, primes, Fibonacci | Python |
+| **DSL Studio** (a BDAI studio) | BDAI Script, BDAI's own language, plus Python, HTML + CSS + JS and JavaScript playgrounds with line numbers, examples, error lines and a Stop button. Code is saved in your browser | JavaScript + Python (Pyodide) |
 | **Experimentium** | Simulations: coin flips, dice totals, Monte Carlo π, random walks, with charts | Python + JavaScript |
 | **DatabellSoftwareLabs** | Employee database (add, edit, delete, search, sort, stats, CSV export, who reports to whom), read-only SQL console, dataset analyser (statistics, correlation, best-fit line) | SQL (SQLite) + Python |
 | **People analytics** | Org chart with team sizes and payroll, salary bands with people outside their band flagged, hiring trends and tenure, and a what-if planner for raises, hires, leavers and budget | Python + JavaScript |
@@ -85,6 +86,65 @@ Things to know:
 - Each person can ask 20 questions an hour; every question goes in the activity log.
 - Any signed-in role can ask, because the SQL console is open to every role too.
 
+### DSL Studio
+
+Four playgrounds, all running in your browser (nothing you write runs on the server):
+
+- **BDAI Script**: BDAI's own small language (see below). The guide under the editor lists everything it can do.
+- **Python**: real Python 3 (Pyodide). The first run downloads Python from
+  `cdn.jsdelivr.net` (about 10 MB), so it needs internet once; after that the browser
+  caches it. `input()` reads from the "Input for input()" box, one line per call. Common
+  packages such as `numpy` load automatically when you import them.
+- **HTML + CSS + JS**: three files and a live preview with its console.
+- **JavaScript**: plain JavaScript with `console.log` and top-level `await`.
+
+The Python, web and JavaScript playgrounds run in sandboxes that can't reach this app,
+its cookies or your account. Stop ends a run straight away, even an endless loop.
+Ctrl+Enter runs the code and Tab indents.
+
+#### BDAI Script
+
+```
+# Comments start with #
+let name = "Mathopea"
+print("Hello,", name)
+
+-- after time(5000) clr_scrn
+# Clears the screen after 5000 milliseconds (5 seconds), then does the next work
+
+-- delay time(20000)
+# Waits 20000 milliseconds (20 seconds), then runs the lines after it
+
+group Point {
+    let x = 0
+    fn __constructor__(x) {
+        self.x = x
+    }
+    fn show() { print("x =", self.x) }
+}
+let p = Point(3)
+p.show()
+
+module tools : start
+    fn double(n) { return n * 2 }
+end
+print(tools.double(4))   # use a module's members with name.member
+use tools                # or bring them all in
+print(double(5))
+```
+
+| Feature | How it works |
+|---|---|
+| `-- after time(ms) ...` | Waits `ms` milliseconds, then does one statement or a `{ block }`, then carries on |
+| `-- delay time(ms)` | Waits `ms` milliseconds before the next line (at most 10 minutes; Stop ends it early) |
+| `clr_scrn` | Clears the screen |
+| `group Name { ... }` | Like a class: `let` fields, `fn` functions, `__constructor__` runs on `Name(...)`, and `self` is the object |
+| `module name : start ... end` | Runs its code once and keeps what it defines under `name` |
+| Basics | `let`, `fn`, `return`, `if / elif / else`, `while`, `for x in ...`, `break`, `continue`, lists, dicts, `and / or / not` |
+| Built-ins | `print len range str num int round abs sqrt floor ceil min max random type now keys` |
+
+Errors name the line they happened on and mark it in the editor.
+
 ### Manage accounts from the command line
 
 If nobody can sign in (for example, the only admin forgot their password):
@@ -109,6 +169,12 @@ Passwords are typed in hidden, never as arguments, so they don't end up in your 
 python3 -m unittest discover -s tests -v
 ```
 
+This also runs the BDAI Script tests if Node.js is installed. To run only those:
+
+```bash
+node --test
+```
+
 ### How it fits together
 
 ```
@@ -130,7 +196,11 @@ static/
   js/app.js             Page logic: sign-in, pages, calls the API with fetch() (JavaScript)
   js/theme.js           Applies the saved light/dark theme before the page paints
   js/charts.js          Canvas charts with hover tooltips and data tables
+  js/bdai-script.js     The BDAI Script language: tokenizer, parser and interpreter
+  js/python-worker.js   Runs Python (Pyodide) in a background worker for the Python playground
+  sandbox.html          Sandboxed page that runs web and JavaScript playground code
 tests/test_app.py       Automated tests for the backend and the API
+tests/bdai_script.test.mjs  Tests for the BDAI Script language (Node.js)
 harmonic_numbers.py     Harmonic number calculator (also usable on the command line)
 ```
 
@@ -153,6 +223,11 @@ database or does the calculation, and sends back JSON that JavaScript shows on t
   you can't use. Admins can't demote, deactivate or delete themselves, and there is always
   at least one active admin.
 - **Headers:** a strict Content-Security-Policy, `X-Frame-Options: DENY` and `nosniff`.
+- **Playgrounds:** web and JavaScript code runs in `sandbox.html`, whose own CSP sandboxes
+  it into an opaque origin, so it can't read the app's cookies or call its API, even if
+  the page is opened directly. Python runs in a worker that may only download Pyodide
+  from `cdn.jsdelivr.net`. BDAI Script runs in its own interpreter and can't reach
+  JavaScript objects.
 - The SQL console opens the database read-only, allows only `SELECT`, can't read the
   `users` or `sessions` tables, and stops queries that run too long. "Ask your data"
   goes through the same guarded path, so Claude can't change or see more than a viewer.

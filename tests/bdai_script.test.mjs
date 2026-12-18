@@ -1,0 +1,236 @@
+// Tests for the BDAI Script interpreter. Run with:  node --test tests/
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { BdaiError, parse, runBdai } from "../static/js/bdai-script.js";
+
+/** Run a program with a fake screen and a fake clock. */
+async function run(source, options = {}) {
+  const screen = [];
+  const log = [];          // everything that happened, in order
+  let clock = 0;
+  const result = await runBdai(source, {
+    print: (text) => { screen.push(text); log.push(text); },
+    clear: () => { screen.length = 0; log.push("<clear>"); },
+    sleep: async (ms) => { clock += ms; log.push(`<wait ${ms}>`); },
+    stopped: options.stopped || (() => false),
+    maxSteps: options.maxSteps ?? 100_000,
+  });
+  return { screen, log, clock, result };
+}
+
+async function fails(source, pattern, line) {
+  await assert.rejects(run(source), (err) => {
+    assert.ok(err instanceof BdaiError, `expected a BdaiError, got ${err}`);
+    assert.match(err.message, pattern);
+    if (line !== undefined) assert.equal(err.line, line);
+    return true;
+  });
+}
+
+test("the examples from the request work as written", async () => {
+  const { log, clock } = await run(`
+print("first")
+-- after time(5000) clr_scrn
+# Clears screen after 5000 milliseconds (5 seconds), and then does the next work
+print("second")
+-- delay time(20000)
+# Delays for 20000 milliseconds (20 seconds), and then does the after lines
+print("third")
+
+group GroupName {
+    fn __constructor__(prm) {
+    }
+}
+
+module module_name : start
+
+# Write your code
+
+end
+`);
+  assert.deepEqual(log, ["first", "<wait 5000>", "<clear>", "second", "<wait 20000>", "third"]);
+  assert.equal(clock, 25000);
+});
+
+test("after runs any statement or block once the wait is over", async () => {
+  const { log } = await run(`
+-- after time(10) print("hi")
+-- after time(20) {
+  print("a")
+  print("b")
+}
+-- after time(2 * 15) clr_scrn()
+`);
+  assert.deepEqual(log, ["<wait 10>", "hi", "<wait 20>", "a", "b", "<wait 30>", "<clear>"]);
+});
+
+test("timing errors are clear", async () => {
+  await fails("-- soon time(5)", /after time\(ms\)/, 1);
+  await fails("-- delay 500", /time\(milliseconds\)/, 1);
+  await fails("-- after time(5)", /what to do after the wait/, 1);
+  await fails("-- delay time(-1)", /negative/, 1);
+  await fails("-- delay time(999999999)", /10 minutes/, 1);
+  await fails('-- delay time("soon")', /must be a number/, 1);
+});
+
+test("a minus sign is still a minus sign in the middle of a line", async () => {
+  const { screen } = await run("let x = 5 - -3\nprint(x, 10--2)");
+  assert.deepEqual(screen, ["8 12"]);
+});
+
+test("groups work like classes", async () => {
+  const { screen } = await run(`
+group Counter {
+    let count = 0
+    let label = "clicks"
+    fn __constructor__(start) {
+        self.count = start
+    }
+    fn add(n) {
+        self.count += n
+        return self
+    }
+    fn describe() {
+        return str(self.count) + " " + self.label
+    }
+}
+let c = Counter(5)
+c.add(2).add(3)
+print(c.describe())
+let other = Counter(1)
+print(other.count, c.count, type(c))
+print(c)
+`);
+  assert.deepEqual(screen, ["10 clicks", "1 10 Counter", '<Counter count=10, label="clicks">']);
+});
+
+test("group mistakes are reported", async () => {
+  await fails("group P {\n fn __constructor__(a) { }\n}\nP()", /takes 1 value but got 0/, 4);
+  await fails("group P { }\nP(1)", /no __constructor__/, 2);
+  await fails("group P { }\nlet p = P()\nprint(p.x)", /P has no field or function 'x'/, 3);
+  await fails("print(self)", /only works inside a group/, 1);
+  await fails("group P {\n print(1)\n}", /Inside a group/, 2);
+});
+
+test("modules group code and can be used by name or with use", async () => {
+  const { screen } = await run(`
+let greeting = "Hello"
+module shapes : start
+    let unit = "cm"
+    fn area(w, h) {
+        return w * h
+    }
+    fn label(w, h) {
+        return greeting + ": " + str(area(w, h)) + " " + unit
+    }
+end
+print(shapes.area(2, 3))
+print(shapes.label(4, 5))
+use shapes
+print(area(1, 7), unit)
+shapes.unit = "m"
+print(shapes.unit)
+`);
+  assert.deepEqual(screen, ["6", "Hello: 20 cm", "7 cm", "m"]);
+});
+
+test("module mistakes are reported", async () => {
+  await fails("module m : start\nprint(1)", /needs an 'end' line/, 1);
+  await fails("module m start\nend", /':' after the module name/, 1);
+  await fails("end", /'end' without/, 1);
+  await fails("module m : start\nend\nprint(m.nope)", /has no 'nope'/, 3);
+  await fails("let x = 1\nuse x", /not a module/, 2);
+});
+
+test("clr_scrn clears the screen", async () => {
+  const { screen } = await run('print("gone")\nclr_scrn\nprint("kept")');
+  assert.deepEqual(screen, ["kept"]);
+});
+
+test("everyday language features", async () => {
+  const { screen } = await run(`
+# variables, maths and text
+let name = "BDAI"
+let n = 7
+print("Hi " + name, n * 2, n / 2, n % 3, 2 ** 10, 0.1 + 0.2)
+print(len(name), name.upper(), "a,b".split(","), "x" * 3)
+
+# lists, loops and conditions
+let total = 0
+for i in range(1, 6) {
+    if i == 3 {
+        continue
+    } elif i == 5 {
+        break
+    }
+    total += i
+}
+print(total)
+let items = [3, 1, 2]
+items.push(0)
+print(items.sort(), items[0], items[-1], 2 in items, len(items))
+let i = 0
+while true {
+    i += 1
+    if i >= 4 { break }
+}
+print(i, not true, true and none, false or "fallback")
+
+# dicts and functions
+let scores = {"ana": 3, bo: 5}
+scores["cy"] = 1
+print(scores.bo, scores["ana"], keys(scores), "cy" in scores)
+fn fact(k) {
+    if k <= 1 { return 1 }
+    return k * fact(k - 1)
+}
+let twice = fn (f, x) { return f(f(x)) }
+print(fact(10), twice(fn (v) { return v + 3 }, 1))
+print(round(3.14159, 2), int("42") + 1, abs(-2), max([4, 9, 2]), min(4, 1))
+`);
+  assert.deepEqual(screen, [
+    "Hi BDAI 14 3.5 1 1024 0.3",
+    '4 BDAI ["a", "b"] xxx',
+    "7",
+    "[0, 1, 2, 3] 0 3 true 4",
+    "4 false none fallback",
+    '5 3 ["ana", "bo", "cy"] true',
+    "3628800 7",
+    "3.14 43 2 9 1",
+  ]);
+});
+
+test("runtime errors point at the line", async () => {
+  await fails("let a = 1\nprint(b)", /Unknown name 'b'/, 2);
+  await fails("print(1 / 0)", /Division by zero/, 1);
+  await fails("let l = [1]\nprint(l[3])", /outside the list/, 2);
+  await fails('print(1 + "a" - 1)', /must be a number/, 1);
+  await fails("let x = 5\nx()", /not a function/, 2);
+  await fails("fn f(a) { return a }\nf(1, 2)", /takes 1 value but got 2/, 2);
+  await fails("fn f() { return f() }\nf()", /Too many nested/);
+  await fails('print("open', /closing quote/, 1);
+  await fails("if true {\nprint(1)", /missing its closing/);
+  await fails("let = 3", /variable name/, 1);
+  await fails("break", /only allowed inside a loop/, 1);
+  await fails("x $ 1", /Unexpected character/, 1);
+});
+
+test("endless loops can be stopped, and have a step limit", async () => {
+  let checks = 0;
+  const { result } = await run("while true { }", { stopped: () => ++checks > 50 });
+  assert.equal(result.stopped, true);
+  await assert.rejects(run("while true { }", { maxSteps: 1000 }), /too many steps/);
+});
+
+test("scripts can't reach JavaScript objects", async () => {
+  await fails('print("x".constructor)', /text has no 'constructor'/, 1);
+  await fails("print([].__proto__)", /list has no '__proto__'/, 1);
+  await fails("let d = {}\nprint(d.toString)", /dict has no 'toString'/, 2);
+  await fails("print(print.fn)", /function has no 'fn'/, 1);
+});
+
+test("parse gives a tree without running anything", () => {
+  const tree = parse("-- delay time(1)\nclr_scrn");
+  assert.deepEqual(tree.map((n) => n.kind), ["delay", "clear"]);
+});

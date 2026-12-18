@@ -48,6 +48,7 @@
       <a href="#dashboard" data-page="dashboard"><span class="icon" aria-hidden="true">🏠</span><span class="label">Dashboard</span></a>
       <a href="#ask" data-page="ask"><span class="icon" aria-hidden="true">✨</span><span class="label">Ask your data</span></a>
       <a href="#mathopea" data-page="mathopea"><span class="icon" aria-hidden="true">∑</span><span class="label">Mathopea</span></a>
+      <a href="#studio" data-page="studio"><span class="icon" aria-hidden="true">🧩</span><span class="label">DSL Studio</span></a>
       <a href="#experimentium" data-page="experimentium"><span class="icon" aria-hidden="true">🧪</span><span class="label">Experimentium</span></a>
       <a href="#databell" data-page="databell"><span class="icon" aria-hidden="true">🗄️</span><span class="label">DatabellSoftwareLabs</span></a>
       <a href="#people" data-page="people"><span class="icon" aria-hidden="true">👥</span><span class="label">People analytics</span></a>
@@ -178,6 +179,135 @@
           <div id="sequence-result"></div>
         </div>
       </div>
+    </section>
+
+    <!-- ============================================================ DSL STUDIO -->
+    <section id="page-studio" class="page" hidden>
+      <div class="page-header">
+        <h1>DSL Studio</h1>
+        <p>A BDAI studio. Write programs in BDAI Script, BDAI's own language, or try code in the Python,
+          HTML + CSS + JS and JavaScript playgrounds. Everything runs in your browser, and your code is
+          saved in this browser.</p>
+      </div>
+      <div class="tabs" id="studio-tabs">
+        <button type="button" data-tab="bdai" class="active">✦ BDAI Script</button>
+        <button type="button" data-tab="python">🐍 Python</button>
+        <button type="button" data-tab="web">🌐 HTML + CSS + JS</button>
+        <button type="button" data-tab="js">⚡ JavaScript</button>
+      </div>
+
+      <div data-panel="bdai">
+        <div class="studio">
+          <div class="card editor-card">
+            <div class="toolbar">
+              <label class="inline">Example <select id="bdai-examples"></select></label>
+              <span class="grow"></span>
+              <button type="button" id="bdai-stop" disabled>■ Stop</button>
+              <button type="button" class="primary" id="bdai-run">▶ Run</button>
+            </div>
+            <div class="code-editor"><pre class="gutter" aria-hidden="true"></pre><textarea id="bdai-code" class="code" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="BDAI Script code"></textarea></div>
+            <p class="muted small">Ctrl+Enter runs the program. Tab indents.</p>
+          </div>
+          <div class="card screen-card">
+            <div class="toolbar">
+              <b>Screen</b>
+              <span class="run-status" id="bdai-status"></span>
+              <span class="grow"></span>
+              <button type="button" class="small" id="bdai-clear">Clear</button>
+            </div>
+            <pre class="screen" id="bdai-screen" aria-live="polite"></pre>
+          </div>
+        </div>
+        <details class="card guide" id="bdai-guide" open>
+          <summary>BDAI Script guide</summary>
+          <div class="guide-grid" id="bdai-guide-body"></div>
+        </details>
+      </div>
+
+      <div data-panel="python" hidden>
+        <div class="studio">
+          <div class="card editor-card">
+            <div class="toolbar">
+              <label class="inline">Example <select id="py-examples"></select></label>
+              <span class="grow"></span>
+              <button type="button" id="py-stop" disabled>■ Stop</button>
+              <button type="button" class="primary" id="py-run">▶ Run</button>
+            </div>
+            <div class="code-editor"><pre class="gutter" aria-hidden="true"></pre><textarea id="py-code" class="code" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Python code"></textarea></div>
+            <details class="stdin">
+              <summary>Input for <code>input()</code> (one line per call)</summary>
+              <textarea id="py-stdin" rows="3" class="code" spellcheck="false" aria-label="Input lines"></textarea>
+            </details>
+            <p class="muted small">Python 3 (Pyodide) runs in your browser. The first run downloads it from
+              cdn.jsdelivr.net (about 10 MB), so it needs an internet connection once.</p>
+          </div>
+          <div class="card screen-card">
+            <div class="toolbar">
+              <b>Output</b>
+              <span class="run-status" id="py-status"></span>
+              <span class="grow"></span>
+              <button type="button" class="small" id="py-clear">Clear</button>
+            </div>
+            <pre class="screen" id="py-screen" aria-live="polite"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div data-panel="web" hidden>
+        <div class="studio">
+          <div class="card editor-card">
+            <div class="toolbar">
+              <div class="subtabs" id="web-tabs">
+                <button type="button" data-file="html" class="active">HTML</button>
+                <button type="button" data-file="css">CSS</button>
+                <button type="button" data-file="js">JS</button>
+              </div>
+              <span class="grow"></span>
+              <label class="check small"><input type="checkbox" id="web-auto" checked> Live</label>
+              <button type="button" class="primary" id="web-run">▶ Run</button>
+            </div>
+            <div data-file-panel="html"><div class="code-editor"><pre class="gutter" aria-hidden="true"></pre><textarea id="web-html" class="code" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="HTML code"></textarea></div></div>
+            <div data-file-panel="css" hidden><div class="code-editor"><pre class="gutter" aria-hidden="true"></pre><textarea id="web-css" class="code" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="CSS code"></textarea></div></div>
+            <div data-file-panel="js" hidden><div class="code-editor"><pre class="gutter" aria-hidden="true"></pre><textarea id="web-js" class="code" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="JavaScript code"></textarea></div></div>
+            <p class="muted small">With Live on, the preview updates as you type. The page runs in a sandbox
+              that can't reach this app or your account.</p>
+          </div>
+          <div class="card screen-card">
+            <div class="toolbar"><b>Preview</b><span class="grow"></span>
+              <label class="inline small">Example <select id="web-examples"></select></label></div>
+            <div class="preview" id="web-preview"></div>
+            <div class="toolbar console-bar"><b>Console</b><span class="grow"></span>
+              <button type="button" class="small" id="web-clear">Clear</button></div>
+            <pre class="screen console" id="web-console" aria-live="polite"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div data-panel="js" hidden>
+        <div class="studio">
+          <div class="card editor-card">
+            <div class="toolbar">
+              <label class="inline">Example <select id="js-examples"></select></label>
+              <span class="grow"></span>
+              <button type="button" id="js-stop" disabled>■ Stop</button>
+              <button type="button" class="primary" id="js-run">▶ Run</button>
+            </div>
+            <div class="code-editor"><pre class="gutter" aria-hidden="true"></pre><textarea id="js-code" class="code" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="JavaScript code"></textarea></div>
+            <p class="muted small">Plain JavaScript, no page. <code>console.log</code> prints below and
+              top-level <code>await</code> works. It runs in a sandboxed worker, so Stop always works.</p>
+          </div>
+          <div class="card screen-card">
+            <div class="toolbar">
+              <b>Console</b>
+              <span class="run-status" id="js-status"></span>
+              <span class="grow"></span>
+              <button type="button" class="small" id="js-clear">Clear</button>
+            </div>
+            <pre class="screen" id="js-screen" aria-live="polite"></pre>
+          </div>
+        </div>
+      </div>
+      <div id="sandbox-host" hidden></div>
     </section>
 
     <!-- ============================================================ EXPERIMENTIUM -->

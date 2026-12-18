@@ -4,7 +4,9 @@ Run with:  python3 -m unittest discover -s tests -v
 """
 
 import json
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -253,6 +255,36 @@ class ApiTests(ServerTestCase):
         headers = self.admin.last_headers
         self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
         self.assertEqual(headers["X-Frame-Options"], "DENY")
+
+    def test_playground_sandbox_has_its_own_locked_down_headers(self):
+        client = Client(self.base)
+        status, html = client.call("/sandbox.html")
+        self.assertEqual(status, 200)
+        self.assertIn("postMessage", html)
+        csp = client.last_headers["Content-Security-Policy"]
+        # The sandbox directive gives the page an opaque origin even if opened directly,
+        # so playground code can never reach the app's cookies or API.
+        self.assertIn("sandbox allow-scripts allow-modals;", csp)
+        self.assertNotIn("allow-same-origin", csp)
+        self.assertIn("frame-ancestors 'self'", csp)
+        self.assertIsNone(client.last_headers["X-Frame-Options"])  # it must load in the studio's iframe
+
+    def test_python_worker_may_only_reach_the_pyodide_cdn(self):
+        client = Client(self.base)
+        status, _ = client.call("/js/python-worker.js")
+        self.assertEqual(status, 200)
+        csp = client.last_headers["Content-Security-Policy"]
+        self.assertIn("connect-src https://cdn.jsdelivr.net", csp)
+        self.assertIn("'wasm-unsafe-eval'", csp)
+        self.assertNotIn("connect-src 'self'", csp)  # no way to call the app's API from Python
+
+    def test_other_files_keep_the_strict_policy(self):
+        client = Client(self.base)
+        for path in ("/js/app.js", "/js/bdai-script.js", "/sandbox.html/../index.html"):
+            with self.subTest(path=path):
+                client.call(path)
+                self.assertIn("default-src 'self'", client.last_headers["Content-Security-Policy"])
+                self.assertNotIn("sandbox", client.last_headers["Content-Security-Policy"])
 
     def test_overview(self):
         status, data = self.call("/api/overview")
@@ -742,3 +774,14 @@ class AskUnavailableApiTests(ServerTestCase):
         self.assertEqual(status, 503)
         self.assertTrue(data["setup"])
         self.assertIn("ant auth login", data["error"])
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+class BdaiScriptTests(unittest.TestCase):
+    """Runs the BDAI Script interpreter's own tests (tests/bdai_script.test.mjs) under Node."""
+
+    def test_interpreter(self):
+        root = Path(__file__).resolve().parent.parent
+        result = subprocess.run(["node", "--test", "tests/bdai_script.test.mjs"], cwd=root,
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

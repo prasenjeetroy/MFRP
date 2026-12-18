@@ -51,6 +51,33 @@ SECURITY_HEADERS = {
         "base-uri 'none'; form-action 'self'"),
 }
 
+# DSL Studio's playgrounds run code the user writes, so those pages get their
+# own, separate rules instead of the app's.
+PYODIDE_HOST = "https://cdn.jsdelivr.net"
+PAGE_HEADERS = {
+    # The web and JavaScript playgrounds run inside this page. The CSP sandbox
+    # gives it an opaque origin: code there can't read the app's cookies or
+    # call its API, even when someone opens the page on its own.
+    "/sandbox.html": {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": (
+            "sandbox allow-scripts allow-modals; default-src 'none'; "
+            "script-src 'unsafe-inline' 'unsafe-eval' https: blob:; "
+            "style-src 'unsafe-inline' https:; img-src data: blob: https:; "
+            "font-src data: https:; media-src data: blob: https:; connect-src https:; "
+            "worker-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"),
+    },
+    # The Python playground's worker loads Python (Pyodide, WebAssembly) from
+    # the CDN. It may not contact this server, so Python code can't use the API.
+    "/js/python-worker.js": {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": (
+            f"default-src 'none'; script-src 'self' {PYODIDE_HOST} 'wasm-unsafe-eval'; "
+            f"connect-src {PYODIDE_HOST}"),
+    },
+}
+
 
 # --------------------------------------------------------------------- routing
 #
@@ -476,7 +503,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             super().log_message(format, *args)
 
     def end_headers(self):
-        for name, value in SECURITY_HEADERS.items():
+        headers = PAGE_HEADERS.get(urlparse(self.path).path, SECURITY_HEADERS)
+        for name, value in headers.items():
             self.send_header(name, value)
         super().end_headers()
 

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Playground sandbox</title>
+</head>
+<body>
+<!--
+  The HTML/CSS/JS and JavaScript playgrounds run code here, in an iframe the
+  server marks as a sandbox (its own CSP has `sandbox allow-scripts`). The
+  page gets an opaque origin, so code run here can't read the app's cookies
+  or call its API, even if someone opens this page on its own.
+-->
+<script>
+(() => {
+  const appOrigin = new URL(location.href).origin;
+  const send = (message) => parent.postMessage(message, appOrigin);
+
+  // Shared by both modes: turn console arguments into readable text.
+  const FORMAT = String.raw`
+    const __fmt = (value, depth = 0) => {
+      if (typeof value === "string") return depth ? JSON.stringify(value) : value;
+      if (value === undefined) return "undefined";
+      if (value === null) return "null";
+      if (typeof value === "function") return "ƒ " + (value.name || "anonymous") + "()";
+      if (typeof value === "symbol" || typeof value === "bigint") return String(value) + (typeof value === "bigint" ? "n" : "");
+      if (value instanceof Error) return value.name + ": " + value.message;
+      if (typeof value !== "object") return String(value);
+      if (depth > 3) return Array.isArray(value) ? "[…]" : "{…}";
+      if (Array.isArray(value)) return "[" + value.slice(0, 100).map((v) => __fmt(v, depth + 1)).join(", ") + (value.length > 100 ? ", …" : "") + "]";
+      if (value instanceof Map) return "Map(" + value.size + ") {" + [...value].slice(0, 50).map(([k, v]) => __fmt(k, depth + 1) + " => " + __fmt(v, depth + 1)).join(", ") + "}";
+      if (value instanceof Set) return "Set(" + value.size + ") {" + [...value].slice(0, 50).map((v) => __fmt(v, depth + 1)).join(", ") + "}";
+      if (typeof Node !== "undefined" && value instanceof Node) return "<" + (value.nodeName || "node").toLowerCase() + ">";
+      const keys = Object.keys(value).slice(0, 50);
+      const name = value.constructor && value.constructor !== Object ? value.constructor.name + " " : "";
+      return name + "{" + keys.map((k) => k + ": " + __fmt(value[k], depth + 1)).join(", ") + "}";
+    };
+    const __text = (args) => args.map((a) => __fmt(a)).join(" ");
+  `;
+
+  // Web mode: console output goes to the parent through this page.
+  const WEB_PRELUDE = FORMAT + String.raw`
+    for (const level of ["log", "info", "warn", "error", "debug"]) {
+      const original = console[level].bind(console);
+      console[level] = (...args) => {
+        parent.postMessage({ type: "console", level, text: __text(args) }, __appOrigin);
+        original(...args);
+      };
+    }
+    window.addEventListener("error", (event) => {
+      // The user's script is named main.js (see runWeb), so its line numbers are the user's own.
+      const line = /main\.js$/.test(event.filename || "") ? event.lineno : null;
+      parent.postMessage({ type: "error", text: event.message, line }, __appOrigin);
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+      parent.postMessage({ type: "error", text: "Unhandled promise rejection: " + __fmt(event.reason) }, __appOrigin);
+    });
+  `;
+
+  // JavaScript mode: the code runs in a worker, so an endless loop can't
+  // freeze the page and Stop can always end it.
+  const WORKER = FORMAT + String.raw`
+    for (const level of ["log", "info", "warn", "error", "debug"]) {
+      console[level] = (...args) => postMessage({ type: "console", level, text: __text(args) });
+    }
+    const lineOf = (error) => {
+      const match = /<anonymous>:(\d+):\d+/.exec((error && error.stack) || "");
+      return match ? Number(match[1]) - 2 : null;
+    };
+    self.addEventListener("unhandledrejection", (event) => {
+      postMessage({ type: "error", text: "Unhandled promise rejection: " + __fmt(event.reason), line: lineOf(event.reason) });
+    });
+    self.onmessage = async (event) => {
+      const started = performance.now();
+      try {
+        const AsyncFunction = (async () => {}).constructor;
+        await new AsyncFunction(event.data)();
+        postMessage({ type: "done", ms: Math.round(performance.now() - started) });
+      } catch (error) {
+        postMessage({ type: "error", text: __fmt(error), line: lineOf(error) });
+      }
+    };
+  `;
+
+  function runWeb({ html = "", css = "", js = "" }) {
+    const head = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+      + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+      + "<script>const __appOrigin = " + JSON.stringify(appOrigin) + ";" + WEB_PRELUDE + "<\/script>"
+      + "<style>" + css + "</style></head><body>" + html + "\n";
+    const page = head + "<script>" + js + "\n//# sourceURL=main.js\n<\/script></body></html>";
+    document.open();
+    document.write(page);
+    document.close();
+  }
+
+  function runJs({ js = "" }) {
+    const url = URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" }));
+    const worker = new Worker(url);
+    worker.onmessage = (event) => send(event.data);
+    worker.onerror = (event) => {
+      event.preventDefault();
+      send({ type: "error", text: event.message || "The code could not start" });
+    };
+    worker.postMessage(js);
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== parent || event.origin !== appOrigin) return;
+    const data = event.data || {};
+    try {
+      if (data.mode === "web") runWeb(data);
+      else if (data.mode === "js") runJs(data);
+    } catch (error) {
+      send({ type: "error", text: String(error && error.message || error) });
+    }
+  });
+  send({ type: "ready" });
+})();
+</script>
+</body>
+</html>
