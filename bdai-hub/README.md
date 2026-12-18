@@ -196,7 +196,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 117 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against a fake GitHub).
+There are 117 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 

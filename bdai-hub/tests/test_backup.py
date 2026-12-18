@@ -1,8 +1,10 @@
 """
-tests/test_backup.py -- the GitHub backup, against a fake GitHub.
+tests/test_backup.py -- the GitHub backup, tested against LocalGitHub.
 
-A tiny HTTP server pretends to be the three GitHub endpoints the backup
-uses, so the tests run offline and can check exactly what was uploaded.
+LocalGitHub is a small HTTP server on this computer that answers the three
+GitHub API requests the backup makes, in the same format as api.github.com.
+The tests run offline, never touch a real repository, and can check
+exactly what was uploaded.
 """
 
 import base64
@@ -29,14 +31,14 @@ TOKEN = "test-token-123"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-class FakeGitHub:
-    """Just enough of api.github.com: one repo, files stored in memory."""
+class LocalGitHub:
+    """A local test version of api.github.com: one repo, files kept in memory."""
 
     def __init__(self, private=True):
         self.private = private
         self.files = {}          # path -> (sha, bytes)
         self.puts = 0
-        fake = self
+        github = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -61,13 +63,13 @@ class FakeGitHub:
                     return
                 path = self.path.split("?")[0]
                 if path == "/repos/me/data":
-                    return self.send(200, {"full_name": "me/data", "private": fake.private})
+                    return self.send(200, {"full_name": "me/data", "private": github.private})
                 prefix = "/repos/me/data/contents/"
                 if path.startswith(prefix):
                     name = urllib.parse.unquote(path[len(prefix):])
-                    if name not in fake.files:
+                    if name not in github.files:
                         return self.send(404, {"message": "Not Found"})
-                    sha, data = fake.files[name]
+                    sha, data = github.files[name]
                     if "raw" in self.headers.get("Accept", ""):
                         return self.send(200, data, "application/vnd.github.raw+json")
                     return self.send(200, {"type": "file", "sha": sha, "encoding": "base64",
@@ -79,13 +81,13 @@ class FakeGitHub:
                     return
                 name = urllib.parse.unquote(self.path[len("/repos/me/data/contents/"):])
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                current = fake.files.get(name)
+                current = github.files.get(name)
                 if current and body.get("sha") != current[0]:
                     return self.send(409, {"message": "sha does not match"})
                 data = base64.b64decode(body["content"])
                 sha = hashlib.sha1(data).hexdigest()
-                fake.files[name] = (sha, data)
-                fake.puts += 1
+                github.files[name] = (sha, data)
+                github.puts += 1
                 self.send(201 if not current else 200, {"content": {"sha": sha}})
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -102,16 +104,16 @@ class FakeGitHub:
 
 class BackupTests(unittest.TestCase):
     def setUp(self):
-        self.fake = FakeGitHub()
+        self.github = LocalGitHub()
         self.dir = tempfile.mkdtemp()
         self.logs = []
 
     def tearDown(self):
-        self.fake.close()
+        self.github.close()
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def make(self, token=TOKEN, **kw):
-        return GitHubBackup("me/data", token, api=self.fake.url, log=self.logs.append,
+        return GitHubBackup("me/data", token, api=self.github.url, log=self.logs.append,
                             delay=0.05, retry_delay=0.05, **kw)
 
     def db_path(self, name="hub.sqlite3"):
@@ -123,8 +125,8 @@ class BackupTests(unittest.TestCase):
         db = Database(self.db_path())
         b._db_path = db.path
         self.assertTrue(b.backup_now())
-        self.assertEqual(self.fake.puts, 1)
-        self.assertTrue(self.fake.database_bytes().startswith(b"SQLite format 3"))
+        self.assertEqual(self.github.puts, 1)
+        self.assertTrue(self.github.database_bytes().startswith(b"SQLite format 3"))
         db.close()
 
     def test_unchanged_database_is_not_uploaded_twice(self):
@@ -134,10 +136,10 @@ class BackupTests(unittest.TestCase):
         b._db_path = db.path
         b.backup_now()
         self.assertFalse(b.backup_now())
-        self.assertEqual(self.fake.puts, 1)
+        self.assertEqual(self.github.puts, 1)
         db.execute("INSERT INTO activity (user_id, kind, detail, created_at) VALUES (NULL, 'x', 'y', 0)")
         self.assertTrue(b.backup_now())
-        self.assertEqual(self.fake.puts, 2)
+        self.assertEqual(self.github.puts, 2)
         db.close()
 
     def test_restore_brings_the_data_back(self):
@@ -178,27 +180,27 @@ class BackupTests(unittest.TestCase):
         b = self.make()
         b.start(db)
         deadline = time.time() + 5
-        while self.fake.puts < 1 and time.time() < deadline:
+        while self.github.puts < 1 and time.time() < deadline:
             time.sleep(0.02)
-        self.assertEqual(self.fake.puts, 1)          # the start-up save
+        self.assertEqual(self.github.puts, 1)          # the start-up save
         db.execute("INSERT INTO activity (user_id, kind, detail, created_at) VALUES (NULL, 'a', 'b', 0)")
         deadline = time.time() + 5
-        while self.fake.puts < 2 and time.time() < deadline:
+        while self.github.puts < 2 and time.time() < deadline:
             time.sleep(0.02)
-        self.assertEqual(self.fake.puts, 2)
+        self.assertEqual(self.github.puts, 2)
         b.stop()                                      # nothing new: no extra upload
-        self.assertEqual(self.fake.puts, 2)
+        self.assertEqual(self.github.puts, 2)
         db.close()
 
     def test_stop_uploads_pending_changes(self):
         db = Database(self.db_path())
-        b = GitHubBackup("me/data", TOKEN, api=self.fake.url, log=self.logs.append, delay=60)
+        b = GitHubBackup("me/data", TOKEN, api=self.github.url, log=self.logs.append, delay=60)
         b.start(db)                                   # long delay: the worker won't upload
         db.execute("INSERT INTO activity (user_id, kind, detail, created_at) VALUES (NULL, 'a', 'b', 0)")
         b.stop()
-        self.assertEqual(self.fake.puts, 1)
+        self.assertEqual(self.github.puts, 1)
         with tempfile.NamedTemporaryFile(suffix=".sqlite3", dir=self.dir, delete=False) as fh:
-            fh.write(self.fake.database_bytes())
+            fh.write(self.github.database_bytes())
         self.assertEqual(Database(fh.name).scalar("SELECT kind FROM activity"), "a")
 
     def test_someone_else_changed_the_file(self):
@@ -208,8 +210,8 @@ class BackupTests(unittest.TestCase):
         b._db_path = db.path
         b.backup_now()
         # Another copy of the app uploads meanwhile: our sha is now stale.
-        sha, data = self.fake.files["bdai.sqlite3.gz"]
-        self.fake.files["bdai.sqlite3.gz"] = ("other-sha", data)
+        sha, data = self.github.files["bdai.sqlite3.gz"]
+        self.github.files["bdai.sqlite3.gz"] = ("other-sha", data)
         db.execute("INSERT INTO activity (user_id, kind, detail, created_at) VALUES (NULL, 'a', 'b', 0)")
         self.assertTrue(b.backup_now())
         db.close()
@@ -219,17 +221,17 @@ class BackupTests(unittest.TestCase):
             self.make(token="wrong").restore(self.db_path())
 
     def test_public_repo_is_refused(self):
-        self.fake.private = False
+        self.github.private = False
         with self.assertRaisesRegex(BackupError, "PUBLIC"):
             self.make().restore(self.db_path())
 
     def test_missing_repo_is_refused(self):
-        b = GitHubBackup("me/other", TOKEN, api=self.fake.url, log=self.logs.append)
+        b = GitHubBackup("me/other", TOKEN, api=self.github.url, log=self.logs.append)
         with self.assertRaisesRegex(BackupError, "not found"):
             b.restore(self.db_path())
 
     def test_damaged_backup_is_not_installed(self):
-        self.fake.files["bdai.sqlite3.gz"] = ("s", gzip.compress(b"SQLite format 3\x00" + b"\x00" * 50))
+        self.github.files["bdai.sqlite3.gz"] = ("s", gzip.compress(b"SQLite format 3\x00" + b"\x00" * 50))
         with self.assertRaises(BackupError):
             self.make().restore(self.db_path())
         self.assertFalse(os.path.exists(self.db_path()))
@@ -279,14 +281,14 @@ class ServerShutdownTests(unittest.TestCase):
     """The real server.py: restore at start, upload on SIGTERM (how Render stops apps)."""
 
     def test_sigterm_saves_the_last_changes(self):
-        fake = FakeGitHub()
+        github = LocalGitHub()
         tmp = tempfile.mkdtemp()
         try:
             script = (
                 "import sys, runpy\n"
                 f"sys.path.insert(0, {HERE!r})\n"
                 "from bdai.web import backup\n"
-                f"backup.GITHUB_API = {fake.url!r}\n"
+                f"backup.GITHUB_API = {github.url!r}\n"
                 f"sys.argv = ['server.py', '--port', '0', '--quiet', '--db', {os.path.join(tmp, 'h.sqlite3')!r}]\n"
                 f"runpy.run_path({os.path.join(HERE, 'server.py')!r}, run_name='__main__')\n"
             )
@@ -308,13 +310,13 @@ class ServerShutdownTests(unittest.TestCase):
             out += rest
             self.assertEqual(proc.returncode, 0, out)
             self.assertNotIn(TOKEN, out)
-            self.assertGreaterEqual(fake.puts, 1, out)
+            self.assertGreaterEqual(github.puts, 1, out)
             restored = os.path.join(tmp, "check.sqlite3")
             with open(restored, "wb") as fh:
-                fh.write(fake.database_bytes())
+                fh.write(github.database_bytes())
             self.assertEqual(Database(restored).scalar("SELECT username FROM users"), "owner")
         finally:
-            fake.close()
+            github.close()
             shutil.rmtree(tmp, ignore_errors=True)
 
 
