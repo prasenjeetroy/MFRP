@@ -277,6 +277,87 @@ class FeatureTests(ServerTestCase):
         self.assertGreater(len(body["routes"]), 40)
 
 
+class LockedServerTests(unittest.TestCase):
+    """The Hub with an owner account, access keys and/or closed sign-ups."""
+
+    USER_KEY = "test-user-key-0123456789"
+    ADMIN_KEY = "test-admin-key-9876543210"
+
+    def start(self, **settings):
+        app, ctx = create_app(":memory:", quiet=True, **settings)
+        ready, holder = threading.Event(), {}
+        threading.Thread(target=serve, daemon=True,
+                         args=(app, "127.0.0.1", 0, lambda h: (holder.update(h=h), ready.set()))).start()
+        ready.wait(10)
+        self.addCleanup(holder["h"].shutdown)
+        return f"http://127.0.0.1:{holder['h'].server_address[1]}", ctx
+
+    def test_owner_account_is_admin_and_needs_admin_key(self):
+        base, _ = self.start(owner=("boss", "owner-pass-123"), access_key=self.USER_KEY,
+                             admin_key=self.ADMIN_KEY)
+        c = Client(base)
+        login = lambda key: c.post("/api/auth/login", {"username": "boss", "password": "owner-pass-123",
+                                                       "access_key": key})
+        self.assertEqual(login(None)[0], 401)
+        self.assertEqual(login(self.USER_KEY)[0], 401)       # the user key is not enough for admins
+        status, _, body = login(self.ADMIN_KEY)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["user"]["role"], "admin")
+
+    def test_users_need_the_access_key(self):
+        base, _ = self.start(owner=("boss", "owner-pass-123"), access_key=self.USER_KEY)
+        c = Client(base)
+        reg = {"username": "friend", "password": "friend-pass-1"}
+        status, _, body = c.post("/api/auth/register", reg)
+        self.assertEqual((status, body["details"]["field"]), (403, "access_key"))
+        self.assertEqual(c.post("/api/auth/register", {**reg, "access_key": "wrong-key-12345"})[0], 403)
+        status, _, body = c.post("/api/auth/register", {**reg, "access_key": self.USER_KEY})
+        self.assertEqual((status, body["user"]["role"]), (201, "user"))   # owner exists, so not admin
+        c.post("/api/auth/logout")
+        bad = c.post("/api/auth/login", {**reg, "access_key": "nope-nope-nope"})
+        self.assertEqual(bad[2]["error"], "Invalid username, password or access key")
+        self.assertEqual(c.post("/api/auth/login", {**reg, "access_key": self.USER_KEY})[0], 200)
+
+    def test_admin_key_alone_does_not_bother_normal_users(self):
+        base, _ = self.start(admin_key=self.ADMIN_KEY)
+        c = Client(base)
+        self.assertEqual(c.post("/api/auth/register", {"username": "first", "password": "first-pass-1"})[0], 201)
+        c.post("/api/auth/logout")
+        # "first" became admin (empty server) so it now needs the admin key...
+        self.assertEqual(c.post("/api/auth/login", {"username": "first", "password": "first-pass-1"})[0], 401)
+        # ...while a second, normal account logs in with no key at all.
+        c2 = Client(base)
+        c2.post("/api/auth/register", {"username": "second", "password": "second-pass-1"})
+        c2.post("/api/auth/logout")
+        self.assertEqual(c2.post("/api/auth/login", {"username": "second", "password": "second-pass-1"})[0], 200)
+
+    def test_registration_closed(self):
+        base, _ = self.start(owner=("boss", "owner-pass-123"), allow_registration=False)
+        c = Client(base)
+        self.assertEqual(c.post("/api/auth/register", {"username": "x_user", "password": "secret1234"})[0], 403)
+        status, _, cfg = c.get("/api/auth/config")
+        self.assertEqual(status, 200)
+        self.assertFalse(cfg["registration_open"])
+        self.assertFalse(cfg["first_account_admin"])
+
+    def test_config_never_reveals_keys(self):
+        base, _ = self.start(access_key=self.USER_KEY, admin_key=self.ADMIN_KEY)
+        _, _, cfg = Client(base).get("/api/auth/config")
+        self.assertTrue(cfg["user_key_required"] and cfg["admin_key_required"])
+        self.assertNotIn(self.USER_KEY, json.dumps(cfg))
+        self.assertNotIn(self.ADMIN_KEY, json.dumps(cfg))
+
+    def test_owner_password_follows_settings(self):
+        from bdai.api.auth_api import ensure_owner
+        _, ctx = self.start(owner=("boss", "first-pass-123"))
+        ensure_owner(ctx.db, "boss", "second-pass-456")        # what a restart with a new setting does
+        row = ctx.db.one("SELECT password_hash, role FROM users WHERE username = 'boss'")
+        self.assertTrue(verify_password("second-pass-456", row["password_hash"]))
+        self.assertEqual(row["role"], "admin")
+        with self.assertRaises(ValueError):
+            ensure_owner(ctx.db, "boss", "weak")
+
+
 class SecurityUnitTests(unittest.TestCase):
     def test_hash_and_verify(self):
         h = hash_password("correct horse 1", iterations=1000)

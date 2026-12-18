@@ -35,13 +35,26 @@ class Context:
     static_dir: str = os.path.join(ROOT, "static")
     secure_cookies: bool = False
     dsl_timeout: float = 5.0
+    # Access control (all optional; see "Locking the Hub" in README.md).
+    allow_registration: bool = True
+    access_key: str | None = None      # normal users need it to register and log in
+    admin_key: str | None = None       # admin accounts need it to log in
+    demo_enabled: bool = False
 
 
 def create_app(db_path: str = "data/bdai.sqlite3", log=print, secure_cookies: bool = False,
-               quiet: bool = False) -> tuple[App, Context]:
+               quiet: bool = False, *, owner: tuple[str, str] | None = None,
+               allow_registration: bool = True, access_key: str | None = None,
+               admin_key: str | None = None, demo_enabled: bool = False) -> tuple[App, Context]:
     db = Database(db_path)
-    ctx = Context(db=db, sessions=SessionStore(db), secure_cookies=secure_cookies)
+    ctx = Context(db=db, sessions=SessionStore(db), secure_cookies=secure_cookies,
+                  allow_registration=allow_registration,
+                  access_key=(access_key or "").strip() or None,
+                  admin_key=(admin_key or "").strip() or None,
+                  demo_enabled=demo_enabled)
     ctx.sessions.purge_expired()
+    if owner:
+        auth_api.ensure_owner(db, *owner)
 
     app = App("bdai-hub")
     # Middleware order = onion layers, outermost first.

@@ -77,6 +77,13 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+def keys_match(given, expected: str) -> bool:
+    """Compare an access key in constant time (see verify_password for why)."""
+    if not isinstance(given, str):
+        return False
+    return hmac.compare_digest(given.strip().encode("utf-8"), expected.encode("utf-8"))
+
+
 def password_problems(password: str) -> list[str]:
     """Human-readable reasons a password is too weak (empty list = OK)."""
     problems = []

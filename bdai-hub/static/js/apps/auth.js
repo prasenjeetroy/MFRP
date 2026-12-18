@@ -19,10 +19,14 @@ function strength(pw) {
   return pw ? Math.max(1, s) : 0;
 }
 
-export function mount(root, ctx) {
+export async function mount(root, ctx) {
   document.body.classList.remove("in-app");
   root.className = "";
   let mode = "login";
+  // What this server allows: open/closed sign-ups and which access keys are needed.
+  let config = { registration_open: true, user_key_required: false, admin_key_required: false,
+                 first_account_admin: false, demo: false };
+  try { config = { ...config, ...(await api.get("/api/auth/config")) }; } catch { /* keep defaults */ }
   const formHost = h("div");
 
   const features = [
@@ -40,6 +44,13 @@ export function mount(root, ctx) {
       class: "input", type: "password", name: "password", required: true,
       autocomplete: mode === "login" ? "current-password" : "new-password",
     });
+    const keyNeeded = mode === "login" ? config.user_key_required || config.admin_key_required
+                                       : config.user_key_required;
+    const accessKey = h("input", { class: "input", type: "password", name: "access_key", id: "k",
+                                   autocomplete: "off", spellcheck: false });
+    const keyHelp = mode === "register" || config.user_key_required
+      ? "Required on this server. Ask the owner for it."
+      : "Only needed for admin accounts.";
     const meter = h("div", { class: "pw-meter" }, h("i"), h("i"), h("i"), h("i"));
     const meterText = h("div", { class: "help" }, "8+ characters with letters and digits");
     password.addEventListener("input", () => {
@@ -62,6 +73,7 @@ export function mount(root, ctx) {
           try {
             const body = { username: username.value.trim(), password: password.value };
             if (mode === "register") body.display_name = display.value.trim();
+            if (keyNeeded) body.access_key = accessKey.value.trim();
             const { user } = await api.post(mode === "login" ? "/api/auth/login" : "/api/auth/register", body);
             ctx.setUser(user);
             toast(mode === "login" ? `Welcome back, ${user.display_name}!` : `Account created. Welcome, ${user.display_name}!`, "success");
@@ -71,6 +83,7 @@ export function mount(root, ctx) {
             const f = err.details?.field;
             if (f === "username") username.classList.add("invalid");
             if (f === "password") password.classList.add("invalid");
+            if (f === "access_key") accessKey.classList.add("invalid");
           }
         });
       },
@@ -82,20 +95,27 @@ export function mount(root, ctx) {
         h("label", { for: "p" }, "Password", show),
         Object.assign(password, { id: "p" }),
         mode === "register" ? [meter, meterText] : null),
+      keyNeeded ? h("div", { class: "field" }, h("label", { for: "k" }, "Access key"), accessKey,
+        h("div", { class: "help" }, keyHelp)) : null,
       submit);
-    [username, password].forEach((el) => el.addEventListener("input", () => el.classList.remove("invalid")));
+    [username, password, accessKey].forEach((el) => el.addEventListener("input", () => el.classList.remove("invalid")));
 
     fill(formHost, h("div", { class: "card glow auth-card" },
       h("h2", {}, mode === "login" ? "Log in" : "Create your account"),
       h("p", { class: "muted small" }, mode === "login"
         ? "Your session is stored in a secure HttpOnly cookie."
-        : "The first account on a new server becomes the admin."),
+        : config.first_account_admin ? "The first account on a new server becomes the admin."
+          : "New accounts are normal users."),
       form,
-      h("div", { class: "auth-switch" },
-        mode === "login" ? "New here? " : "Already have an account? ",
-        h("button", { type: "button", onClick: () => { mode = mode === "login" ? "register" : "login"; render(); } },
-          mode === "login" ? "Create an account" : "Log in")),
-      h("div", { class: "demo-hint" }, "Started the server with --demo? Use ", h("code", { class: "inline" }, "demo"), " / ", h("code", { class: "inline" }, "demo12345"))));
+      config.registration_open
+        ? h("div", { class: "auth-switch" },
+            mode === "login" ? "New here? " : "Already have an account? ",
+            h("button", { type: "button", onClick: () => { mode = mode === "login" ? "register" : "login"; render(); } },
+              mode === "login" ? "Create an account" : "Log in"))
+        : h("div", { class: "auth-switch" }, "Sign-ups are closed. Ask the owner for an account."),
+      config.demo
+        ? h("div", { class: "demo-hint" }, "Demo account: ", h("code", { class: "inline" }, "demo"), " / ", h("code", { class: "inline" }, "demo12345"))
+        : null));
     username.focus();
   }
 

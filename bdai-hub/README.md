@@ -37,7 +37,20 @@ Requires Python 3.10+. Useful flags:
 | Start Command | `python3 -u server.py --host 0.0.0.0 --secure-cookies` |
 | Health Check Path | `/api/system/health` |
 
-Render tells the server which port to use through the `PORT` variable, and the server reads it. The site is public, so register your own account straight away: the first account becomes admin. Don't use `--demo` on a public site. On the free plan the service sleeps when idle, and its database resets on every deploy.
+Render tells the server which port to use through the `PORT` variable, and the server reads it. The site is public, so lock it with the environment variables below. Don't use `--demo` on a public site. On the free plan the service sleeps when idle, and its database is wiped whenever it restarts (including waking from sleep).
+
+### Locking the Hub (environment variables)
+
+All optional; with none set, anyone can register and the first account becomes admin.
+
+| Variable | Effect |
+|---|---|
+| `BDAI_ADMIN_USER`, `BDAI_ADMIN_PASSWORD` | The owner's admin account, created (or repaired) on every start |
+| `BDAI_ALLOW_REGISTRATION` | `0` closes sign-ups completely |
+| `BDAI_ACCESS_KEY` | Normal users must enter this key to register and to log in |
+| `BDAI_ADMIN_KEY` | Admin accounts must enter this key to log in |
+
+Keep the values out of the code and the start command: the repository is public, but Render hides environment variable values. The startup log says which locks are on without printing any value. Use long keys (12+ characters).
 
 **GitHub Codespaces:** create a codespace on the branch, then run `cd bdai-hub` and `python3 server.py --demo`, and open the forwarded port 8000.
 
