@@ -60,7 +60,7 @@ Delete the `BDAI_ACCESS_KEY` / `BDAI_ADMIN_KEY` lines if you don't want keys. If
 - **Updating:** in a Bash console run `cd ~/MFRP && git pull`, then press **Reload**. Your data stays.
 - **Keeping it on:** free web apps must be extended every 3 months with the **Run until 3 months from today** button on the Web tab.
 
-### Render (free, but the data is wiped)
+### Render (free; add the GitHub backup to keep your data)
 
 Free web service:
 
@@ -73,7 +73,32 @@ Free web service:
 | Start Command | `python3 -u server.py --host 0.0.0.0 --secure-cookies` |
 | Health Check Path | `/api/system/health` |
 
-Render tells the server which port to use through the `PORT` variable, and the server reads it. The site is public, so lock it with the environment variables below. Don't use `--demo` on a public site. On the free plan the service sleeps when idle, and its database is wiped whenever it restarts (including waking from sleep).
+Render tells the server which port to use through the `PORT` variable, and the server reads it. The site is public, so lock it with the environment variables below. Don't use `--demo` on a public site. On the free plan the service sleeps when idle, and its disk is wiped whenever it restarts (including waking from sleep). Turn on the GitHub backup below to keep your data.
+
+### Keeping Render's data: backup to a private GitHub repo
+
+With two environment variables set, the server saves its database to a **private** GitHub repository a few seconds after each change, and once more when Render stops it. When Render starts it again, it loads the last backup before opening the database. Every save is a commit, so GitHub also keeps the old versions.
+
+1. On GitHub, create a new repository, for example `bdai-data`. Choose **Private**, tick **Add a README file**, then click **Create repository**.
+2. Make a token: GitHub → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+   - **Repository access:** *Only select repositories* → `bdai-data`.
+   - **Permissions → Repository permissions → Contents:** *Read and write*.
+   - Generate it and copy it. GitHub shows it only once.
+3. On Render, open your service → **Environment**, add these two variables, then save and deploy:
+
+| Variable | Value |
+|---|---|
+| `BDAI_BACKUP_REPO` | `yourname/bdai-data` |
+| `BDAI_BACKUP_TOKEN` | the token |
+
+The log then shows `Backup   : yourname/bdai-data -- no backup yet, starting fresh` and, after the first change, `Backup: saved to GitHub`. After later restarts it shows `restored bdai.sqlite3.gz`.
+
+Things to know:
+
+- The server refuses to back up to a **public** repo, because the backup holds accounts (hashed passwords), notes and tasks.
+- If the backup can't be loaded when the server starts (wrong token, expired token, repo renamed), the server **stops with an error** instead of starting empty, so it never overwrites a good backup with an empty database. The error is in the Render log. When a token expires, make a new one and replace `BDAI_BACKUP_TOKEN`.
+- A change made in the last few seconds before a sudden crash can be lost; normal sleeps and restarts upload first.
+- Optional: `BDAI_BACKUP_FILE` changes the file name inside the repo (default `bdai.sqlite3.gz`).
 
 ### Locking the Hub (environment variables)
 
@@ -153,7 +178,8 @@ python3 -m bdai.dsl --ast examples/01-hello.bdai    # syntax tree
 bdai-hub/
 ├── server.py              entry point
 ├── bdai/
-│   ├── web/               framework.py (routing, middleware), security.py, db.py
+│   ├── web/               framework.py (routing, middleware), security.py, db.py,
+│   │                      wsgi.py, backup.py (GitHub backup)
 │   ├── api/               HTTP endpoints: auth, ml, dsl, data, notes/tasks, system
 │   ├── ml/                linalg, linear, neighbors, naive_bayes, tree, neural,
 │   │                      unsupervised, preprocessing, metrics, model_selection, text
@@ -170,7 +196,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 100 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction.
+There are 117 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against a fake GitHub).
 
 ## Security notes
 

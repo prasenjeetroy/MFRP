@@ -126,6 +126,7 @@ class Database:
         if path != ":memory:":
             self.conn.execute("PRAGMA journal_mode = WAL")   # better concurrency
         self.lock = threading.RLock()
+        self.listeners: list = []                    # called after every write (see on_change)
         self.migrate()
 
     # -- schema -------------------------------------------------------------
@@ -162,13 +163,25 @@ class Database:
         """INSERT/UPDATE/DELETE in its own transaction -> lastrowid (or rowcount)."""
         with self.lock, self.conn:
             cur = self.conn.execute(sql, params)
-            return cur.lastrowid if sql.lstrip().upper().startswith("INSERT") else cur.rowcount
+            result = cur.lastrowid if sql.lstrip().upper().startswith("INSERT") else cur.rowcount
+        self._changed()
+        return result
 
     @contextmanager
     def transaction(self):
         """Group several statements: all succeed or none do (atomicity)."""
         with self.lock, self.conn:
             yield self.conn
+        self._changed()
+
+    # -- change notifications -----------------------------------------------
+    def on_change(self, callback):
+        """Call `callback()` after every committed write (the backup uses this)."""
+        self.listeners.append(callback)
+
+    def _changed(self):
+        for callback in self.listeners:
+            callback()
 
     def log(self, user_id, kind: str, detail: str = ""):
         self.execute("INSERT INTO activity (user_id, kind, detail, created_at) VALUES (?, ?, ?, ?)",

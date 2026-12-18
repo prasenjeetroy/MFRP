@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
 import time
 
@@ -23,6 +24,7 @@ sys.path.insert(0, HERE)
 from bdai import __version__  # noqa: E402
 from bdai.api import create_app  # noqa: E402
 from bdai.web import serve  # noqa: E402
+from bdai.web.backup import BackupError, GitHubBackup, backup_settings  # noqa: E402
 from bdai.web.security import hash_password  # noqa: E402
 
 BANNER = r"""
@@ -95,10 +97,26 @@ def access_settings(env=os.environ) -> dict:
     }
 
 
+def _stop_on_sigterm(signum, frame):
+    # Cloud hosts stop apps with SIGTERM.  Turning it into KeyboardInterrupt
+    # lets serve() shut down cleanly, so the last backup still runs.
+    raise KeyboardInterrupt
+
+
 def main(argv=None):
     args = parse_args(argv)
     settings = access_settings()
+    backup_cfg = backup_settings()
     print(BANNER.format(version=__version__))
+    backup, backup_note = None, "off"
+    if backup_cfg:
+        # Restore BEFORE the database is opened, so the app starts with the saved data.
+        backup = GitHubBackup(backup_cfg["repo"], backup_cfg["token"], backup_cfg["path"])
+        try:
+            backup_note = f"{backup_cfg['repo']} -- {backup.restore(args.db)}"
+        except BackupError as exc:
+            # Stop rather than start empty: an empty database would overwrite the good backup.
+            raise SystemExit(f"  ERROR: backup: {exc}") from None
     try:
         app, ctx = create_app(args.db, secure_cookies=args.secure_cookies, quiet=args.quiet,
                               demo_enabled=args.demo, **settings)
@@ -106,6 +124,8 @@ def main(argv=None):
         raise SystemExit(f"  ERROR: {exc}") from None
     if args.demo:
         ensure_demo_user(ctx.db)
+    if backup:
+        backup.start(ctx.db)
     url = (os.environ.get("RENDER_EXTERNAL_URL")        # Render's public address, if any
            or f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{args.port}")
 
@@ -120,10 +140,16 @@ def main(argv=None):
         print(f"  Sign-ups : {signups}")
         login = [who for who, k in (("users", ctx.access_key), ("admins", ctx.admin_key)) if k]
         print(f"  Login key: {'required for ' + ' and '.join(login) if login else 'not required'}")
+        print(f"  Backup   : {backup_note}")
         print(f"  Open     : {url}")
         print("  Stop     : Ctrl+C\n")
 
-    serve(app, args.host, args.port, ready)
+    signal.signal(signal.SIGTERM, _stop_on_sigterm)
+    try:
+        serve(app, args.host, args.port, ready)
+    finally:
+        if backup:
+            backup.stop()             # one last upload before the host stops us
 
 
 if __name__ == "__main__":
