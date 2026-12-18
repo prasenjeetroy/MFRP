@@ -2,13 +2,15 @@
  * apps/learn.js -- The Academy: lesson list + lesson reader.
  *
  * Lessons are plain Markdown files in /lessons on the server.  Add a file
- * called 13-my-topic.md and it appears here automatically.
+ * called 13-my-topic.md and it appears here automatically.  Python examples
+ * fenced as ```python run get a "Run Python" button (see core/pyrunner.js).
  */
 
 import { api } from "../core/api.js";
 import { h, mount as fill, toast, fmt } from "../core/dom.js";
 import { icon } from "../core/icons.js";
 import { renderMarkdown } from "../core/markdown.js";
+import { wirePythonBlocks } from "../core/pyrunner.js";
 
 export async function mount(root, ctx) {
   const { lessons } = await api.get("/api/lessons");
@@ -38,7 +40,7 @@ async function reader(root, ctx, lessons) {
   }
   const lesson = lessons[idx];
   const md = await api.get(`/api/lessons/${lesson.slug}`);
-  const { html, headings } = renderMarkdown(md);
+  const { html, headings } = renderMarkdown(md, { pythonRun: true });
   let completed = Boolean(lesson.completed_at);
 
   const article = h("article", { class: "prose", html });
@@ -74,4 +76,5 @@ async function reader(root, ctx, lessons) {
           prev ? h("a", { class: "btn", href: `#/learn/${prev.slug}` }, "← ", prev.title) : h("span"),
           doneBtn,
           next ? h("a", { class: "btn", href: `#/learn/${next.slug}` }, next.title, " →") : h("span"))))));
+  return wirePythonBlocks(article);   // the router calls this when we leave the lesson
 }

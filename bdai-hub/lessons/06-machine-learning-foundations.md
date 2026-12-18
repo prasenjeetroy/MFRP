@@ -57,9 +57,12 @@ Why `shuffle` first? `iris.csv` is sorted by species. Without shuffling, the tes
 
 In Python with scikit-learn (the library this Hub imitates):
 
-```python
+```python run
+from sklearn.datasets import load_iris
 from sklearn.model_selection import train_test_split
 from sklearn.neighbors import KNeighborsClassifier
+
+X, y = load_iris(return_X_y=True)   # the same 150 flowers as iris.csv
 
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42, stratify=y)
 model = KNeighborsClassifier(n_neighbors=5).fit(X_train, y_train)
@@ -133,11 +136,12 @@ Distance-based models (kNN, k-means) and gradient-based ones (logistic regressio
 
 **Leakage trap:** if you compute the mean and std on *all* the data, the test set has influenced training. The correct order is: split → fit the scaler on **train** → transform both. `train(..., {scale: true})` does exactly that. Look at `ModelValue` in `bdai/dsl/ml_builtins.py`, and at `StandardScaler` in `bdai/ml/preprocessing.py`.
 
-```python
+```python run
 # scikit-learn's leak-proof way: a Pipeline
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 model = make_pipeline(StandardScaler(), KNeighborsClassifier(5)).fit(X_train, y_train)
+print(model.score(X_test, y_test))
 ```
 
 ## 7. Cross-validation: a more honest score

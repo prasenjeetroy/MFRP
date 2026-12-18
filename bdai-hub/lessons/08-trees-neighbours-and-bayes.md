@@ -165,11 +165,15 @@ print("forest:     ", pct(cross_validate("forest", data, 5, {n_estimators: 25, m
 
 ## In scikit-learn
 
-```python
+```python run
+from sklearn.datasets import load_iris
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.naive_bayes import GaussianNB, MultinomialNB
 from sklearn.tree import DecisionTreeClassifier, export_text
 from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
+
+iris = load_iris()
+X, y, names = iris.data, iris.target, iris.feature_names
 
 tree = DecisionTreeClassifier(max_depth=3).fit(X, y)
 print(export_text(tree, feature_names=names))

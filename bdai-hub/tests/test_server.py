@@ -156,6 +156,18 @@ class SecurityTests(ServerTestCase):
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
         self.assertEqual(headers["Cache-Control"], "no-store")
 
+    def test_python_worker_gets_its_own_policy(self):
+        # The Academy's "Run Python" worker may load Pyodide from the CDN...
+        status, headers, _ = Client(self.base).get("/static/js/python-worker.js")
+        self.assertEqual(status, 200)
+        csp = headers["Content-Security-Policy"]
+        self.assertIn("script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'", csp)
+        self.assertIn("default-src 'none'", csp)
+        # ...but the pages keep the strict policy.
+        _, headers, _ = Client(self.base).get("/")
+        self.assertNotIn("jsdelivr", headers["Content-Security-Policy"])
+        self.assertIn("script-src 'self';", headers["Content-Security-Policy"])
+
     def test_errors_still_get_security_headers(self):
         _, headers, _ = Client(self.base).get("/api/notes")      # 401 from auth middleware
         self.assertEqual(headers["X-Frame-Options"], "DENY")
@@ -277,6 +289,18 @@ class FeatureTests(ServerTestCase):
         done = {l["slug"]: l["completed_at"] for l in self.admin.get("/api/lessons")[2]["lessons"]}
         self.assertIsNotNone(done["01-welcome"])
         self.assertEqual(self.admin.get("/api/lessons/..%2fserver")[0], 404)
+
+    def test_runnable_python_examples_are_valid_python(self):
+        # Blocks fenced as ```python run get a "Run Python" button in the Academy.
+        import re
+        from pathlib import Path
+        lessons = Path(__file__).resolve().parent.parent / "lessons"
+        count = 0
+        for path in sorted(lessons.glob("*.md")):
+            for code in re.findall(r"^```python run\n(.*?)^```", path.read_text(encoding="utf-8"), re.S | re.M):
+                compile(code, f"{path.name} example", "exec")
+                count += 1
+        self.assertGreaterEqual(count, 10)
 
     def test_route_listing(self):
         _, _, body = self.admin.get("/api/system/routes")

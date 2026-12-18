@@ -90,11 +90,14 @@ You know Python, so you can move fast. Here is a suggested order, each stage tie
 
 Everything in `bdai/ml/linalg.py`, but vectorised in C.
 
-```python
+```python run
 import numpy as np
+rows = [[50, 2], [80, 3], [120, 4], [65, 2], [95, 3]]   # size_m2, rooms
+y = np.array([150, 235, 340, 185, 270])                 # price, in thousands
 X = np.array(rows)                  # shape (n, d)
-X.mean(axis=0), X.std(axis=0)       # StandardScaler in one line
+print(X.mean(axis=0), X.std(axis=0))   # StandardScaler in one line
 w = np.linalg.solve(X.T @ X, X.T @ y)   # the normal equation from lesson 7
+print(w.round(2))                   # price per m² and per room
 ```
 
 **Exercise:** rewrite `LinearRegression._fit_gd` with NumPy and time both versions on 100k rows.
@@ -115,11 +118,15 @@ df.groupby("rooms").price.mean().plot.bar()
 
 The Hub's `Estimator` API (`fit` / `predict` / `get_params`) was modelled on it, so it will feel familiar.
 
-```python
+```python run
+from sklearn.datasets import load_iris
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import cross_val_score, GridSearchCV
+from sklearn.model_selection import cross_val_score, GridSearchCV, train_test_split
+
+X, y = load_iris(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
 
 pipe = make_pipeline(StandardScaler(), RandomForestClassifier(random_state=0))
 grid = GridSearchCV(pipe, {"randomforestclassifier__n_estimators": [100, 300],

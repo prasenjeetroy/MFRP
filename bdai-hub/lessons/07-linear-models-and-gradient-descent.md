@@ -150,18 +150,31 @@ There are two ways around this:
 
 ## 4. The same thing in real libraries
 
-```python
+```python run
 # scikit-learn
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
-Ridge(alpha=1.0).fit(X_train, y_train)
-LogisticRegression(max_iter=500).fit(X_train, y_train).predict_proba(X_test)
 
+X, y = load_iris(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=0)
+Ridge(alpha=1.0).fit(X_train, y_train)
+print(LogisticRegression(max_iter=500).fit(X_train, y_train).predict_proba(X_test[:3]).round(3))
+```
+
+```python run
 # NumPy gradient descent: the loop above, vectorised
 import numpy as np
+rng = np.random.default_rng(0)
+X = rng.uniform(0, 10, (200, 2))                      # made-up data where
+y = X @ np.array([3.0, -2.0]) + 5 + rng.normal(0, 0.5, 200)   # y = 3·x1 − 2·x2 + 5 + noise
+n, w, b, lr, epochs = len(y), np.zeros(2), 0.0, 0.01, 3000
+
 for _ in range(epochs):
     err = X @ w + b - y
     w -= lr * 2 / n * (X.T @ err)
     b -= lr * 2 / n * err.sum()
+print(w.round(2), round(b, 2))                        # close to [3, -2] and 5
 ```
 
 NumPy runs the inner loops in C, which makes it 100–1000× faster than plain lists. The Hub uses lists so that you can read every step; in real projects, use NumPy.

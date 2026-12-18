@@ -16,9 +16,10 @@ You told me you already know Python, you want to learn **machine learning**, and
 
 1. Read a lesson. Each takes 10–25 minutes.
 2. Code blocks marked `bdai` have a **Run** button. It opens the snippet in DSL Studio so you can run and change it.
-3. Open the app the lesson mentions and try things out. Changing a value and seeing what happens is the quickest way to learn.
-4. Open the source file the lesson points to. Every file starts with a docstring that explains it.
-5. Press **Mark as complete**. Your progress is saved in the database, on the `lesson_progress` table.
+3. Many Python examples have a **▶ Run Python** button. It runs real Python 3 (with NumPy and scikit-learn) in your browser and shows what it prints. The examples of one lesson share their variables, like the cells of a notebook, so running one also runs the examples above it that it needs. The first run downloads Python (about 10 MB), so it takes a few seconds.
+4. Open the app the lesson mentions and try things out. Changing a value and seeing what happens is the quickest way to learn.
+5. Open the source file the lesson points to. Every file starts with a docstring that explains it.
+6. Press **Mark as complete**. Your progress is saved in the database, on the `lesson_progress` table.
 
 Try it now:
 

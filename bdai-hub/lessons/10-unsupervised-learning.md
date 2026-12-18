@@ -144,10 +144,13 @@ print("eigenvalue ≈", round(dot(v, [dot(C[0], v), dot(C[1], v)]), 4), "  (exac
 
 ## 4. In scikit-learn
 
-```python
+```python run
+from sklearn.datasets import load_iris
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.metrics import silhouette_score
+
+X = load_iris().data              # 150 flowers; the species are not given
 
 km = KMeans(n_clusters=3, n_init=10, random_state=0).fit(X)
 print(km.inertia_, silhouette_score(X, km.labels_))
@@ -155,6 +158,7 @@ print(km.inertia_, silhouette_score(X, km.labels_))
 pca = PCA(n_components=2).fit(X)
 print(pca.explained_variance_ratio_)
 Z = pca.transform(X)
+print(Z[:3].round(2))             # the first three flowers, in 2 dimensions
 ```
 
 (In practice scikit-learn computes PCA with the SVD, not power iteration. The SVD is more numerically stable and gives the same answer.)

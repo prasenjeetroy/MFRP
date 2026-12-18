@@ -5,6 +5,10 @@
  * code``` (with syntax highlighting), > quotes, - / 1. lists, | tables |,
  * --- rules, [links](url) and ![images](url).
  *
+ * Code blocks tagged ```bdai get a "Run in DSL Studio" button.  With
+ * { pythonRun: true } (the Academy), blocks tagged ```python run get a
+ * "Run Python" button and an output area; apps/learn.js runs them.
+ *
  * The approach: split into BLOCKS line by line (a small state machine), then
  * apply INLINE rules inside each block.  Everything is HTML-escaped first,
  * and link URLs are restricted to safe schemes, so notes typed by a user can
@@ -47,7 +51,7 @@ export function inline(text) {
  * Render markdown.  Returns { html, headings } where headings feed the
  * lesson's table of contents.
  */
-export function renderMarkdown(src) {
+export function renderMarkdown(src, options = {}) {
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   const out = [];
   const headings = [];
@@ -61,15 +65,23 @@ export function renderMarkdown(src) {
     if (isBlank(line)) { i++; continue; }
 
     // fenced code block
-    const fence = line.match(/^```\s*([\w+-]*)/);
+    const fence = line.match(/^```\s*([\w+-]*)(.*)$/);
     if (fence) {
       const lang = fence[1] || "";
+      const flags = fence[2].trim().toLowerCase().split(/\s+/);
       const body = [];
       i++;
       while (i < lines.length && !lines[i].startsWith("```")) body.push(lines[i++]);
       i++;
       const code = body.join("\n");
       const runnable = ["bdai", "dsl"].includes(lang.toLowerCase());
+      if (options.pythonRun && lang.toLowerCase() === "python" && flags.includes("run")) {
+        out.push(`<div class="py-block" data-py="${escapeHtml(encodeURIComponent(code))}">` +
+          `<pre class="code" data-lang="python"><code>${highlight(code, lang)}</code></pre>` +
+          `<div class="code-run"><button class="btn sm" data-py-run>▶ Run Python</button></div>` +
+          `<pre class="py-out" hidden></pre></div>`);
+        continue;
+      }
       out.push(`<pre class="code" data-lang="${escapeHtml(lang)}"><code>${highlight(code, lang)}</code></pre>` +
         (runnable ? `<div class="code-run"><button class="btn sm" data-run="${escapeHtml(encodeURIComponent(code))}">▶ Run in DSL Studio</button></div>` : ""));
       continue;
@@ -94,7 +106,7 @@ export function renderMarkdown(src) {
     if (line.startsWith(">")) {
       const body = [];
       while (i < lines.length && lines[i].startsWith(">")) body.push(lines[i++].replace(/^>\s?/, ""));
-      out.push(`<blockquote>${renderMarkdown(body.join("\n")).html}</blockquote>`);
+      out.push(`<blockquote>${renderMarkdown(body.join("\n"), options).html}</blockquote>`);
       continue;
     }
 

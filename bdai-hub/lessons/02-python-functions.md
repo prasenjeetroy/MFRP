@@ -8,7 +8,7 @@ You already know `def`. This lesson covers the function techniques that framewor
 
 In Python a function is an ordinary value. You can store it in a variable, put it in a list, pass it to another function or return it from one.
 
-```python
+```python run
 def shout(text):
     return text.upper() + "!"
 
@@ -72,7 +72,7 @@ Keyword-only arguments make call sites readable: `train("knn", d, epochs=5)` can
 
 A function defined inside another function can use the outer function's variables. It keeps them even after the outer function has returned.
 
-```python
+```python run
 def make_counter():
     count = 0
     def increment():
@@ -117,7 +117,7 @@ A decorator is a function that takes a function and returns a function, usually 
 
 ### A wrapping decorator
 
-```python
+```python run
 import functools, time
 
 def timed(fn):
@@ -133,6 +133,8 @@ def timed(fn):
 @timed
 def slow_sum(n):
     return sum(range(n))
+
+print(slow_sum(1_000_000))        # first the timing line, then 499999500000
 ```
 
 `*args, **kwargs` lets `wrapper` accept *any* arguments and pass them on unchanged.
@@ -141,7 +143,10 @@ def slow_sum(n):
 
 The decorator in this codebase that you will use most does not wrap anything. It **records** the function and returns it unchanged. Because it takes arguments, there are three levels of functions:
 
-```python
+```python run
+import math
+_REGISTRY = []                                                     # the built-ins BDAI Script knows
+
 def builtin(name, min_args=0, max_args=None, category="core"):   # 1. takes options
     def decorator(fn):                                            # 2. takes the function
         _REGISTRY.append((name, fn, fn.__doc__, min_args, max_args, category))
@@ -152,20 +157,25 @@ def builtin(name, min_args=0, max_args=None, category="core"):   # 1. takes opti
 def _sqrt(interp, x):
     """Square root."""
     return math.sqrt(x)
+
+name, fn, doc, *_ = _REGISTRY[0]
+print(name, "-", doc, fn(None, 16))   # sqrt - Square root. 4.0
 ```
 
 That is how every one of the 80+ built-ins in DSL Studio is registered (see `bdai/dsl/builtins.py`). Flask's `@app.route` and this project's `@app.get` work the same way.
 
 ## 5. Higher-order functions: map, filter, reduce, sorted
 
-```python
+```python run
 nums = [5, 3, 8, 1]
 squares = list(map(lambda n: n * n, nums))
 evens = [n for n in nums if n % 2 == 0]          # comprehensions are usually clearer
 from functools import reduce
 total = reduce(lambda acc, n: acc + n, nums, 0)
 by_len = sorted(["kiwi", "banana", "fig"], key=len)
+models = [{"name": "knn", "accuracy": 0.93}, {"name": "tree", "accuracy": 0.96}]
 best = max(models, key=lambda m: m["accuracy"])
+print(squares, evens, total, by_len, best["name"])
 ```
 
 `key=` functions are everywhere in ML code. `grid_search` in `bdai/ml/model_selection.py` ranks its results with `results.sort(key=lambda r: r["mean"], reverse=True)`.
@@ -185,10 +195,14 @@ range(20) |> filter(fn(n) => n % 3 == 0) |> map(fn(n) => n * n) |> print()
 
 A function that uses `yield` returns an iterator. It computes each value only when asked for it, so it can describe very large or even infinite streams without using much memory.
 
-```python
+```python run
 def batches(rows, size):
     for i in range(0, len(rows), size):
         yield rows[i:i + size]
+
+X = list(range(100))              # 100 stand-in rows
+def update(batch):                # stand-in for one training step
+    print("update on", len(batch), "rows")
 
 for batch in batches(X, 32):      # mini-batch gradient descent (lesson 7)
     update(batch)
@@ -200,9 +214,9 @@ for batch in batches(X, 32):      # mini-batch gradient descent (lesson 7)
 
 Python can inspect a function's signature while the program is running:
 
-```python
+```python run
 import inspect
-inspect.signature(lambda a, b=2, *, c: 0).parameters   # a, b, c
+print(list(inspect.signature(lambda a, b=2, *, c: 0).parameters))   # ['a', 'b', 'c']
 ```
 
 `Estimator.param_names()` in `bdai/ml/base.py` reads each model's `__init__` signature to learn its hyper-parameters. That is how `get_params()`, `clone()` and saving models to the database work for every model without extra code. scikit-learn uses the same trick.

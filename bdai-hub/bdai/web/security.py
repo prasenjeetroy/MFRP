@@ -222,10 +222,23 @@ def csrf_middleware(req: Request, nxt):
     return nxt(req)
 
 
+# The Academy's "Run" buttons run Python in the learner's browser, in a Web
+# Worker that loads Pyodide (Python compiled to WebAssembly) from jsDelivr.
+# Only that one worker file gets a policy allowing the CDN and WebAssembly;
+# every page keeps the strict default below.  A worker obeys the policy sent
+# with its own script, so this does not loosen the pages that start it.
+PYTHON_WORKER_PATH = "/static/js/python-worker.js"
+PYODIDE_CDN = "https://cdn.jsdelivr.net"
+WORKER_CSP = (f"default-src 'none'; script-src 'self' {PYODIDE_CDN} 'wasm-unsafe-eval'; "
+              f"connect-src {PYODIDE_CDN}")
+
+
 def security_headers_middleware(req: Request, nxt) -> Response:
     """Defence-in-depth headers every modern site should send."""
     resp = nxt(req)
     h = resp.headers
+    if req.path == PYTHON_WORKER_PATH:
+        h.setdefault("Content-Security-Policy", WORKER_CSP)
     h.setdefault("X-Content-Type-Options", "nosniff")         # don't guess MIME types
     h.setdefault("X-Frame-Options", "DENY")                   # no clickjacking via iframes
     h.setdefault("Referrer-Policy", "same-origin")

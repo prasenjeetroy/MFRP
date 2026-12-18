@@ -125,7 +125,7 @@ Keep the values out of the code and the start command: the repository is public,
 | **DSL Studio** | Write BDAI Script with syntax highlighting, see tokens and the syntax tree, save scripts. Output plays back in real time, with `-- delay` waits and `clr_scrn` |
 | **Data Explorer** | Upload a CSV for an automatic profile, histograms, a correlation heatmap and insights; train on your own data |
 | **Text AI** | Naive Bayes sentiment with per-word evidence, per-sentence analysis and term frequencies |
-| **Academy** | 12 lessons, with runnable code blocks and progress tracking |
+| **Academy** | 12 lessons with progress tracking. BDAI Script examples open in DSL Studio; Python examples run in your browser with a ▶ Run Python button |
 | **Notes** | Markdown notes with search, tags and pins |
 | **Tasks** | Kanban board with drag and drop and optimistic updates |
 | **API Explorer** | Every endpoint listed from the live router; send requests and see raw JSON |
@@ -152,6 +152,15 @@ Press **Ctrl/⌘ + K** anywhere to open the command palette.
 | 12 | Text AI and roadmap | TF-IDF, EDA, NumPy → pandas → scikit-learn → PyTorch |
 
 Lessons are Markdown files in `lessons/`. Add `13-anything.md` and it appears in the Academy.
+
+### Running the Python examples
+
+Fence a Python example as ```` ```python run ```` and the Academy gives it a **▶ Run Python** button. The code runs in the learner's browser, never on the server, because running code that anyone sends would let them take over the machine. It uses [Pyodide](https://pyodide.org), real Python 3 compiled to WebAssembly, with NumPy, pandas and scikit-learn. Python downloads from the jsDelivr CDN on the first run (about 10 MB), and the browser caches it after that.
+
+- The examples of one lesson share their variables, like the cells of a notebook. Running an example first runs the ones above it that have not run yet.
+- Python runs in a Web Worker (`static/js/python-worker.js`), so a slow example never freezes the page. **Stop** ends the worker, and the next run starts Python again.
+- Only the worker file is allowed to load the CDN and WebAssembly (`WORKER_CSP` in `bdai/web/security.py`). Every page keeps the strict policy.
+- Mark only examples that run on their own. Excerpts of the Hub's code (methods using `self`, routes using `app`) stay plain ```` ```python ````. PyTorch, FastAPI and `hashlib.pbkdf2_hmac` are not available in Pyodide, so those examples stay plain too.
 
 ## BDAI Script
 
@@ -233,7 +242,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 133 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups and modules) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers, path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 135 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups and modules) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 
