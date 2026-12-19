@@ -15,18 +15,22 @@ async function run(source, options = {}) {
     sleep: async (ms) => { clock += ms; log.push(`<wait ${ms}>`); },
     stopped: options.stopped || (() => false),
     maxSteps: options.maxSteps ?? 100_000,
+    input: async () => (options.answers?.length ? options.answers.shift() : null),
   });
   return { screen, log, clock, result };
 }
 
-async function fails(source, pattern, line) {
+async function fails(source, pattern, line, type) {
   await assert.rejects(run(source), (err) => {
     assert.ok(err instanceof BdaiError, `expected a BdaiError, got ${err}`);
     assert.match(err.message, pattern);
     if (line !== undefined) assert.equal(err.line, line);
+    if (type !== undefined) assert.equal(err.type, type);
     return true;
   });
 }
+
+const screenOf = async (source, options) => (await run(source, options)).screen;
 
 test("the examples from the request work as written", async () => {
   const { log, clock } = await run(`
@@ -233,4 +237,97 @@ test("scripts can't reach JavaScript objects", async () => {
 test("parse gives a tree without running anything", () => {
   const tree = parse("-- delay time(1)\nclr_scrn");
   assert.deepEqual(tree.map((n) => n.kind), ["delay", "clear"]);
+});
+
+test("define makes a function, also inside a group", async () => {
+  assert.deepEqual(await screenOf(`define function(param1, param2) {
+    return t"{param1}, {param2}"
+}
+print(function("Hello", "UFGHSJ-JHDJDJJ"))`), ["Hello, UFGHSJ-JHDJDJJ"]);
+  assert.deepEqual(await screenOf("group Box {\n  let n = 2\n  define twice() { return self.n * 2 }\n}\nprint(Box().twice())"), ["4"]);
+});
+
+test("short functions with ==>", async () => {
+  assert.deepEqual(await screenOf("sq = n ==> n * n\nadd = (a, b) ==> a + b\nseven = () ==> 7\nprint(sq(4), add(2, 3), seven())"), ["16 5 7"]);
+  assert.deepEqual(await screenOf("f = (x) => x + 1\nprint(f(1), (2 + 3) * 2)"), ["2 10"]);
+});
+
+test("one-line if, chained", async () => {
+  assert.deepEqual(await screenOf('x = 7\nprint("big" if x > 5 else "small")\nprint("a" if false else "b" if false else "c")'), ["big", "c"]);
+  await fails("x = 1 if true", /Expected 'else'/, 1, "SyntaxError");
+});
+
+test("None, True and False", async () => {
+  assert.deepEqual(await screenOf("print(None == none, True, False)"), ["true true false"]);
+});
+
+test("the operate example", async () => {
+  const src = `operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
+*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
+*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None
+print(operate(2, 3, "+"), operate(2, 3, "-"), operate(2, 3, "*"), operate(6, 3, "/"), operate(2, 3, "^"))
+operate(1, 0, "/")
+operate(0, -1, "^")
+print(operate(1, 2, "?"))`;
+  assert.deepEqual(await screenOf(src), ["5 -1 6 2 8", "Cannot divide by zero", "Invalid operation", "none"]);
+});
+
+test("catching errors inside *{{ }}*", async () => {
+  const src = `num1 = ? "Enter a number: " input_type = float
+num2 = ? "Enter another number: " input_type = float
+print(num1 / num2) *{{if ZeroDivisionError print("Can't divide by zero")}}*`;
+  assert.deepEqual(await screenOf(src, { answers: ["5", "0"] }),
+    ["Enter a number: 5", "Enter another number: 0", "Can't divide by zero"]);
+  assert.deepEqual((await screenOf(src, { answers: ["5", "2"] })).at(-1), "2.5");
+  // only the named error is caught; more clauses can follow
+  await fails('[1][5] *{{if ZeroDivisionError print("no")}}*', /outside the list/, 1, "IndexError");
+  assert.deepEqual(await screenOf('[1][5] *{{if ZeroDivisionError print("z") if IndexError print("i")}}*'), ["i"]);
+  // Error catches anything; err holds the message; the handler's value is the result
+  assert.deepEqual(await screenOf("missing *{{if Error print(err)}}*"), ["Unknown name 'missing'"]);
+  assert.deepEqual(await screenOf("x = 1 / 0 *{{if ZeroDivisionError 0}}*\nprint(x)"), ["0"]);
+  // a line starting with *{{ carries on the one above
+  assert.deepEqual(await screenOf('define g(x) {\n  return 10 / x\n  *{{if ZeroDivisionError print("zero")}}*\n}\nprint(g(0), g(5))'),
+    ["zero", "none 2"]);
+});
+
+test("handlers only go inside *{{ }}*", async () => {
+  await fails('print(1 / 0) if ZeroDivisionError print("no")', /goes inside \*\{\{ \}\}\*/, 1, "SyntaxError");
+  await fails('1 *{{if ValueError("x") print(1)}}*', /Only Error/, 1);
+  await fails("1 / 0 *{{if ZeroDivisionError}}*", /Say what to do/, 1);
+});
+
+test("Error(condition) and Error(value)", async () => {
+  assert.deepEqual(await screenOf('a = 0\nb = -1\nr = a ** b *{{if Error(a == 0 and b < 0) print("Invalid operation")}}*'), ["Invalid operation"]);
+  assert.deepEqual(await screenOf('x = 5 *{{if Error(false) print("no")}}*\nprint(x)'), ["5"]);
+  assert.deepEqual(await screenOf('x = 2 + 2 *{{if Error(4) print("four")}}*'), ["four"]);
+  // Error("text") catches a print that would show exactly that text
+  const src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*\nprint("after")';
+  assert.deepEqual(await screenOf(src), ["Double commas", "after"]);
+  assert.deepEqual(await screenOf('print("Hello, Hi") *{{if Error("Hello,, Hi") print("no")}}*'), ["Hello, Hi"]);
+});
+
+test("errors have Python-style types, and limits can't be caught", async () => {
+  await fails("print(1 / 0)", /Division by zero/, 1, "ZeroDivisionError");
+  await fails("0 ** -1", /negative power/, 1, "ZeroDivisionError");
+  await fails("(-8) ** 0.5", /no real answer/, 1, "ValueError");
+  await fails('d = {a: 1}\nd["b"]', /no key/, 2, "KeyError");
+  await fails('"a" - 1', /must be a number/, 1, "TypeError");
+  await fails('num("abc")', /Can't turn/, 1, "ValueError");
+  await fails("[1].nope()", /has no 'nope'/, 1, "AttributeError");
+  await fails('x = ? "q"', /no answer/, 1, "EOFError");
+  await fails('define f(n) { return f(n + 1) }\nf(0) *{{if Error print("caught")}}*', /Too many nested/, undefined, "LimitError");
+});
+
+test("t-strings, input types and escapes", async () => {
+  assert.deepEqual(await screenOf('n = "Bo"\nprint(t"Hi {n}! {2 + 3} {3.14159:.2f} [{42:>5}] [{\'ab\':^6}] {1234567:,} {{x}}")'),
+    ["Hi Bo! 5 3.14 [   42] [  ab  ] 1,234,567 {x}"]);
+  assert.deepEqual(await screenOf('print("\\"", t"\\"{1}\\"", "a\\\\b")'), ['" "1" a\\b']);
+  assert.deepEqual(await screenOf('a = ? "Age: " input_type = int\nok = ? "Sure? " input_type = bool\nname = input("Name: ")\nprint(a + 1, ok, name)',
+    { answers: ["12", "yes", "Bhavyam"] }), ["Age: 12", "Sure? yes", "Name: Bhavyam", "13 true Bhavyam"]);
+  await assert.rejects(run('a = ? "Age: " input_type = int', { answers: ["twelve"] }), (e) => e.type === "ValueError");
+  await fails('a = ? "x" input_type = list', /input_type can be/, 1, "SyntaxError");
+});
+
+test("insert takes the index first, as in Python", async () => {
+  assert.deepEqual(await screenOf("l = [1, 2, 3]\nl.insert(1, 25)\nl.insert(0, 0)\nl.insert(-1, 9)\nprint(l)"), ["[0, 1, 25, 2, 9, 3]"]);
 });

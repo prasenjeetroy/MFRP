@@ -141,9 +141,51 @@ print(double(5))
 | `group Name { ... }` | Like a class: `let` fields, `fn` functions, `__constructor__` runs on `Name(...)`, and `self` is the object |
 | `module name : start ... end` | Runs its code once and keeps what it defines under `name` |
 | Basics | `let`, `fn`, `return`, `if / elif / else`, `while`, `for x in ...`, `break`, `continue`, lists, dicts, `and / or / not` |
-| Built-ins | `print len range str num int round abs sqrt floor ceil min max random type now keys` |
+| Built-ins | `print input len range str num int round abs sqrt floor ceil min max random type now keys` |
 
-Errors name the line they happened on and mark it in the editor.
+**Functions, one-line if, input and catching errors:**
+
+```
+# Defining functions (define is the same as fn)
+define function(param1, param2) {
+    return t"{param1}, {param2}"
+}
+print(function("Hello", "UFGHSJ-JHDJDJJ"))
+
+# Short anonymous functions
+operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
+*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
+*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None
+
+# Error handling
+num1 = ? "Enter a number: " input_type = float
+num2 = ? "Enter another number: " input_type = float
+print(num1 / num2) *{{if ZeroDivisionError print("Can't divide by zero")}}*
+
+# Custom errors
+a = "Hello"
+b = ", Hi"
+print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
+```
+
+| Feature | How it works |
+|---|---|
+| `define name(a, b) { ... }` | Makes a function, the same as `fn`. Works inside a `group` too |
+| `(a, b) ==> expr`, `n ==> expr`, `() ==> expr` | A short function that gives back `expr` (`=>` also works after the brackets) |
+| `x if condition else y` | A one-line if, as in Python. Chain them: `a if c1 else b if c2 else c` |
+| `t"text {expr}"` | A template string, like Python's `f""`. Format specs such as `{x:.2f}`, `{x:>6}`, `{n:,}` work; `{{` and `}}` are plain braces |
+| `"say \"hi\""` | A backslash escapes the next character, as in Python: `print("\"")` prints `"`. Also `\'`, `\\`, `\n` and `\t` |
+| `? "prompt" input_type = int` | Asks a question; type the answer in the box on the screen and press Enter. `input_type` can be `str` (the default), `int`, `float`, `number` or `bool` (yes/no). `input("prompt")` works too |
+| `list.insert(index, x)` | Puts `x` at that position, as in Python (the index comes first) |
+| `None`, `True`, `False` | The same as `none`, `true`, `false` |
+| `expr *{{if ZeroDivisionError handler}}*` | Runs `expr`; if it fails with that error, runs `handler` instead, and the handler's value is the result. An error handler always goes inside `*{{ }}*`, straight after what it guards. More clauses: `*{{if IndexError h1 if KeyError h2}}*`. A line that starts with `*{{` carries on the line above |
+| `*{{if Error handler}}*` | `Error` catches any error. Inside a handler, `err` holds the message |
+| `*{{if Error(condition) handler}}*` | If the condition is true, the handler runs **instead of** the expression |
+| `*{{if Error(value) handler}}*` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
+
+**Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError`, `KeyError`, `NameError`, `AttributeError`, `ValueError` (e.g. `num("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer to a question), and `Error` for all of them. Mistakes in how the code is written are a `SyntaxError`. The limits (too many steps, too deep) can't be caught.
+
+Errors name their type and the line they happened on, e.g. `ZeroDivisionError on line 3: Division by zero`, and mark the line in the editor.
 
 ### Manage accounts from the command line
 

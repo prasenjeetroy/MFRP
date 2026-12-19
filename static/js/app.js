@@ -1251,18 +1251,58 @@ for step in range(0, 11) {
 }
 -- after time(1000) clr_scrn
 print("Done loading.")`,
+  "Functions & errors": `# define, short functions (==>), one-line if, and catching errors.
+define greet(param1, param2) {
+    return t"{param1}, {param2}"
+}
+print(greet("Hello", "UFGHSJ-JHDJDJJ"))
+
+operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
+*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
+*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None
+print(operate(2, 3, "+"), operate(2, 3, "^"), operate(7, 2, "/"))
+operate(1, 0, "/")
+operate(0, -1, "^")
+
+# Type the answers in the box on the screen (try 0 for the second one)
+num1 = ? "Enter a number: " input_type = float
+num2 = ? "Enter another number: " input_type = float
+print(num1 / num2) *{{if ZeroDivisionError print("Can't divide by zero")}}*
+
+# Custom errors: Error("text") is caught when print would show that text
+a = "Hello"
+b = ", Hi"
+print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*`,
 };
 
 const BDAI_GUIDE = [
-  { title: "-- after time(ms) ...", isNew: true, text: "Waits, then does one thing (a statement or a { block }), then carries on.",
+  { title: "define name(a, b) { ... }", isNew: true, text: "Makes a function, the same as fn. Works inside a group too.",
+    code: "define greet(first, second) {\n    return t\"{first}, {second}\"\n}\nprint(greet(\"Hello\", \"Mathopea\"))" },
+  { title: "(a, b) ==> expression", isNew: true, text: "A short function that gives back one expression. One parameter needs no brackets: n ==> n * n.",
+    code: "add = (a, b) ==> a + b\nsquare = n ==> n * n\nprint(add(2, 3), square(4))" },
+  { title: "value if condition else other", isNew: true, text: "A one-line if, as in Python. Chain them: a if c1 else b if c2 else c.",
+    code: "age = 15\nprint(\"adult\" if age >= 18 else \"teen\" if age >= 13 else \"child\")" },
+  { title: "expr *{{if ErrorType handler}}*", isNew: true,
+    text: "Catches an error: if expr fails with that error, the handler runs instead and the script carries on. Error handlers always go inside *{{ }}*. Error catches every type; err holds the message. Types: ZeroDivisionError, IndexError, KeyError, NameError, AttributeError, ValueError, TypeError, EOFError.",
+    code: "print(10 / 0) *{{if ZeroDivisionError print(\"Can't divide by zero\")}}*\nitems = [1, 2]\nitems[5] *{{if IndexError print(t\"Oops: {err}\")}}*\nx = 1 / 0 *{{if Error 0}}*   # x is 0" },
+  { title: "Error(condition) and Error(value)", isNew: true,
+    text: "Error(true or false) is a check made first: when it's true the handler runs instead of the expression. Error(value) runs the handler if the expression gives that value, or if a print would show exactly that text (which is then not printed).",
+    code: "a = 0\nb = -1\na ** b *{{if Error(a == 0 and b < 0) print(\"Invalid operation\")}}*\nprint(\"Hello, , Hi\") *{{if Error(\"Hello, , Hi\") print(\"Double commas\")}}*" },
+  { title: "t\"text {value}\"", isNew: true, text: "A template string, like Python's f\"\". Format specs work: {x:.2f}, {x:>6}, {n:,}. {{ and }} are plain braces.",
+    code: "name = \"Bhavyam\"\nprice = 4.5\nprint(t\"{name} paid {price:.2f}\")" },
+  { title: "? \"prompt\" input_type = int", isNew: true, text: "Asks a question and waits: type the answer in the box on the screen and press Enter. input_type can be str (the default), int, float, number or bool (yes/no). input(\"prompt\") works too.",
+    code: "age = ? \"How old are you? \" input_type = int\nprint(t\"Next year you'll be {age + 1}\")" },
+  { title: "list.insert(index, value)", isNew: true, text: "Puts a value at a position, as in Python: the index comes first. None, True and False also work, like none, true and false.",
+    code: "items = [1, 2, 3]\nitems.insert(1, 25)\nprint(items)   # [1, 25, 2, 3]" },
+  { title: "-- after time(ms) ...", text: "Waits, then does one thing (a statement or a { block }), then carries on.",
     code: "-- after time(5000) clr_scrn\n# clears the screen after 5 seconds\n\n-- after time(1000) print(\"hi\")" },
-  { title: "-- delay time(ms)", isNew: true, text: "Waits that many milliseconds before the next line. The longest wait is 10 minutes; Stop ends it early.",
+  { title: "-- delay time(ms)", text: "Waits that many milliseconds before the next line. The longest wait is 10 minutes; Stop ends it early.",
     code: "print(\"Ready\")\n-- delay time(20000)\nprint(\"20 seconds later\")" },
-  { title: "clr_scrn", isNew: true, text: "Clears the screen. Works on its own line or after a wait.",
+  { title: "clr_scrn", text: "Clears the screen. Works on its own line or after a wait.",
     code: "print(\"gone soon\")\nclr_scrn" },
-  { title: "group (like a class)", isNew: true, text: "Fields with let, functions with fn, and __constructor__ runs when you make one. Inside, self is the object.",
+  { title: "group (like a class)", text: "Fields with let, functions with fn, and __constructor__ runs when you make one. Inside, self is the object.",
     code: "group Point {\n    let x = 0\n    fn __constructor__(x) {\n        self.x = x\n    }\n    fn show() { print(\"x =\", self.x) }\n}\nlet p = Point(3)\np.show()" },
-  { title: "module name : start ... end", isNew: true, text: "Groups code under a name. Use name.thing, or 'use name' to bring it all in.",
+  { title: "module name : start ... end", text: "Groups code under a name. Use name.thing, or 'use name' to bring it all in.",
     code: "module tools : start\n    fn double(n) { return n * 2 }\nend\nprint(tools.double(4))\nuse tools\nprint(double(5))" },
   { title: "Variables and printing", text: "let makes a variable; = changes it. print shows values separated by spaces.",
     code: "let name = \"BDAI\"\nlet n = 2\nn += 1\nprint(\"Hi\", name, n * 10)" },
@@ -1272,7 +1312,7 @@ const BDAI_GUIDE = [
     code: "fn add(a, b) {\n    return a + b\n}\nlet twice = fn (x) { return x * 2 }\nprint(add(1, 2), twice(5))" },
   { title: "Lists and dicts", text: "Lists: push, pop, sort, join, contains. Dicts: d[\"key\"], d.key, keys(d).",
     code: "let items = [3, 1, 2]\nitems.push(4)\nprint(items.sort(), items[0], len(items))\nlet ages = {\"ana\": 30, bo: 25}\nprint(ages.bo, \"ana\" in ages)" },
-  { title: "Built-in functions", text: "print, len, range, str, num, int, round, abs, sqrt, floor, ceil, min, max, random, type, now, keys. Text: upper, lower, trim, split, replace, contains.",
+  { title: "Built-in functions", text: "print, input, len, range, str, num, int, round, abs, sqrt, floor, ceil, min, max, random, type, now, keys. Text: upper, lower, trim, split, replace, contains.",
     code: "print(round(sqrt(2), 3), random(1, 6))\nprint(\"Mathopea\".upper(), str(42) + \"!\")" },
 ];
 
@@ -1508,6 +1548,22 @@ function outputScreen(pre) {
       pre.scrollTop = pre.scrollHeight;
     },
     clear() { pre.replaceChildren(); },
+    // Show `prompt` with an answer box at the bottom of the screen; resolves
+    // with the typed text when Enter is pressed, or null if cancel() is called.
+    ask(prompt) {
+      let finish;
+      const answer = new Promise((resolve) => { finish = resolve; });
+      const field = el("input", { type: "text", "aria-label": prompt.trim() || "Your answer", autocomplete: "off", spellcheck: "false" });
+      const row = el("span", { class: "ask" }, prompt, field);
+      const done = (value) => { row.remove(); finish(value); };
+      field.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); done(field.value); }
+      });
+      pre.append(row);
+      pre.scrollTop = pre.scrollHeight;
+      field.focus();
+      return { answer, cancel: () => done(null) };
+    },
   };
 }
 
@@ -1585,6 +1641,16 @@ async function runBdaiProgram() {
         const timer = setTimeout(resolve, ms);
         bdaiRun.wake = () => { clearTimeout(timer); resolve(); };
       }),
+      input: (prompt) => {
+        const question = out.ask(prompt);
+        bdaiRun.wake = question.cancel;          // Stop ends the question too
+        setRunStatus("#bdai-status", "Waiting for your answer (press Enter)…", "running");
+        return question.answer.then((answer) => {
+          bdaiRun.wake = null;
+          setRunStatus("#bdai-status", "Running…", "running");
+          return answer;
+        });
+      },
       onWait: (ms) => {
         clearInterval(countdown);
         if (!ms) { setRunStatus("#bdai-status", "Running…", "running"); return; }
@@ -1600,8 +1666,9 @@ async function runBdaiProgram() {
     else setRunStatus("#bdai-status", `Finished in ${seconds} s`, "done");
   } catch (error) {
     if (error instanceof BdaiError) {
-      out.write(`Error on line ${error.line}: ${error.message}`, "err");
-      setRunStatus("#bdai-status", `Error on line ${error.line}`, "error");
+      // e.g. "ZeroDivisionError on line 3: Division by zero"
+      out.write(`${error.type} on line ${error.line}: ${error.message}`, "err");
+      setRunStatus("#bdai-status", `${error.type} on line ${error.line}`, "error");
       editor.markError(error.line);
     } else {
       out.write(`Something went wrong inside BDAI Script: ${error.message}`, "err");

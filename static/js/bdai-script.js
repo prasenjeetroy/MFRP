@@ -16,24 +16,67 @@ export const MAX_DELAY_MS = 10 * 60 * 1000;   // one `delay` or `after` can wait
 const MAX_CALL_DEPTH = 1000;
 const YIELD_EVERY = 1000;                     // statements between pauses for the browser
 
+// The error types a script can catch with  expr *{{if ZeroDivisionError ...}}*.
+// `Error` catches all of them.
+export const ERROR_TYPES = ["Error", "ZeroDivisionError", "ValueError", "TypeError", "IndexError",
+  "KeyError", "NameError", "AttributeError", "EOFError"];
+
+// Message -> Python-style error type. The first rule that matches wins.
+const ERROR_RULES = [
+  [/by zero|to a negative power/, "ZeroDivisionError"],
+  [/outside the (list|text)|on an empty list/, "IndexError"],
+  [/has no key/, "KeyError"],
+  [/^Unknown (name|variable)/, "NameError"],
+  [/has no (field|'|method)/, "AttributeError"],
+  [/no answer/i, "EOFError"],
+  [/Can't turn|of a negative number|can't be 0|has no real answer|can't be negative|Expected (a whole number|a number|yes or no)/, "ValueError"],
+  [/must be a number|Can't compare|needs |not a function|Can't set|Can't take|whole numbers|takes \d+ value/, "TypeError"],
+];
+
+export function classifyError(message) {
+  for (const [pattern, type] of ERROR_RULES) if (pattern.test(message)) return type;
+  return "Error";
+}
+
 export class BdaiError extends Error {
-  constructor(message, line) {
+  /** type: a Python-style name such as "ZeroDivisionError"; limit: a sandbox
+   *  limit (too many steps, too deep), which a script can't catch. */
+  constructor(message, line, { type, limit = false } = {}) {
     super(message);
     this.line = line;
+    this.limit = limit;
+    this.type = limit ? "LimitError" : type || classifyError(message);
   }
 }
 
 class Stopped extends Error {}
+
+// Thrown by print() when it is about to show text that an  *{{if Error("text") ...}}*
+// guard is watching for; the guard catches it and runs its handler instead.
+class CustomMatch extends Error {
+  constructor(owner, value) {
+    super("custom error");
+    this.owner = owner;
+    this.value = value;
+  }
+}
 
 // ------------------------------------------------------------------ lexer
 
 const KEYWORDS = new Set([
   "let", "fn", "return", "if", "elif", "else", "while", "for", "in", "break", "continue",
   "group", "module", "end", "use", "true", "false", "none", "and", "or", "not", "self",
-  "clr_scrn",
+  "clr_scrn", "define", "None", "True", "False",
 ]);
-const SYMBOLS = ["**", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
-  "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ".", ":", ";"];
+// Longest first: `*{{` before `*`, `==>` before `==`.
+const SYMBOLS = ["*{{", "}}*", "==>", "**", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "=>",
+  "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ".", ":", ";", "?"];
+
+// After a line break: does the next line (skipping blank and comment lines)
+// start with `*{{`? Then it carries on the line before, like a guard on its own line.
+const CONTINUES = /^(?:[ \t\r]*(?:#[^\n]*)?\n)*[ \t\r]*\*\{\{/;
+
+const ESCAPES = { n: "\n", t: "\t", "\\": "\\", '"': '"', "'": "'" };
 
 export function tokenize(source) {
   const tokens = [];
@@ -49,7 +92,7 @@ export function tokenize(source) {
   while (i < source.length) {
     const c = source[i];
     if (c === "\n") {
-      if (depth === 0) {
+      if (depth === 0 && !CONTINUES.test(source.slice(i + 1, i + 2000))) {
         tokens.push({ type: "newline", value: "\n", line });
       }
       line += 1;
@@ -78,22 +121,26 @@ export function tokenize(source) {
       i = j;
       continue;
     }
-    if (c === '"' || c === "'") {
-      let j = i + 1;
+    const template = c === "t" && (source[i + 1] === '"' || source[i + 1] === "'");
+    if (c === '"' || c === "'" || template) {
+      // t"Hi {name}" is a template: the text between { } is code, run when the
+      // line runs. Its token keeps the raw text; the parser splits it.
+      const quote = template ? source[i + 1] : c;
+      let j = template ? i + 2 : i + 1;
       let text = "";
-      while (j < source.length && source[j] !== c) {
-        if (source[j] === "\n") throw new BdaiError("Text is missing its closing quote", line);
+      while (j < source.length && source[j] !== quote) {
+        if (source[j] === "\n") throw new BdaiError("Text is missing its closing quote", line, { type: "SyntaxError" });
         if (source[j] === "\\") {
           const next = source[j + 1];
-          text += { n: "\n", t: "\t", "\\": "\\", '"': '"', "'": "'" }[next] ?? `\\${next}`;
+          text += ESCAPES[next] ?? `\\${next}`;
           j += 2;
         } else {
           text += source[j];
           j += 1;
         }
       }
-      if (j >= source.length) throw new BdaiError("Text is missing its closing quote", line);
-      push("string", text);
+      if (j >= source.length) throw new BdaiError("Text is missing its closing quote", line, { type: "SyntaxError" });
+      push(template ? "template" : "string", text);
       i = j + 1;
       continue;
     }
@@ -107,13 +154,13 @@ export function tokenize(source) {
     }
     const symbol = SYMBOLS.find((s) => source.startsWith(s, i));
     if (symbol) {
-      if (symbol === "(" || symbol === "[") depth += 1;
-      if ((symbol === ")" || symbol === "]") && depth > 0) depth -= 1;
+      if (symbol === "(" || symbol === "[" || symbol === "*{{") depth += 1;
+      if ((symbol === ")" || symbol === "]" || symbol === "}}*") && depth > 0) depth -= 1;
       push("symbol", symbol);
       i += symbol.length;
       continue;
     }
-    throw new BdaiError(`Unexpected character '${c}'`, line);
+    throw new BdaiError(`Unexpected character '${c}'`, line, { type: "SyntaxError" });
   }
   tokens.push({ type: "newline", value: "\n", line });
   tokens.push({ type: "eof", value: "", line });
@@ -122,8 +169,12 @@ export function tokenize(source) {
 
 // ------------------------------------------------------------------ parser
 
-export function parse(source) {
+export const INPUT_TYPES = ["str", "int", "float", "number", "bool"];
+
+/** Parse a program; with expressionOnly, parse one expression (the code in a t"{...}"). */
+export function parse(source, { expressionOnly = false, line = 1 } = {}) {
   const tokens = tokenize(source);
+  if (line !== 1) for (const t of tokens) t.line += line - 1;
   let pos = 0;
 
   const peek = (offset = 0) => tokens[pos + offset];
@@ -134,7 +185,7 @@ export function parse(source) {
   const isSymbol = (value) => is("symbol", value);
   const isKeyword = (value) => is("keyword", value);
   const describe = (t) => (t.type === "newline" ? "end of line" : t.type === "eof" ? "end of program" : `'${t.value}'`);
-  const fail = (message, t = peek()) => { throw new BdaiError(message, t.line); };
+  const fail = (message, t = peek()) => { throw new BdaiError(message, t.line, { type: "SyntaxError" }); };
   const next = () => tokens[pos++];
   const expect = (type, value, what) => {
     if (!is(type, value)) fail(`Expected ${what || `'${value}'`} but found ${describe(peek())}`);
@@ -195,7 +246,8 @@ export function parse(source) {
           endOfStatement();
           return { kind: "let", name, value, line: t.line };
         }
-        case "fn": {
+        case "fn": case "define": {
+          // define name(a, b) { ... } is the same as fn name(a, b) { ... }
           if (peek(1).type === "name") {
             next();
             const name = next().value;
@@ -203,6 +255,7 @@ export function parse(source) {
             endOfStatement();
             return { kind: "fndef", name, fn, line: t.line };
           }
+          if (t.value === "define") fail("Expected a function name after 'define'", peek(1));
           break;
         }
         case "return": {
@@ -339,7 +392,7 @@ export function parse(source) {
     while (!isSymbol("}")) {
       if (is("eof")) fail(`Group '${name}' is missing its closing '}'`);
       const member = peek();
-      if (isKeyword("fn")) {
+      if (isKeyword("fn") || isKeyword("define")) {
         next();
         const methodName = expectName("a method name");
         methods.push(functionRest(methodName));
@@ -350,7 +403,7 @@ export function parse(source) {
         if (isSymbol("=")) { next(); value = expression(); }
         fields.push({ name: field, value, line: member.line });
       } else {
-        fail(`Inside a group, write 'fn name() { ... }' or 'let field = value', not ${describe(member)}`);
+        fail(`Inside a group, write 'fn name() { ... }', 'define name() { ... }' or 'let field = value', not ${describe(member)}`);
       }
       endOfStatement();
       skipNewlines();
@@ -381,7 +434,126 @@ export function parse(source) {
 
   // ---- expressions, lowest precedence first
 
-  function expression() { return orExpr(); }
+  function expression() { return conditional(); }
+
+  // value if condition else other  (chainable), with  *{{if ErrorType handler}}*
+  // guards straight after the part they protect.
+  function conditional() {
+    let node = orExpr();
+    while (isSymbol("*{{")) {
+      const t = next();
+      const clauses = catchClauses();
+      if (!clauses.length) {
+        fail("Inside *{{ }}* write which error to catch, e.g. *{{if ZeroDivisionError print(\"Can't divide by zero\")}}*");
+      }
+      expect("symbol", "}}*", "'}}*' to close the error handler");
+      node = { kind: "guard", expr: node, clauses, line: t.line };
+    }
+    if (!isKeyword("if")) return node;
+    const t = next();
+    if (is("name") && ERROR_TYPES.includes(peek().value)) {
+      fail(`An error handler goes inside *{{ }}*, e.g. x / y *{{if ${peek().value} print("Something went wrong")}}*`);
+    }
+    const test = orExpr();
+    if (!isKeyword("else")) fail("Expected 'else': a one-line if is: value if condition else other_value");
+    next();
+    return { kind: "conditional", test, then: node, otherwise: conditional(), line: t.line };
+  }
+
+  // ("if" ErrorType ("(" value ")")? handler)+  -- only Error takes a value.
+  function catchClauses() {
+    const clauses = [];
+    while (isKeyword("if") && peek(1).type === "name" && ERROR_TYPES.includes(peek(1).value)) {
+      next();
+      const name = next().value;
+      let arg = null;
+      if (isSymbol("(")) {
+        if (name !== "Error") fail(`Only Error(...) takes a value; write ${name} on its own`);
+        next();
+        arg = expression();
+        expect("symbol", ")", "')' to close Error(...)");
+      }
+      if (isSymbol("}}*") || isKeyword("if") || is("newline") || is("eof")) {
+        fail(`Say what to do when ${name} happens, e.g. *{{if ${name} print("Something went wrong")}}*`);
+      }
+      clauses.push({ name, arg, handler: orExpr() });
+    }
+    return clauses;
+  }
+
+  // Is the "(" at the current position the start of  (a, b) ==> ... ?
+  function arrowAfterParens() {
+    let depth = 0;
+    for (let j = pos; j < tokens.length; j += 1) {
+      const t = tokens[j];
+      if (t.type === "eof") return false;
+      if (t.type === "symbol" && (t.value === "(" || t.value === "[")) depth += 1;
+      if (t.type === "symbol" && (t.value === ")" || t.value === "]")) {
+        depth -= 1;
+        if (depth === 0) {
+          const after = tokens[j + 1];
+          return after.type === "symbol" && (after.value === "==>" || after.value === "=>");
+        }
+      }
+    }
+    return false;
+  }
+
+  // The body of a short function is one expression: its value is returned.
+  function arrow(params, t) {
+    next();                                         // ==> or =>
+    const value = expression();
+    return { kind: "lambda", fn: { name: "anonymous", params, body: [{ kind: "return", value, line: t.line }] }, line: t.line };
+  }
+
+  // t"Hi {name}, you are {age:>3}"  ->  text and code parts. {{ and }} are plain braces.
+  function template(t) {
+    const raw = t.value;
+    const parts = [];
+    let text = "";
+    let i = 0;
+    while (i < raw.length) {
+      const c = raw[i];
+      if ((c === "{" || c === "}") && raw[i + 1] === c) { text += c; i += 2; continue; }
+      if (c === "}") fail("A single '}' in a t-string: write }} for a plain brace", t);
+      if (c !== "{") { text += c; i += 1; continue; }
+      let depth = 0;
+      let quote = null;
+      let colon = -1;
+      let j = i + 1;
+      for (; j < raw.length; j += 1) {
+        const d = raw[j];
+        if (quote) { if (d === "\\") j += 1; else if (d === quote) quote = null; continue; }
+        if (d === '"' || d === "'") quote = d;
+        else if ("([{".includes(d)) depth += 1;
+        else if (")]".includes(d)) depth -= 1;
+        else if (d === "}") { if (depth === 0) break; depth -= 1; }
+        else if (d === ":" && depth === 0 && colon < 0) colon = j;
+      }
+      if (j >= raw.length) fail("A '{' in a t-string is missing its '}'", t);
+      const code = raw.slice(i + 1, colon < 0 ? j : colon);
+      if (!code.trim()) fail("Empty {} in a t-string: put a value inside, like {name}", t);
+      if (text) parts.push(text);
+      text = "";
+      parts.push({ expr: parse(code, { expressionOnly: true, line: t.line }), spec: colon < 0 ? "" : raw.slice(colon + 1, j) });
+      i = j + 1;
+    }
+    if (text || !parts.length) parts.push(text);
+    return { kind: "template", parts, line: t.line };
+  }
+
+  // ? "prompt" input_type = int
+  function inputExpression(t) {
+    const prompt = is("newline") || is("eof") || is("name", "input_type") ? null : additive();
+    let type = "str";
+    if (is("name", "input_type")) {
+      next();
+      expect("symbol", "=", "'=' after input_type");
+      type = expectName(`a type after input_type = (${INPUT_TYPES.join(", ")})`);
+      if (!INPUT_TYPES.includes(type)) fail(`input_type can be ${INPUT_TYPES.join(", ")}, not '${type}'`);
+    }
+    return { kind: "input", prompt, type, line: t.line };
+  }
 
   function binaryLevel(nextLevel, ops) {
     return () => {
@@ -472,10 +644,31 @@ export function parse(source) {
   function primary() {
     const t = peek();
     if (t.type === "number" || t.type === "string") { next(); return { kind: "literal", value: t.value, line: t.line }; }
-    if (t.type === "name") { next(); return { kind: "name", name: t.value, line: t.line }; }
+    if (t.type === "template") { next(); return template(t); }
+    if (t.type === "name") {
+      next();
+      if (isSymbol("==>")) return arrow([t.value], t);          // n ==> n * n
+      return { kind: "name", name: t.value, line: t.line };
+    }
+    if (isSymbol("?")) { next(); return inputExpression(t); }
+    if (isSymbol("(") && arrowAfterParens()) {                  // (a, b) ==> a + b
+      next();
+      const params = [];
+      while (!isSymbol(")")) {
+        const param = expectName("a parameter name");
+        if (params.includes(param)) fail(`Parameter '${param}' is listed twice`);
+        params.push(param);
+        if (!isSymbol(")")) expect("symbol", ",", "',' or ')'");
+      }
+      next();
+      return arrow(params, t);
+    }
     if (t.type === "keyword") {
-      if (t.value === "true" || t.value === "false") { next(); return { kind: "literal", value: t.value === "true", line: t.line }; }
-      if (t.value === "none") { next(); return { kind: "literal", value: null, line: t.line }; }
+      if (["true", "false", "True", "False"].includes(t.value)) {
+        next();
+        return { kind: "literal", value: t.value.toLowerCase() === "true", line: t.line };
+      }
+      if (t.value === "none" || t.value === "None") { next(); return { kind: "literal", value: null, line: t.line }; }
       if (t.value === "self") { next(); return { kind: "self", line: t.line }; }
       if (t.value === "fn") { next(); return { kind: "lambda", fn: functionRest("anonymous"), line: t.line }; }
     }
@@ -515,6 +708,11 @@ export function parse(source) {
     fail(`Unexpected ${describe(t)}`);
   }
 
+  if (expressionOnly) {
+    const node = expression();
+    if (!is("newline") && !is("eof")) fail(`Unexpected ${describe(peek())} inside {...} of a t-string`);
+    return node;
+  }
   return program();
 }
 
@@ -615,6 +813,38 @@ export function show(value, nested = false) {
   return String(value);
 }
 
+// Python-style format specs for t"{value:spec}":  [[fill]align][sign][,][width][.precision][f|%|d|e]
+function formatValue(value, spec) {
+  if (!spec) return show(value);
+  const m = /^(?:(.)?([<>^]))?([+ ])?(,)?(\d+)?(?:\.(\d+))?([fdeg%s])?$/.exec(spec);
+  if (!m) throw new BdaiError(`Unknown format ${JSON.stringify(spec)} in a t-string`, 0, { type: "ValueError" });
+  const [, fill = " ", align, sign, comma, width, precision, kind] = m;
+  let text;
+  if (typeof value === "number" && kind !== "s") {
+    let n = kind === "%" ? value * 100 : value;
+    if (kind === "d") n = Math.round(n);
+    if (kind === "e") text = n.toExponential(precision === undefined ? 6 : Number(precision));
+    else if (precision !== undefined || kind === "f" || kind === "%") text = n.toFixed(precision === undefined ? 6 : Number(precision));
+    else text = formatNumber(n);
+    if (comma) {
+      const [whole, frac] = text.replace("-", "").split(".");
+      text = (n < 0 ? "-" : "") + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (frac ? `.${frac}` : "");
+    }
+    if (sign && n >= 0) text = sign + text;
+    if (kind === "%") text += "%";
+  } else {
+    text = show(value);
+    if (precision !== undefined) text = text.slice(0, Number(precision));
+  }
+  const size = Number(width || 0);
+  if (text.length >= size) return text;
+  const pad = size - text.length;
+  const side = align || (typeof value === "number" ? ">" : "<");
+  if (side === "<") return text + fill.repeat(pad);
+  if (side === ">") return fill.repeat(pad) + text;
+  return fill.repeat(Math.floor(pad / 2)) + text + fill.repeat(Math.ceil(pad / 2));
+}
+
 function truthy(value) {
   if (value === null || value === false || value === 0 || value === "") return false;
   if (Array.isArray(value)) return value.length > 0;
@@ -634,15 +864,19 @@ function equal(a, b) {
 
 /**
  * Run a BDAI Script program.
- * host: { print(text), clear(), sleep(ms) -> Promise, stopped() -> bool, onWait(ms)?, maxSteps? }
+ * host: { print(text), clear(), sleep(ms) -> Promise, stopped() -> bool, onWait(ms)?, maxSteps?,
+ *         input(prompt) -> Promise<string | null>? }
+ * `? "prompt"` and input() ask host.input; null (or no host.input) means there is no answer.
  */
 export async function runBdai(source, host) {
   const program = parse(source);
   const globals = new Scope();
   const state = { steps: 0, depth: 0, line: 0 };
   const maxSteps = host.maxSteps ?? Infinity;
+  const printChecks = [];   // values that  *{{if Error("text") ...}}*  guards are watching print() for
 
-  const error = (message, line = state.line) => new BdaiError(message, line);
+  const error = (message, line = state.line, options) => new BdaiError(message, line, options);
+  const limit = (message) => new BdaiError(message, state.line, { limit: true });
   const need = (cond, message) => { if (!cond) throw error(message); };
   const isNum = (v) => typeof v === "number";
   const num = (v, what) => {
@@ -652,7 +886,17 @@ export async function runBdai(source, host) {
 
   // ---- built-in functions
   const builtins = {
-    print: (...args) => { host.print(args.map((a) => show(a)).join(" ")); return null; },
+    print: (...args) => {
+      const text = args.map((a) => show(a)).join(" ");
+      for (const check of printChecks) {
+        for (const value of check) {
+          if (typeof value !== "boolean" && show(value) === text) throw new CustomMatch(check, value);
+        }
+      }
+      host.print(text);
+      return null;
+    },
+    input: async (prompt = "") => readInput(show(prompt), "str"),
     len: (x) => {
       need(typeof x === "string" || Array.isArray(x) || x instanceof Map, `len() needs text, a list or a dict, not ${typeName(x)}`);
       return x instanceof Map ? x.size : x.length;
@@ -727,6 +971,11 @@ export async function runBdai(source, host) {
     if (Array.isArray(object)) {
       const m = own({
         push: (x) => { object.push(x); return object; },
+        insert: (index, x) => {         // as in Python: the index first, then the value
+          need(Number.isInteger(index), `insert() needs a whole-number index first, not ${show(index, true)}`);
+          object.splice(index < 0 ? Math.max(0, object.length + index) : Math.min(index, object.length), 0, x);
+          return object;
+        },
         pop: () => { need(object.length > 0, "pop() on an empty list"); return object.pop(); },
         join: (sep = ", ") => object.map((v) => show(v)).join(String(sep)),
         contains: (x) => object.some((v) => equal(v, x)),
@@ -754,7 +1003,7 @@ export async function runBdai(source, host) {
   async function tick(line) {
     state.line = line;
     state.steps += 1;
-    if (state.steps > maxSteps) throw error("The program ran too many steps and was stopped");
+    if (state.steps > maxSteps) throw limit("The program ran too many steps and was stopped");
     if (state.steps % YIELD_EVERY === 0) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
@@ -919,7 +1168,13 @@ export async function runBdai(source, host) {
       case "%":
         need(num(b, "'%' right side") !== 0, "Division by zero");
         return ((num(a, "'%' left side") % b) + b) % b;
-      case "**": return num(a, "'**' base") ** num(b, "'**' power");
+      case "**": {
+        num(a, "'**' base"); num(b, "'**' power");
+        need(!(a === 0 && b < 0), "0 can't be raised to a negative power");
+        const result = a ** b;
+        need(!Number.isNaN(result), `${a < 0 ? `(${formatNumber(a)})` : formatNumber(a)} ** ${formatNumber(b)} has no real answer`);
+        return result;
+      }
       case "==": return equal(a, b);
       case "!=": return !equal(a, b);
       case "<": case ">": case "<=": case ">=": {
@@ -961,6 +1216,28 @@ export async function runBdai(source, host) {
         return out;
       }
       case "lambda": return new BdaiFunction(node.fn, scope);
+      case "template": {
+        let out = "";
+        for (const part of node.parts) {
+          if (typeof part === "string") { out += part; continue; }
+          const value = await evaluate(part.expr, scope);
+          try {
+            out += formatValue(value, part.spec);
+          } catch (err) {
+            err.line = node.line;
+            throw err;
+          }
+        }
+        return out;
+      }
+      case "input": {
+        const prompt = node.prompt ? show(await evaluate(node.prompt, scope)) : "";
+        state.line = node.line;
+        return readInput(prompt, node.type);
+      }
+      case "conditional":
+        return truthy(await evaluate(node.test, scope)) ? evaluate(node.then, scope) : evaluate(node.otherwise, scope);
+      case "guard": return guard(node, scope);
       case "unary": {
         const v = await evaluate(node.operand, scope);
         return node.op === "not" ? !truthy(v) : -num(v, "'-' value");
@@ -1004,6 +1281,80 @@ export async function runBdai(source, host) {
     }
   }
 
+  // expr *{{if ErrorType handler if Error(x) handler ...}}*
+  async function guard(node, scope) {
+    const watched = [];                         // [value, handler] from Error(value)
+    for (const clause of node.clauses) {
+      if (!clause.arg) continue;
+      const value = await evaluate(clause.arg, scope);
+      if (typeof value === "boolean") {         // Error(condition): checked first
+        if (value) return handle(clause.handler, "The Error(...) condition was true", scope);
+      } else {
+        watched.push([value, clause.handler]);
+      }
+    }
+    const check = watched.map(([value]) => value);
+    printChecks.push(check);
+    let caught = null;
+    let result;
+    try {
+      result = await evaluate(node.expr, scope);
+    } catch (err) {
+      if (err instanceof CustomMatch && err.owner === check) {
+        const [, handler] = watched.find(([value]) => value === err.value);
+        caught = [handler, `It was about to print ${show(err.value, true)}`];
+      } else if (err instanceof BdaiError && !err.limit) {
+        const clause = node.clauses.find((c) => !c.arg && (c.name === "Error" || c.name === err.type));
+        if (!clause) throw err;
+        caught = [clause.handler, err.message];
+      } else {
+        throw err;
+      }
+    } finally {
+      printChecks.pop();                        // before the handler runs: it may print
+    }
+    if (caught) return handle(caught[0], caught[1], scope);
+    for (const [value, handler] of watched) {   // Error(value): the result is value
+      if (equal(result, value)) return handle(handler, `The result was ${show(value, true)}`, scope);
+    }
+    return result;
+  }
+
+  // Run a handler with `err` holding the message; its value is the guard's value.
+  function handle(handler, message, scope) {
+    const local = new Scope(scope);
+    local.vars.set("err", message);
+    return evaluate(handler, local);
+  }
+
+  async function readInput(prompt, type) {
+    const answer = host.input ? await host.input(prompt) : null;
+    if (host.stopped()) throw new Stopped();
+    if (answer === null || answer === undefined) {
+      throw error("The script asks for input, but there is no answer", state.line, { type: "EOFError" });
+    }
+    const text = String(answer);
+    host.print(prompt + text);                  // show the question with its answer
+    const value = text.trim();
+    switch (type) {
+      case "int":
+        need(/^[+-]?\d+$/.test(value), `Expected a whole number, not ${JSON.stringify(text)}`);
+        return Number(value);
+      case "float": case "number": {
+        const n = Number(value);
+        need(value !== "" && Number.isFinite(n), `Expected a number, not ${JSON.stringify(text)}`);
+        return n;
+      }
+      case "bool": {
+        const word = value.toLowerCase();
+        if (["yes", "y", "true", "1"].includes(word)) return true;
+        if (["no", "n", "false", "0"].includes(word)) return false;
+        throw error(`Expected yes or no, not ${JSON.stringify(text)}`);
+      }
+      default: return text;
+    }
+  }
+
   function getMember(object, name) {
     if (object instanceof Instance) {
       if (object.fields.has(name)) return object.fields.get(name);
@@ -1024,9 +1375,9 @@ export async function runBdai(source, host) {
     const label = node.callee.kind === "name" ? node.callee.name : node.callee.kind === "member" ? node.callee.name : "that";
     if (callee instanceof Builtin) {
       try {
-        return callee.fn(...args);
+        return await callee.fn(...args);
       } catch (err) {
-        if (err instanceof BdaiError) throw err;
+        if (err instanceof BdaiError || err instanceof CustomMatch || err instanceof Stopped) throw err;
         throw error(`${label}() failed: ${err.message}`);
       }
     }
@@ -1050,7 +1401,7 @@ export async function runBdai(source, host) {
   async function invoke(fn, args, label) {
     need(args.length === fn.params.length,
       `${label} takes ${fn.params.length} value${fn.params.length === 1 ? "" : "s"} but got ${args.length}`);
-    need(state.depth < MAX_CALL_DEPTH, "Too many nested function calls (is a function calling itself forever?)");
+    if (state.depth >= MAX_CALL_DEPTH) throw limit("Too many nested function calls (is a function calling itself forever?)");
     const local = new Scope(fn.closure);
     fn.params.forEach((p, i) => local.vars.set(p, args[i]));
     if (fn.self) local.vars.set("self", fn.self);
@@ -1074,7 +1425,7 @@ export async function runBdai(source, host) {
   } catch (err) {
     if (err instanceof Stopped) return { stopped: true, steps: state.steps };
     if (err instanceof BdaiError) throw err;
-    if (err instanceof RangeError) throw error("The program went too deep (too much nesting or recursion)");
+    if (err instanceof RangeError) throw limit("The program went too deep (too much nesting or recursion)");
     throw err;
   }
 }

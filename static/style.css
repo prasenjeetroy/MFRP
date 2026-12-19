@@ -29,7 +29,7 @@
   --radius: 10px;
   --sidebar-width: 236px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --mono: Consolas, "Cascadia Mono", ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
 }
 
 /* Dark values: used when the OS is dark (unless the user picked light),
@@ -582,6 +582,12 @@ details.stdin textarea { margin-top: 0.4rem; border: 1px solid var(--border); bo
 .screen .warn { color: #f5c26b; }
 .screen .info { color: #8ab4f8; }
 .screen .note { color: #8b98a5; font-style: italic; }
+.screen .ask { display: flex; align-items: baseline; flex-wrap: wrap; }
+.screen .ask input {
+  flex: 1; min-width: 8rem; margin: 0 0 0 0.3rem; padding: 0.05rem 0.4rem;
+  font: inherit; color: #e6edf3; background: #1b2633; border: 1px solid #3b82f6; border-radius: 4px;
+}
+.screen .ask input:focus { outline: 2px solid #3b82f6; outline-offset: 1px; }
 .screen.console { min-height: 140px; max-height: 260px; flex: none; }
 .console-bar { margin-top: 0.2rem; }
 
