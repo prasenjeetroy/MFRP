@@ -497,4 +497,7 @@ group Point {       # like a class
 }
 module tools : start
   define twice(n) { return n * 2 }
-end                 # tools.twice(4), use tools`;
+end                 # tools.twice(4), use tools
+import maths        # a script you saved as "maths"
+from maths import sq, op   # or: from maths import *
+import "My maths" as mm    # a saved name with spaces`;

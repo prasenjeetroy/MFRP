@@ -297,6 +297,18 @@ class Use(Node):
 
 
 @dataclass
+class Import(Node):
+    """import tools [as t]  |  from tools import a, b  |  from tools import *
+
+    module: the saved script's name as written (a name or "a text");
+    alias: the name it gets (None: the module's own name);
+    names: None to bind the whole module, else the names to copy in (["*"] for all)."""
+    module: str
+    alias: str | None
+    names: list | None
+
+
+@dataclass
 class Program(Node):
     body: list
 

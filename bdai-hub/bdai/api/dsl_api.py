@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import time
 
-from ..dsl import EXAMPLES, DSLError, Interpreter, parse, tokenize
+from ..dsl import EXAMPLES, DSLError, Interpreter, importer_for, parse, tokenize
 from ..dsl import ast as dsl_ast
 from ..dsl.builtins import catalog
 from ..dsl.lint import check
@@ -29,14 +29,22 @@ def _source(req) -> str:
 def register(app, ctx):
     db = ctx.db
 
+    def saved_scripts(user_id) -> dict[str, str]:
+        """{name: source} of the user's saved scripts: what `import` can load."""
+        return {r["name"]: r["source"] for r in
+                db.query("SELECT name, source FROM scripts WHERE user_id = ?", (user_id,))}
+
     @app.post("/api/dsl/run", auth=True, summary="Run a BDAI Script program (sandboxed)")
     def run(req):
         source = _source(req)
         stdin = req.json_object().get("stdin", "")       # answers for ? and input()
         if not isinstance(stdin, str) or len(stdin) > MAX_STDIN:
             raise HTTPError(400, f"'stdin' must be text of at most {MAX_STDIN:,} characters")
+        interp = Interpreter(max_seconds=ctx.dsl_timeout)
+        if "import" in source:                          # import loads the user's own scripts
+            interp.importer = importer_for(saved_scripts(req.user["id"]))
         with heavy_job():
-            result = Interpreter(max_seconds=ctx.dsl_timeout).run(source, stdin)
+            result = interp.run(source, stdin)
         db.log(req.user["id"], "dsl",
                f"Ran script ({len(source.splitlines())} lines): "
                + ("ok" if result["ok"] else result["error"]["kind"]))
@@ -46,7 +54,9 @@ def register(app, ctx):
               summary="Find syntax errors and unknown names without running the script")
     def check_source(req):
         # Only parses: nothing runs, so it is cheap and safe to call as you type.
-        return {"problems": check(_source(req))}
+        source = _source(req)
+        importer = importer_for(saved_scripts(req.user["id"])) if "import" in source else None
+        return {"problems": check(source, importer)}
 
     @app.post("/api/dsl/inspect", auth=True,
               summary="Show the lexer tokens and parser AST for a program (for learning)")

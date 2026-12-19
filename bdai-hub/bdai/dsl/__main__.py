@@ -8,6 +8,9 @@ python3 -m bdai.dsl -- Run BDAI Script from the terminal.
     python3 -m bdai.dsl --ast file.bdai            # show the parser's output
     python3 -m bdai.dsl --fast file.bdai           # don't pause for -- delay / -- after
 
+`import tools` loads tools.bdai from the script's folder (or, for -e and the
+REPL, the current folder): the terminal's version of DSL Studio's saved scripts.
+
 The web DSL Studio draws tables and charts graphically.  Here they are
 rendered as plain text: tables get aligned columns, line charts become a
 sparkline and bar charts become rows of block characters.  Waits really
@@ -17,11 +20,12 @@ pause here (Ctrl+C stops), and clr_scrn clears the terminal.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
 from . import ast as A
-from .interpreter import Interpreter
+from .interpreter import Interpreter, import_key
 from .lexer import tokenize
 from .parser import parse
 
@@ -156,8 +160,25 @@ def run_source(interp: Interpreter, source: str, show_result: bool = False,
     return result["ok"]
 
 
+def folder_importer(folder: str):
+    """`import tools` in the terminal: tools.bdai in `folder` (case, spaces and
+    dashes in the file name don't matter, as with saved scripts)."""
+    def importer(name: str):
+        try:
+            files = sorted(f for f in os.listdir(folder or ".") if f.endswith(".bdai"))
+        except OSError:
+            return None
+        for f in files:
+            if f[:-5] == name or import_key(f) == import_key(name):
+                with open(os.path.join(folder or ".", f), encoding="utf-8") as fh:
+                    return f[:-5], fh.read()
+        return None
+    return importer
+
+
 def repl():
     interp = Interpreter(max_seconds=30)
+    interp.importer = folder_importer(".")
     print("BDAI Script REPL -- type help() for built-ins, exit or Ctrl+D to quit.")
     buffer = []
     while True:
@@ -204,7 +225,9 @@ def main(argv=None) -> int:
     if args.ast:
         print(A.dump(parse(source)))
         return 0
-    return 0 if run_source(Interpreter(max_seconds=args.timeout), source, pause=not args.fast) else 1
+    interp = Interpreter(max_seconds=args.timeout)
+    interp.importer = folder_importer(os.path.dirname(args.file) if args.execute is None else ".")
+    return 0 if run_source(interp, source, pause=not args.fast) else 1
 
 
 if __name__ == "__main__":

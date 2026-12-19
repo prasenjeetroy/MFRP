@@ -779,5 +779,103 @@ class ErrorHandlingTests(unittest.TestCase):
         self.assertIn("inside *{{ }}*", err["message"])
 
 
+class ImportTests(unittest.TestCase):
+    SAVED = {
+        "maths": "define sq(n) { return n * n }\ncube = n ==> n * sq(n)\n_secret = 1\n"
+                 "define bad(x) { return x / 0 }\nprint(\"maths loaded\")\n",
+        "My Tools": "import maths\ndefine twice(n) { return 2 * maths.sq(n) }\n",
+        "a": "import b\n", "b": "import a\n",
+        "broken": "define f( {\n",
+        "peek": "define f() { return secret_of_main }\n",
+    }
+
+    def go(self, source):
+        from bdai.dsl import Interpreter, importer_for
+        interp = Interpreter()
+        interp.importer = importer_for(self.SAVED)
+        return interp.run(source)
+
+    def out(self, source):
+        r = self.go(source)
+        self.assertTrue(r["ok"], r["error"] and r["error"]["pretty"])
+        return [o["text"] for o in r["output"] if o["type"] == "text"]
+
+    def err(self, source):
+        r = self.go(source)
+        self.assertFalse(r["ok"])
+        return r["error"]
+
+    def test_import_a_saved_script_as_a_module(self):
+        self.assertEqual(self.out("import maths\nprint(maths.sq(4), maths.cube(2))\n"
+                                  "import maths as m\nprint(m.sq(3))"),
+                         ["maths loaded", "16 8", "9"])           # it runs once
+
+    def test_from_import_names_and_star(self):
+        self.assertEqual(self.out("from maths import sq, cube\nprint(sq(5), cube(3))"),
+                         ["maths loaded", "25 27"])
+        self.assertEqual(self.out("from maths import *\nprint(cube(2))\n"
+                                  'print(_secret) *{{if NameError print("private")}}*'),
+                         ["maths loaded", "8", "private"])
+
+    def test_saved_names_match_loosely_and_in_quotes(self):
+        self.assertEqual(self.out("import my_tools\nprint(my_tools.twice(3))")[-1], "18")
+        self.assertEqual(self.out('import "my-tools" as t\nprint(t.twice(1))')[-1], "2")
+        self.assertEqual(self.out('import "My Tools" as t\nprint(t.twice(2))')[-1], "8")
+        self.assertEqual(self.out('from "My Tools" import twice\nprint(twice(2))')[-1], "8")
+        e = self.err('import "My Tools"')
+        self.assertEqual(e["kind"], "SyntaxError")
+        self.assertIn('as tools', e["message"])
+
+    def test_import_mistakes_are_import_errors(self):
+        e = self.err("x = 1\nimport nope")
+        self.assertEqual((e["kind"], e["line"]), ("ImportError", 2))
+        self.assertIn('no saved script called "nope"', e["message"])
+        self.assertIn("has no 'sqr'", self.err("from maths import sqr")["message"])
+        self.assertIn("Import cycle: a -> b -> a", self.err("import a")["message"])
+        self.assertIn('"broken" has a mistake on line 1', self.err("import broken")["message"])
+        self.assertIn("import works with your saved scripts", error_of("import maths")["message"])
+        self.assertEqual(self.out("print(1) *{{if Error print(2)}}*\n"
+                                  'from maths import bad\nprint(bad(1)) *{{if ZeroDivisionError print("caught")}}*'),
+                         ["1", "maths loaded", "caught"])
+
+    def test_errors_inside_an_imported_script_point_here(self):
+        e = self.err("from maths import bad\n\nprint(bad(1))")
+        self.assertEqual((e["kind"], e["line"]), ("ZeroDivisionError", 3))
+        self.assertIn('(in "maths", line 4)', e["message"])
+
+    def test_an_imported_script_cannot_see_the_importers_variables(self):
+        e = self.err("secret_of_main = 42\nfrom peek import f\nprint(f())")
+        self.assertEqual(e["kind"], "NameError")
+
+    def test_import_from_and_as_are_still_names(self):
+        self.assertEqual(output("import = 1\nfrom = 2\nas = 3\nprint(import + from + as)"), ["6"])
+
+    def test_checker_knows_imported_names(self):
+        from bdai.dsl import importer_for
+        from bdai.dsl.lint import check
+        imp = importer_for(self.SAVED)
+        self.assertEqual(check("import maths\nfrom maths import sq\nprint(maths.cube(sq(2)))", imp), [])
+        self.assertEqual(check("from maths import *\nprint(cube(2))", imp), [])
+        probs = check("from maths import *\nprint(n, _secret)", imp)
+        self.assertEqual([p["message"][:18] for p in probs], ["Unknown name 'n'.", "Unknown name '_sec"])
+        self.assertEqual(check("from maths import *\nprint(anything)"), [])      # can't know: no warning
+        self.assertEqual([p["kind"] for p in check("import nope", imp)], ["ImportError"])
+
+    def test_terminal_imports_files_next_to_the_script(self):
+        import io, tempfile
+        from contextlib import redirect_stdout
+        from bdai.dsl.__main__ import main
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "My Maths.bdai"), "w", encoding="utf-8") as f:
+                f.write("define sq(n) { return n * n }")
+            main_file = os.path.join(folder, "main.bdai")
+            with open(main_file, "w", encoding="utf-8") as f:
+                f.write("from my_maths import sq\nprint(sq(9))")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = main(["--fast", main_file])
+        self.assertEqual((code, buf.getvalue().strip()), (0, "81"))
+
+
 if __name__ == "__main__":
     unittest.main()

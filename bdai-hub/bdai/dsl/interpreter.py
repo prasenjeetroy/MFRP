@@ -41,7 +41,7 @@ from typing import Any, Callable
 
 from . import ast as A
 from .datatypes import DSLSet, Matrix, bound_method, items_of, matrix_op, method_names, set_op
-from .errors import DSLError, DSLLimitError, DSLRuntimeError, suggest
+from .errors import DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError, suggest
 from .parser import parse
 
 # Each script-level call uses ~10 Python frames; make room for max_depth.
@@ -58,13 +58,14 @@ MAX_TOTAL_WAIT_MS = 60 * 60 * 1000    # all waits in one run: 1 hour
 class Function:
     """A user-defined function: parameters + body + the scope it was born in."""
 
-    __slots__ = ("name", "params", "body", "closure")
+    __slots__ = ("name", "params", "body", "closure", "origin")
 
-    def __init__(self, name, params, body, closure):
+    def __init__(self, name, params, body, closure, origin=None):
         self.name = name
         self.params = params
         self.body = body
         self.closure = closure
+        self.origin = origin          # the saved script it came from (None: this one)
 
     def __repr__(self):
         return f"<function {self.name}({', '.join(self.params)})>"
@@ -79,17 +80,19 @@ class Group:
 
     dsl_type = "group"
 
-    def __init__(self, name, fields, methods, closure):
+    def __init__(self, name, fields, methods, closure, origin=None):
         self.name = name
         self.fields = fields          # [(name, default_expr or None), ...]
         self.methods = methods        # {name: FnDecl}
         self.closure = closure
+        self.origin = origin          # the saved script it came from (None: this one)
 
     def bind(self, instance, method_name):
         decl = self.methods[method_name]
         scope = Environment(self.closure)
         scope.define("self", instance)
-        return Function(f"{self.name}.{method_name}", decl.params, decl.body, scope)
+        return Function(f"{self.name}.{method_name}", decl.params, decl.body, scope,
+                        self.origin)
 
     def __repr__(self):
         return f"<group {self.name}>"
@@ -322,9 +325,16 @@ class Interpreter:
         self.input_lines: list[str] = []    # answers for ? and input(), in order
         self.on_input: Callable[[str], str] | None = None   # set by the terminal runner
         self.print_checks: list[list] = []  # Error("text") checks watching print()
+        # import: importer(name) -> (saved name, source) or None.  The web app
+        # looks in the user's saved scripts; the terminal looks for name.bdai.
+        self.importer: Callable[[str], tuple[str, str] | None] | None = None
+        self.file: str | None = None        # the saved script running now (None: the main one)
+        self._modules: dict[str, Module] = {}   # saved name -> its module, imported once
+        self._importing: list[str] = []     # imports in progress, to catch a cycle
         self._deadline = 0.0
         from .builtins import install       # local import avoids a cycle
         install(self)
+        self._builtins = dict(self.globals.vars)   # what an imported script starts with
 
     # -- public API ---------------------------------------------------------
     def run(self, source: str, stdin: str | None = None) -> dict:
@@ -447,7 +457,7 @@ class Interpreter:
         return None
 
     def exec_FnDecl(self, node, env):
-        env.define(node.name, Function(node.name, node.params, node.body, env))
+        env.define(node.name, Function(node.name, node.params, node.body, env, self.file))
 
     def exec_Return(self, node, env):
         raise ReturnSignal(None if node.value is None else self.eval(node.value, env))
@@ -541,7 +551,7 @@ class Interpreter:
 
     def exec_GroupDecl(self, node, env):
         methods = {m.name: m for m in node.methods}
-        env.define(node.name, Group(node.name, node.fields, methods, env))
+        env.define(node.name, Group(node.name, node.fields, methods, env, self.file))
 
     def instantiate(self, group, args, node):
         instance = Instance(group)
@@ -573,6 +583,73 @@ class Interpreter:
             self.error(node, f"'{node.name}' is a {type_name(module)}, not a module")
         for name, value in module.members.items():
             env.define(name, value)
+
+    def exec_Import(self, node, env):
+        module = self.import_module(node)
+        if node.names is None:                      # import tools [as t]
+            env.define(node.alias or node.module, module)
+        elif node.names == ["*"]:                   # from tools import *
+            for name, value in module.members.items():
+                if not name.startswith("_"):
+                    env.define(name, value)
+        else:                                       # from tools import a, b
+            for name in node.names:
+                if name not in module.members:
+                    self.error(node, f"The saved script \"{module.name}\" has no '{name}'."
+                               + suggest(name, module.members), "ImportError")
+                env.define(name, module.members[name])
+
+    def import_module(self, node):
+        """Find, run (once) and return the saved script `node.module` names."""
+        if self.importer is None:
+            self.error(node, "import works with your saved scripts: run this in DSL Studio "
+                             "(or, in the terminal, keep name.bdai next to this file)",
+                       "ImportError")
+        found = self.importer(node.module)
+        if found is None:
+            self.error(node, f"There is no saved script called \"{node.module}\". "
+                             "Save it in DSL Studio first (My scripts)", "ImportError")
+        name, source = found
+        if name in self._modules:
+            return self._modules[name]
+        if name in self._importing:
+            chain = " -> ".join(self._importing + [name])
+            self.error(node, f"Import cycle: {chain}. Two scripts can't import each other",
+                       "ImportError")
+        try:
+            program = parse(source)
+        except DSLSyntaxError as exc:
+            self.error(node, f"The saved script \"{name}\" has a mistake on line {exc.line}: "
+                             f"{exc.message}", "ImportError")
+        base = Environment()
+        base.vars = dict(self._builtins)            # built-ins only: not this script's names
+        scope = Environment(base)
+        caller_file, self.file = self.file, name
+        self._importing.append(name)
+        try:
+            self.execute_block(program.body, scope)
+        except ReturnSignal:
+            self.error(node, f"'return' can't be used outside a function (in \"{name}\")")
+        except (BreakSignal, ContinueSignal):
+            self.error(node, f"'break'/'continue' can't be used outside a loop (in \"{name}\")")
+        except DSLError as exc:
+            self.relocate(exc, node, name)
+            raise
+        finally:
+            self._importing.pop()
+            self.file = caller_file
+        module = Module(name, scope.vars)
+        self._modules[name] = module
+        return module
+
+    @staticmethod
+    def relocate(exc, node, origin):
+        """An error from another script: point at the line here that led to it."""
+        if exc.line is not None:
+            where = "this script" if origin is None else f'"{origin}"'
+            exc.message = f"{exc.message} (in {where}, line {exc.line})"
+            exc.args = (exc.message,)
+        exc.line, exc.col = node.line, node.col
 
     def exec_Break(self, node, env):
         raise BreakSignal()
@@ -673,7 +750,7 @@ class Interpreter:
         return answer
 
     def eval_FnLit(self, node, env):
-        return Function(node.name, node.params, node.body, env)
+        return Function(node.name, node.params, node.body, env, self.file)
 
     def eval_Unary(self, node, env):
         value = self.eval(node.operand, env)
@@ -990,16 +1067,43 @@ class Interpreter:
             scope = Environment(callee.closure)
             for name, value in zip(callee.params, args):
                 scope.define(name, value)
+            caller_file, self.file = self.file, callee.origin
             try:
                 self.execute_block(callee.body, scope)
                 return None
             except ReturnSignal as ret:
                 return ret.value
+            except DSLError as exc:
+                if callee.origin != caller_file:    # its line is in the other script
+                    self.relocate(exc, node, callee.origin)
+                raise
             finally:
                 self.depth -= 1
+                self.file = caller_file
         if isinstance(callee, Group):
             return self.instantiate(callee, args, node)
         self.error(node, f"{type_name(callee)} is not callable")
+
+
+def import_key(name: str) -> str:
+    """How `import` matches a saved name: case, spaces, dashes and a .bdai
+    ending don't matter, so `import my_tools` finds "My Tools"."""
+    name = name.strip().lower()
+    if name.endswith(".bdai"):
+        name = name[:-5]
+    return "_".join(name.replace("-", " ").replace("_", " ").split())
+
+
+def importer_for(scripts: dict[str, str]):
+    """An importer over {saved name: source}: an exact name wins, then import_key."""
+    by_key = {}
+    for saved in sorted(scripts):
+        by_key.setdefault(import_key(saved), saved)
+
+    def importer(name: str):
+        saved = name if name in scripts else by_key.get(import_key(name))
+        return None if saved is None else (saved, scripts[saved])
+    return importer
 
 
 def same_value(a, b) -> bool:

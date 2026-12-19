@@ -54,7 +54,8 @@ class DSLSyntaxError(DSLError):
 # They have Python's names, so what you learn here carries over.  `Error`
 # catches every one of them.
 ERROR_TYPES = ("Error", "ZeroDivisionError", "ValueError", "TypeError", "IndexError",
-               "KeyError", "NameError", "AttributeError", "EOFError", "AssertionError")
+               "KeyError", "NameError", "AttributeError", "EOFError", "AssertionError",
+               "ImportError")
 
 # Which type a message belongs to, checked in order.
 _ERROR_RULES = [

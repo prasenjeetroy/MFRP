@@ -27,8 +27,10 @@ Grammar (EBNF-ish, lowest precedence first):
     group      := "group" IDENT "{" ( "let" IDENT ("=" expr)? | fn_decl )* "}"
     module     := "module" IDENT ":" "start" statement* "end"
     use        := "use" IDENT
+    import     := "import" (IDENT | STRING "as" IDENT) ("as" IDENT)?
+                | "from" (IDENT | STRING) "import" ("*" | IDENT ("," IDENT)*)
 
-`group`, `module`, `use`, `start`, `end`, `after`, `delay`, `time`, `const`, `define`,
+`group`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `const`, `define`,
 `input_type`, `row1`, `row2`, ... and `clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
 positions, so older scripts that use them as variable names still work.
 
@@ -177,6 +179,11 @@ class Parser:
             if t.value == "module" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == ":":
                 return self.module_stmt()
+            if t.value == "import" and nxt.type in ("IDENT", "STRING"):
+                return self.import_stmt()
+            if t.value == "from" and nxt.type in ("IDENT", "STRING") \
+                    and after_next.type == "IDENT" and after_next.value == "import":
+                return self.from_import_stmt()
             if t.value == "use" and nxt.type == "IDENT" and self.at_end_of_statement(2):
                 self.advance()
                 return self.node(A.Use, t, self.advance().value)
@@ -285,6 +292,34 @@ class Parser:
             self.advance()
         return self.node(A.Blink, t, parts, loop, clear_at_end)
 
+    def import_stmt(self):
+        """import tools  |  import tools as t  |  import "My Tools" as t"""
+        t = self.advance()
+        name_tok = self.advance()
+        alias = None
+        if self.check("IDENT", "as"):
+            self.advance()
+            alias = self.expect_ident(" after 'as'")
+        elif name_tok.type == "STRING":
+            self.error(f'Give it a name to use: import "{name_tok.value}" as tools')
+        if not self.at_end_of_statement():
+            self.error("Expected the end of the line after the import, e.g. import tools as t")
+        return self.node(A.Import, t, name_tok.value, alias, None)
+
+    def from_import_stmt(self):
+        """from tools import greet, add  |  from tools import *"""
+        t = self.advance()
+        module = self.advance().value
+        self.advance()                           # "import"
+        if self.check_op("*"):
+            self.advance()
+            return self.node(A.Import, t, module, None, ["*"])
+        names = [self.expect_ident(" after 'import' (a name, or * for everything)")]
+        while self.check_op(","):
+            self.advance()
+            names.append(self.expect_ident(" after ','"))
+        return self.node(A.Import, t, module, None, names)
+
     def group_stmt(self):
         t = self.advance()                       # "group"
         name = self.advance().value
@@ -311,7 +346,7 @@ class Parser:
                 fields.append((member_name, value))
             else:
                 self.error("Inside a group, write 'let field = value' or "
-                           f"'fn name() {{ ... }}', not {self.describe(member)}")
+                           f"'define name() {{ ... }}', not {self.describe(member)}")
             if member_name in seen:
                 self.error(f"Group '{name}' already has a member called '{member_name}'", member)
             seen.add(member_name)

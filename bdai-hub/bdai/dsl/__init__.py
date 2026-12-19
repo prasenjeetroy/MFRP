@@ -19,11 +19,11 @@ Built-in functions live in builtins.py (general) and ml_builtins.py (data/AI).
 """
 
 from .errors import DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError
-from .interpreter import Interpreter, run
+from .interpreter import Interpreter, import_key, importer_for, run
 from .lexer import tokenize
 from .parser import parse
 
-__all__ = ["Interpreter", "run", "parse", "tokenize", "DSLError", "DSLSyntaxError",
+__all__ = ["Interpreter", "run", "import_key", "importer_for", "parse", "tokenize", "DSLError", "DSLSyntaxError",
            "DSLRuntimeError", "DSLLimitError", "EXAMPLES"]
 
 

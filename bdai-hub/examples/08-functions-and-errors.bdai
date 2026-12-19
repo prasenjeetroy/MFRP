@@ -1,6 +1,6 @@
 # Functions, one-line if, and catching errors.
 
-define greet(param1, param2) {     # define is the same as fn
+define greet(param1, param2) {     # define makes a function
   return t"{param1}, {param2}"
 }
 print(greet("Hello", "UFGHSJ-JHDJDJJ"))

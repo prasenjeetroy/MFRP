@@ -293,6 +293,22 @@ class FeatureTests(ServerTestCase):
         status, _, _ = self.admin.post("/api/dsl/check", {"source": 5})
         self.assertEqual(status, 400)
 
+    def test_dsl_import_uses_only_your_own_saved_scripts(self):
+        alice, bob = self.new_user("imp_alice"), self.new_user("imp_bob")
+        status, _, _ = alice.post("/api/dsl/scripts", {"name": "My Tools",
+                                                       "source": "define sq(n) { return n * n }"})
+        self.assertIn(status, (200, 201))
+        _, _, r = alice.post("/api/dsl/run", {"source": "import my_tools\nprint(my_tools.sq(7))"})
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]], ["49"])
+        _, _, r = alice.post("/api/dsl/run", {"source": 'from "My Tools" import sq\nprint(sq(3))'})
+        self.assertEqual([o["text"] for o in r["output"]], ["9"])
+        _, _, r = bob.post("/api/dsl/run", {"source": "import my_tools"})       # not Bob's script
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"]["kind"], "ImportError")
+        _, _, r = alice.post("/api/dsl/check", {"source": "from my_tools import *\nprint(sq(2))\nimport nope"})
+        self.assertEqual([p["message"] for p in r["problems"]], ['There is no saved script called "nope"'])
+
     def test_text_sentiment(self):
         _, _, r = self.admin.post("/api/ml/text", {"text": "This is wonderful and fast"})
         self.assertEqual(r["label"], "positive")

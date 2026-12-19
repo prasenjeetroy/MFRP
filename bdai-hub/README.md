@@ -311,7 +311,37 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
 | `*{{if Error(value) handler}}*` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
 | `err` | Inside a handler: the error's message, e.g. `print(t"Oops: {err}")` |
 
-**Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError` (index out of range), `KeyError` (missing dict key), `NameError` (unknown variable), `AttributeError` (unknown method or field), `ValueError` (e.g. `int("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer left for `?`), `AssertionError`, and `Error` for all of them. An error that isn't caught shows its type, e.g. `ZeroDivisionError: line 3, col 12: Division by zero`. The sandbox's limits (too many steps, too deep, too much output) can't be caught. `None`, `True` and `False` work as `null`, `true` and `false`.
+**Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError` (index out of range), `KeyError` (missing dict key), `NameError` (unknown variable), `AttributeError` (unknown method or field), `ValueError` (e.g. `int("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer left for `?`), `AssertionError`, `ImportError` (no saved script by that name), and `Error` for all of them. An error that isn't caught shows its type, e.g. `ZeroDivisionError: line 3, col 12: Division by zero`. The sandbox's limits (too many steps, too deep, too much output) can't be caught. `None`, `True` and `False` work as `null`, `true` and `false`.
+
+### Importing functions from your saved scripts
+
+Save a script in DSL Studio (**Save**, then it appears under **My scripts**), and any other script of yours can use what it defines:
+
+```bdai
+# saved as "maths"
+define sq(n) { return n * n }
+cube = n ==> n * sq(n)
+```
+
+```bdai
+import maths                 # the whole script as a module
+print(maths.sq(4), maths.cube(2))
+
+from maths import sq, cube   # just these names
+from maths import *          # everything it defines (names starting with _ stay private)
+import maths as m            # under another name: m.sq(3)
+import "My maths" as mm      # a saved name with spaces, in quotes, needs "as"
+```
+
+| Write | What it does |
+|---|---|
+| `import name` | Runs your saved script `name` once and keeps what it made under `name`, like a `module` |
+| `import name as other` | The same, under the name `other` |
+| `import "Saved name" as other` | For a saved name that isn't a single word |
+| `from name import a, b` | Brings `a` and `b` in directly |
+| `from name import *` | Brings in everything the script made |
+
+The name is matched loosely: case, spaces, dashes and underscores don't matter, so `import my_maths` finds a script saved as "My Maths". A script is run only once per Run, however often it is imported; its `print`s show up the first time. An imported script starts with only the built-ins, so it can't see the variables of the script that imports it, and two scripts can't import each other. You can only import your own saved scripts. If something fails inside an imported script, the error points at your `import` line or the call that led there and says where it happened, e.g. `Division by zero (in "maths", line 6)`. As you type, the checker warns about an import that doesn't match a saved script. In the terminal (`python3 -m bdai.dsl`), `import maths` loads `maths.bdai` from the script's folder. `import`, `from` and `as` are only special at the start of an import line, so they still work as variable names.
 
 ## Project layout
 
@@ -338,7 +368,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 207 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 219 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 
