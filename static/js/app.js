@@ -1258,6 +1258,10 @@ print("Thinking")
 
 # times is the round number, so it can count too
 -- blink t"{times} " after time(200), loop() while times <= 5
+print("")
+
+# clr_scrn as the very last parameter: clear once, after the whole animation
+-- blink "Loading" after time(300), "." after time(300), "." after time(300), loop() while times <= 2, clr_scrn
 print("Done!")`,
   "Functions & errors": `# define, short functions (==>), one-line if, and catching errors.
 define greet(param1, param2) {
@@ -1285,8 +1289,8 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*`,
 
 const BDAI_GUIDE = [
   { title: "-- blink part, part, ..., loop() while ...", isNew: true,
-    text: "Shows each part on the same line; \"text\" after time(ms) waits after showing it, and clr_scrn clears the screen. loop() while condition runs the parts again while it's true; times is the round number (1, 2, 3, ...), so while times <= 10 means 10 rounds.",
-    code: "-- blink \".\" after time(1000/3), \".\" after time(1000/3), \".\" after time (1000/3), clr_scrn, loop() while times <= 10\n# . then 1/3 s, . then 1/3 s, . then 1/3 s, clear: 10 times" },
+    text: "Shows each part on the same line; \"text\" after time(ms) waits after showing it, and clr_scrn clears the screen. loop() while condition runs the parts again while it's true; times is the round number (1, 2, 3, ...), so while times <= 10 means 10 rounds. A clr_scrn after loop() clears the screen once, when the whole animation is over.",
+    code: "-- blink \".\" after time(1000/3), \".\" after time(1000/3), \".\" after time (1000/3), clr_scrn, loop() while times <= 10\n# . then 1/3 s, . then 1/3 s, . then 1/3 s, clear: 10 times\n\n-- blink \"Loading\" after time(300), \".\" after time(300), loop() while times <= 3, clr_scrn\n# clr_scrn last: clears once the animation is done" },
   { title: "define name(a, b) { ... }", isNew: true, text: "Makes a function, the same as fn. Works inside a group too.",
     code: "define greet(first, second) {\n    return t\"{first}, {second}\"\n}\nprint(greet(\"Hello\", \"Mathopea\"))" },
   { title: "(a, b) ==> expression", isNew: true, text: "A short function that gives back one expression. One parameter needs no brackets: n ==> n * n.",

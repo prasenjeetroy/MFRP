@@ -361,7 +361,7 @@ test("blink: times is the round number, and the line stays open until a print", 
 test("blink mistakes are explained", async () => {
   await fails("-- blink", /Say what to show/, 1, "SyntaxError");
   await fails('-- blink ".", loop()', /Expected 'while' after loop\(\)/, 1);
-  await fails('-- blink loop() while true, "."', /must be the last part/, 1);
+  await fails('-- blink loop() while true, "."', /only clr_scrn can come/, 1);
   await fails('-- blink "." after 300', /Expected time\(milliseconds\)/, 1);
   await fails("-- flash", /'blink \.\.\.'/, 1);
 });
@@ -370,4 +370,13 @@ test("an endless blink can be stopped", async () => {
   let checks = 0;
   const { result } = await run('-- blink "." after time(1), clr_scrn, loop() while true', { stopped: () => ++checks > 30 });
   assert.equal(result.stopped, true);
+});
+
+test("blink: clr_scrn after loop() clears once, when the animation is over", async () => {
+  const { log, screen } = await run('print("Loading")\n--blink "." after time(100), ".." after time(100), loop() while times <= 2, clr_scrn\nprint("Ready")');
+  assert.deepEqual(log, ["Loading", ".", "<wait 100>", "..", "<wait 100>", ".", "<wait 100>", "..", "<wait 100>", "<clear>", "Ready"]);
+  assert.deepEqual(screen, ["Ready"]);
+  // a clr_scrn part before loop() still clears every round
+  const each = await run('-- blink "." after time(1), clr_scrn, loop() while times <= 3, clr_scrn');
+  assert.equal(each.log.filter((x) => x === "<clear>").length, 4);
 });

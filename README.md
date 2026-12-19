@@ -141,7 +141,7 @@ print(double(5))
 | `-- after time(ms) ...` | Waits `ms` milliseconds, then does one statement or a `{ block }`, then carries on |
 | `-- delay time(ms)` | Waits `ms` milliseconds before the next line (at most 10 minutes; Stop ends it early) |
 | `clr_scrn` | Clears the screen |
-| `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once |
+| `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once. A `clr_scrn` as the very last parameter, after `loop() while ...`, clears the screen once, when the whole animation is over: `-- blink "." after time(300), "." after time(300), loop() while times <= 5, clr_scrn` |
 | `group Name { ... }` | Like a class: `let` fields, `fn` functions, `__constructor__` runs on `Name(...)`, and `self` is the object |
 | `module name : start ... end` | Runs its code once and keeps what it defines under `name` |
 | Basics | `let`, `fn`, `return`, `if / elif / else`, `while`, `for x in ...`, `break`, `continue`, lists, dicts, `and / or / not` |

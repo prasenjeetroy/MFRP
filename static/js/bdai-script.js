@@ -348,12 +348,14 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     return ms;
   }
 
-  // -- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 10
+  // -- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 10, clr_scrn
   // Each part shows its text on the same line (then waits), clr_scrn clears,
   // and loop() while ... runs the parts again; `times` is the round number.
+  // A clr_scrn after loop() clears once, when the whole animation is over.
   function blink(t) {
     const parts = [];
     let loop = null;
+    let clearAtEnd = false;
     for (;;) {
       if (is("name", "loop") && peek(1).type === "symbol" && peek(1).value === "(") {
         next(); next();
@@ -361,7 +363,13 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
         if (!isKeyword("while")) fail("Expected 'while' after loop(), e.g. loop() while times <= 10");
         next();
         loop = expression();
-        if (isSymbol(",")) fail("loop() while ... must be the last part of a blink");
+        if (isSymbol(",")) {
+          next();
+          if (!isKeyword("clr_scrn")) fail("After loop() while ... only clr_scrn can come (to clear the screen at the end)");
+          next();
+          if (isSymbol("(")) { next(); expect("symbol", ")"); }
+          clearAtEnd = true;
+        }
         break;
       }
       if (isKeyword("clr_scrn")) {
@@ -379,7 +387,7 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     }
     if (!parts.length) fail("A blink needs at least one thing to show", t);
     endOfStatement();
-    return { kind: "blink", parts, loop, line: t.line };
+    return { kind: "blink", parts, loop, clearAtEnd, line: t.line };
   }
 
   function ifStatement() {
@@ -1154,7 +1162,10 @@ export async function runBdai(source, host) {
         for (let times = 1; ; times += 1) {
           local.vars.set("times", times);
           if (times > 1) {
-            if (!truthy(await evaluate(node.loop, local))) return null;
+            if (!truthy(await evaluate(node.loop, local))) {
+              if (node.clearAtEnd) clearScreen();   // the animation is over
+              return null;
+            }
             await tick(node.line);
           }
           for (const part of node.parts) {
