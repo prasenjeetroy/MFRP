@@ -11,7 +11,10 @@ check(source) parses the script and returns a list of problems:
 
 The name check is deliberately forgiving: a name counts as made if it is
 assigned, declared, a parameter or a loop variable *anywhere* in the script,
-so it never complains about code that would work.  Nothing is executed.
+so it never complains about code that would work.  A name alone on its line
+(`total`) isn't flagged either: it is usually an assignment still being typed
+(`total = 5`), so a name is only flagged once it is used, as in `print(totl)`.
+Nothing is executed.
 
 `import`: check(source, importer) also warns about a saved script that
 doesn't exist, and learns the names `from tools import *` brings in by
@@ -121,6 +124,8 @@ def check(source: str, importer=None) -> list[dict]:
                  "line": exc.line, "col": exc.col, "length": 0}]
     nodes = list(_walk(program))
     known = _made_names(nodes) | global_names() | IMPLICIT
+    # `total` alone on a line: probably `total = ...` half typed, so not a use.
+    being_typed = {id(n.expr) for n in nodes if isinstance(n, A.ExprStmt) and isinstance(n.expr, A.Name)}
     problems, seen = [], set()
     names_unknowable = False
     for node in nodes:
@@ -139,7 +144,7 @@ def check(source: str, importer=None) -> list[dict]:
     if names_unknowable:                # any name might come from that script
         return sorted(problems, key=lambda p: (p["line"], p["col"]))
     for node in nodes:
-        if not isinstance(node, A.Name) or node.id in known:
+        if not isinstance(node, A.Name) or node.id in known or id(node) in being_typed:
             continue
         if (node.id, node.line, node.col) in seen:
             continue

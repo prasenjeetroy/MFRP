@@ -623,6 +623,12 @@ class BlinkTests(unittest.TestCase):
 
 
 class LintTests(unittest.TestCase):
+    def test_a_name_alone_is_not_flagged_until_it_is_used(self):
+        from bdai.dsl.lint import check
+        self.assertEqual(check("x = 1\ntotal"), [])                 # `total = ...` being typed
+        probs = check("x = 1\ntotl\nprint(totl + x)")
+        self.assertEqual([(p["line"], p["col"]) for p in probs], [(3, 7)])
+
     def test_syntax_errors_and_unknown_names(self):
         from bdai.dsl.lint import check
         self.assertEqual(check('print("a"')[0]["kind"], "SyntaxError")

@@ -16,6 +16,9 @@
  * errors (and the error from the last Run), yellow under unknown names.  The
  * list under the editor says what is wrong; clicking a row jumps to it.  The
  * browser's own spelling and grammar checks are turned off for the code.
+ * The line you are typing on is left alone: its problems, and syntax errors
+ * (a half-typed line is rarely valid), show once you move to another line
+ * (Enter, a click, the arrow keys) or press Run.
  *
  * Scripts run on the server, which sends back the whole output at once.
  * Answers for `?` and input() go with the script, from the Input box.
@@ -57,11 +60,15 @@ export async function mount(root) {
   const problemsBar = h("div", { class: "problems", "aria-live": "polite" });
   let problems = [];        // from /api/dsl/check: {severity, kind, message, line, col, length}
   let runProblem = null;    // the error from the last Run, until the code changes
+  let typingLine = null;    // the line being typed on: its problems wait until you leave it
 
   function sync() {
     source = textarea.value;
     pre.innerHTML = highlight(source, "bdai") + "\n";
-    const shown = runProblem ? [runProblem, ...problems] : problems;
+    const visible = problems.filter((p) => typingLine === null
+      || (p.line !== typingLine && p.severity !== "error"));     // a syntax error waits too
+    const held = problems.length - visible.length;
+    const shown = runProblem ? [runProblem, ...visible] : visible;
     const marks = markRanges(source, shown);
     lintLayer.innerHTML = lintHtml(source, marks);
     const byLine = new Map();
@@ -71,7 +78,7 @@ export async function mount(root) {
       const m = byLine.get(i + 1);
       return h("div", { class: m ? (m.severity === "error" ? "err" : "warn") : "", title: m ? `${m.kind}: ${m.message}` : null }, i + 1);
     }));
-    showProblems(marks);
+    showProblems(marks, held);
     textarea.style.height = "auto";
     textarea.style.height = `${Math.max(textarea.scrollHeight, layers.clientHeight)}px`;
     textarea.style.width = "auto";
@@ -79,7 +86,19 @@ export async function mount(root) {
     localStorage.setItem(DRAFT_KEY, source);
   }
   textarea.value = source;
-  textarea.addEventListener("input", () => { edited(); sync(); });
+  textarea.addEventListener("input", () => { typingLine = caretLine(); edited(); sync(); });
+  // Leaving the line you typed on (Enter, a click, the arrow keys, another
+  // field) shows what the check found there.
+  const caretLine = () => textarea.value.slice(0, textarea.selectionStart).split("\n").length;
+  function maybeLeftLine() {
+    if (typingLine !== null && (document.activeElement !== textarea || caretLine() !== typingLine)) {
+      typingLine = null;
+      sync();
+    }
+  }
+  textarea.addEventListener("keyup", maybeLeftLine);
+  textarea.addEventListener("click", maybeLeftLine);
+  textarea.addEventListener("blur", maybeLeftLine);
 
   // The code changed: old squiggles no longer line up, so drop them and
   // check again once typing pauses.  Answers that arrive late are ignored.
@@ -103,9 +122,11 @@ export async function mount(root) {
     sync();
   }
 
-  function showProblems(marks) {
+  function showProblems(marks, held = 0) {
     if (!marks.length) {
-      fill(problemsBar, checking ? h("span", { class: "faint" }, "Checking…") : h("span", { class: "ok" }, "✓ No problems found"));
+      fill(problemsBar, checking ? h("span", { class: "faint" }, "Checking…")
+        : held ? h("span", { class: "faint" }, `✎ Line ${typingLine} is checked when you move to another line`)
+        : h("span", { class: "ok" }, "✓ No problems found"));
       return;
     }
     fill(problemsBar, marks.slice(0, 8).map((m) => h("button", {
@@ -242,6 +263,7 @@ export async function mount(root) {
 
   // ---------------------------------------------------------------- actions
   async function run() {
+    if (typingLine !== null) { typingLine = null; sync(); }   // Run shows every problem
     mode = "output";
     setTabs();
     const id = stopPlayback();
