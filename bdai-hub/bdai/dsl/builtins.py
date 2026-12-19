@@ -19,8 +19,10 @@ import math
 import random
 import time
 
+from .datatypes import DSLSet, Matrix, items_of, method_docs
 from .errors import DSLRuntimeError
-from .interpreter import Builtin, Function, format_number, to_str, truthy, type_name
+from .interpreter import (Builtin, Function, convert_input, format_number, to_str, truthy,
+                          type_name)
 
 _REGISTRY: list[tuple] = []
 
@@ -48,9 +50,10 @@ def install(interp):
 
 
 def catalog() -> list[dict]:
-    """Documentation of all built-ins (for the IDE side panel)."""
+    """Documentation of all built-ins and methods (for the IDE side panel)."""
     from . import ml_builtins  # noqa: F401
-    return [{"name": n, "doc": d, "category": c} for n, _, d, _, _, c in _REGISTRY]
+    return ([{"name": n, "doc": d, "category": c} for n, _, d, _, _, c in _REGISTRY]
+            + method_docs())
 
 
 # -- argument helpers ---------------------------------------------------------
@@ -89,6 +92,8 @@ def _callable(value, what="argument"):
 
 
 def _numbers(values, what="list"):
+    if isinstance(values, DSLSet):
+        values = values.values()
     return [_num(v, f"every item of the {what}") for v in _list(values, what)]
 
 
@@ -110,7 +115,7 @@ def b_clr_scrn(interp, args, node):
 
 @builtin("type", 1, 1, "core")
 def b_type(interp, args, node):
-    """type(x) -- the type name: number, string, bool, list, dict, function, null, dataset, model, group, module, or a group's name for an object made from it."""
+    """type(x) -- the type name: number, string, bool, list, dict, set, matrix, function, null, dataset, model, group, module, or a group's name for an object made from it."""
     return type_name(args[0])
 
 
@@ -252,7 +257,7 @@ def b_pow(interp, args, node):
 @builtin("min", 1, None, "math")
 def b_min(interp, args, node):
     """min(list) or min(a, b, ...) -- the smallest value."""
-    values = args[0] if len(args) == 1 and isinstance(args[0], list) else args
+    values = items_of(args[0]) if len(args) == 1 and isinstance(args[0], (list, DSLSet)) else args
     if not values:
         raise DSLRuntimeError("min() of an empty list")
     return min(values)
@@ -261,7 +266,7 @@ def b_min(interp, args, node):
 @builtin("max", 1, None, "math")
 def b_max(interp, args, node):
     """max(list) or max(a, b, ...) -- the largest value."""
-    values = args[0] if len(args) == 1 and isinstance(args[0], list) else args
+    values = items_of(args[0]) if len(args) == 1 and isinstance(args[0], (list, DSLSet)) else args
     if not values:
         raise DSLRuntimeError("max() of an empty list")
     return max(values)
@@ -513,6 +518,144 @@ def b_get(interp, args, node):
     if not isinstance(args[0], dict):
         raise DSLRuntimeError("get() needs a dict")
     return args[0].get(args[1], args[2] if len(args) > 2 else None)
+
+
+# ---------------------------------------------------------------------------
+# Python-style built-ins: the same names and behaviour as in Python
+# ---------------------------------------------------------------------------
+
+@builtin("input", 0, 1, "io")
+def b_input(interp, args, node):
+    """input(prompt?) -- ask for a line of text, as in Python.  The same as ? "prompt".  In DSL Studio the answers come from the Input box."""
+    return interp.read_input(to_str(args[0]) if args else "", node)
+
+
+@builtin("float", 1, 1, "python")
+def b_float(interp, args, node):
+    """float(x) -- a number with a decimal point: float("2.5") is 2.5."""
+    v = args[0]
+    if isinstance(v, str):
+        return convert_input(v, "float", lambda msg: (_ for _ in ()).throw(
+            DSLRuntimeError(f"Cannot convert {to_str(v, True)} to a number")))
+    return float(_num(1 if v is True else 0 if v is False else v))
+
+
+@builtin("list", 0, 1, "python")
+def b_list(interp, args, node):
+    """list(x) -- a new list: list({1, 2}), list("abc") is ["a", "b", "c"], list(dict) is its keys."""
+    return list(items_of(args[0], "list()")) if args else []
+
+
+@builtin("set", 0, 1, "python")
+def b_set(interp, args, node):
+    """set(x?) -- a set of the unique items: set([1, 1, 2]) is {1, 2}.  set() is an empty set."""
+    return DSLSet(items_of(args[0], "set()")) if args else DSLSet()
+
+
+@builtin("dict", 0, 1, "python")
+def b_dict(interp, args, node):
+    """dict(pairs?) -- a dict from [key, value] pairs: dict([["a", 1]]) is {a: 1}."""
+    if not args:
+        return {}
+    if isinstance(args[0], dict):
+        return dict(args[0])
+    out = {}
+    for pair in items_of(args[0], "dict()"):
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise DSLRuntimeError("dict() needs a list of [key, value] pairs")
+        out[pair[0]] = pair[1]
+    return out
+
+
+@builtin("matrix", 1, 1, "python")
+def b_matrix(interp, args, node):
+    """matrix(rows) -- a matrix from a list of rows: matrix([[1, 2], [3, 4]])."""
+    if isinstance(args[0], Matrix):
+        return Matrix.build(args[0].rows)
+    return Matrix.build(_list(args[0], "matrix()"))
+
+
+@builtin("identity", 1, 1, "python")
+def b_identity(interp, args, node):
+    """identity(n) -- the n x n matrix with 1s on the diagonal."""
+    n = _int(args[0], "size")
+    if n < 1:
+        raise DSLRuntimeError("identity() needs a size of 1 or more")
+    return Matrix.build([[1 if i == j else 0 for j in range(n)] for i in range(n)])
+
+
+@builtin("zeros", 2, 2, "python")
+def b_zeros(interp, args, node):
+    """zeros(rows, cols) -- a matrix full of 0s."""
+    r, c = _int(args[0], "rows"), _int(args[1], "cols")
+    if r < 1 or c < 1:
+        raise DSLRuntimeError("zeros() needs at least 1 row and 1 column")
+    return Matrix.build([[0] * c for _ in range(r)])
+
+
+@builtin("sorted", 1, 3, "python")
+def b_sorted(interp, args, node):
+    """sorted(x, key_fn?, descending?) -- a new sorted list of any list, set, text or dict keys."""
+    return b_sort(interp, [list(items_of(args[0], "sorted()"))] + args[1:], node)
+
+
+@builtin("reversed", 1, 1, "python")
+def b_reversed(interp, args, node):
+    """reversed(x) -- a new list, last item first."""
+    return list(reversed(items_of(args[0], "reversed()")))
+
+
+@builtin("any", 1, 1, "python")
+def b_any(interp, args, node):
+    """any(list) -- true if at least one item is true."""
+    return any(truthy(v) for v in items_of(args[0], "any()"))
+
+
+@builtin("all", 1, 1, "python")
+def b_all(interp, args, node):
+    """all(list) -- true if every item is true."""
+    return all(truthy(v) for v in items_of(args[0], "all()"))
+
+
+@builtin("chr", 1, 1, "python")
+def b_chr(interp, args, node):
+    """chr(n) -- the character with that code: chr(65) is "A"."""
+    n = _int(args[0])
+    if not 0 <= n <= 0x10FFFF:
+        raise DSLRuntimeError("chr() needs a code from 0 to 1114111")
+    return chr(n)
+
+
+@builtin("ord", 1, 1, "python")
+def b_ord(interp, args, node):
+    """ord(c) -- the code of one character: ord("A") is 65."""
+    text = _str(args[0])
+    if len(text) != 1:
+        raise DSLRuntimeError(f"ord() needs exactly one character, got {len(text)}")
+    return ord(text)
+
+
+@builtin("divmod", 2, 2, "python")
+def b_divmod(interp, args, node):
+    """divmod(a, b) -- [a // b, a % b]: divmod(17, 5) is [3, 2]."""
+    a, b = _num(args[0]), _num(args[1])
+    if b == 0:
+        raise DSLRuntimeError("Division by zero")
+    return list(divmod(a, b))
+
+
+for _name, _fn in (("bin", bin), ("oct", oct), ("hex", hex)):
+    def _base(interp, args, node, fn=_fn):
+        return fn(_int(args[0]))
+    _base.__doc__ = f"{_name}(n) -- n written in base {dict(bin=2, oct=8, hex=16)[_name]}: {_name}(10) is \"{_fn(10)}\"."
+    builtin(_name, 1, 1, "python")(_base)
+
+
+@builtin("isinstance", 2, 2, "python")
+def b_isinstance(interp, args, node):
+    """isinstance(x, "list") -- true if type(x) is that name (or one of a list of names)."""
+    names = args[1] if isinstance(args[1], list) else [args[1]]
+    return type_name(args[0]) in [_str(n, "type name") for n in names]
 
 
 # ---------------------------------------------------------------------------

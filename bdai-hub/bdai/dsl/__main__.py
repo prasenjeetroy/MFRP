@@ -108,10 +108,23 @@ def show(item: dict, pause: bool = True):
 def run_source(interp: Interpreter, source: str, show_result: bool = False,
                pause: bool = True) -> bool:
     interp.output = []
-    result = interp.run(source)
-    try:
-        for item in result["output"]:
+    shown = 0
+
+    def show_pending():
+        nonlocal shown
+        for item in interp.output[shown:]:
             show(item, pause)
+        shown = len(interp.output)
+
+    def ask(prompt: str) -> str:
+        # `? "Your name: "` in a terminal: show what came before, then really ask.
+        show_pending()
+        return input(prompt)
+
+    interp.on_input = ask
+    try:
+        result = interp.run(source)
+        show_pending()
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
         return False

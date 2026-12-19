@@ -8,10 +8,12 @@ from the call order -- lower rules bind tighter.
 Grammar (EBNF-ish, lowest precedence first):
 
     program    := statement* EOF
-    statement  := let | fn_decl | return | if | while | for
+    statement  := let | const | matrix | fn_decl | return | if | while | for
                 | "break" | "continue" | timing | group | module | use
-                | "clr_scrn" | expression
+                | "clr_scrn" | "---" | expression
     let        := "let" IDENT "=" expression
+    const      := "const" IDENT "=" expression
+    matrix     := IDENT "(" expr "*" expr ")" "=" ( "row1" ":" list ) ( "rowN" ":" list )*
     fn_decl    := "fn" IDENT "(" params? ")" block
     if         := "if" expr block ("elif" expr block)* ("else" block)?
     while      := "while" expr block
@@ -24,8 +26,8 @@ Grammar (EBNF-ish, lowest precedence first):
     module     := "module" IDENT ":" "start" statement* "end"
     use        := "use" IDENT
 
-`group`, `module`, `use`, `start`, `end`, `after`, `delay`, `time` and
-`clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
+`group`, `module`, `use`, `start`, `end`, `after`, `delay`, `time`, `const`,
+`input_type`, `row1`, `row2`, ... and `clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
 positions, so older scripts that use them as variable names still work.
 
     expression := assignment
@@ -35,13 +37,17 @@ positions, so older scripts that use them as variable names still work.
     and        := not ("and" not)*
     not        := "not" not | comparison
     comparison := sum (("==" | "!=" | "<" | ">" | "<=" | ">=" | "in") sum)*
-    sum        := product (("+" | "-") product)*
-    product    := unary (("*" | "/" | "%") unary)*
+    sum        := product (("+" | "-" | "!") product)*     ! is set intersection
+    product    := unary (("*" | "/" | "%" | "@") unary)*   @ is matrix product
     unary      := "-" unary | power
     power      := postfix ("**" unary)?     right-associative: 2**3**2 = 2**9
-    postfix    := primary ( "(" args ")" | "[" expr "]" | "." IDENT )*
-    primary    := NUMBER | STRING | "true" | "false" | "null" | IDENT
-                | "(" expr ")" | list | dict | fn_literal
+    postfix    := primary ( "(" args ")" | "[" index "]" | "." IDENT )*
+    index      := expr | expr? ":" expr? (":" expr?)?       a slice, as in Python
+    primary    := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | IDENT
+                | "(" expr ")" | list | list_comp | dict | set | fn_literal | input
+    list_comp  := "[" expr "for" IDENT "in" expr ("if" expr)? "]"
+    set        := "{" expr ("," expr)* "}"          ({} alone is an empty dict)
+    input      := "?" sum? ("input_type" "=" IDENT)?
     fn_literal := "fn" "(" params? ")" ( block | "=>" expression )
 """
 
@@ -53,6 +59,7 @@ from .lexer import Token, tokenize
 
 COMPARISON_OPS = ("==", "!=", "<", ">", "<=", ">=")
 ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=")
+INPUT_TYPES = ("str", "int", "float", "number", "bool")
 
 
 class Parser:
@@ -140,8 +147,19 @@ class Parser:
         t = self.tok
         if self.check_op("--"):
             return self.timing_stmt()
+        if self.check_op("---"):
+            self.advance()
+            return self.node(A.ChainEnd, t)
         if t.type == "IDENT":
             nxt, after_next = self.peek_tok(1), self.peek_tok(2)
+            if t.value == "const" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == "=":
+                self.advance()
+                name = self.advance().value
+                self.advance()
+                return self.node(A.Const, t, name, self.expression())
+            if nxt.type == "OP" and nxt.value == "(" and self.looks_like_matrix():
+                return self.matrix_stmt()
             if t.value == "group" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == "{":
                 return self.group_stmt()
@@ -256,6 +274,58 @@ class Parser:
             self.end_statement()
         self.advance()                           # "end"
         return self.node(A.ModuleDecl, t, name, body)
+
+    def looks_like_matrix(self) -> bool:
+        """Is this `name(rows * cols) = row1: ...`?  (Not a call like f(x).)"""
+        depth, j = 0, self.i + 1
+        while j < len(self.tokens):
+            t = self.tokens[j]
+            if t.type in ("NEWLINE", "EOF"):
+                return False
+            if t.type == "OP" and t.value in "([{":
+                depth += 1
+            elif t.type == "OP" and t.value in ")]}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        rest = self.tokens[j + 1:j + 5]
+        if len(rest) < 3 or rest[0].type != "OP" or rest[0].value != "=":
+            return False
+        rest = [r for r in rest[1:] if r.type != "NEWLINE"]
+        return (len(rest) >= 2 and rest[0].type == "IDENT" and rest[0].value.startswith("row")
+                and rest[1].type == "OP" and rest[1].value == ":")
+
+    def matrix_stmt(self):
+        t = self.tok
+        name = self.advance().value
+        self.advance()                           # "("
+        size = self.expression()
+        self.expect_op(")", " after the matrix size")
+        if not (isinstance(size, A.Binary) and size.op == "*"):
+            self.error(f"Write the size as rows * columns, e.g. {name}(3 * 3)", t)
+        self.expect_op("=")
+        rows = []
+        while True:
+            save = self.i
+            self.skip_newlines()
+            label = f"row{len(rows) + 1}"
+            if not (self.check("IDENT") and self.tok.value.startswith("row")
+                    and self.peek_tok().type == "OP" and self.peek_tok().value == ":"):
+                self.i = save                    # not a row: give the newline back
+                break
+            if self.tok.value != label:
+                self.error(f"Expected {label}: here, found {self.tok.value}:")
+            self.advance()
+            self.advance()                       # ":"
+            if not self.check_op("["):
+                self.error(f"Write {label}'s values in brackets, e.g. {label}: [1, 2, 3]")
+            rows.append(self.list_literal())
+            if self.check_op(","):
+                self.advance()
+        if not rows:
+            self.error(f"Give the rows after '=', e.g. {name}(2 * 2) = row1: [1, 2] row2: [3, 4]", t)
+        return self.node(A.MatrixDecl, t, name, size.left, size.right, rows)
 
     def let_stmt(self):
         t = self.advance()
@@ -378,14 +448,14 @@ class Parser:
 
     def sum(self):
         left = self.product()
-        while self.check_op("+", "-"):
+        while self.check_op("+", "-", "!"):
             t = self.advance()
             left = self.node(A.Binary, t, t.value, left, self.product())
         return left
 
     def product(self):
         left = self.unary()
-        while self.check_op("*", "/", "%"):
+        while self.check_op("*", "/", "%", "@"):
             t = self.advance()
             left = self.node(A.Binary, t, t.value, left, self.unary())
         return left
@@ -420,7 +490,17 @@ class Parser:
                 expr = self.node(A.Call, t, expr, args)
             elif self.check_op("["):
                 t = self.advance()
-                index = self.expression()
+                index = None if self.check_op(":") else self.expression()
+                if self.check_op(":"):           # a slice: x[start:stop:step]
+                    self.advance()
+                    stop = step = None
+                    if not self.check_op(":", "]"):
+                        stop = self.expression()
+                    if self.check_op(":"):
+                        self.advance()
+                        if not self.check_op("]"):
+                            step = self.expression()
+                    index = self.node(A.Slice, t, index, stop, step)
                 self.expect_op("]", " to close the index")
                 expr = self.node(A.Index, t, expr, index)
             elif self.check_op("."):
@@ -437,6 +517,16 @@ class Parser:
         if t.type == "STRING":
             self.advance()
             return self.node(A.String, t, t.value)
+        if t.type == "TEMPLATE":
+            self.advance()
+            return self.template(t)
+        if self.check_op("?"):
+            return self.input_expr()
+        if self.check_op("."):
+            self.error("Nothing before '.': a line that starts with '.' carries on from the "
+                       "line above it, and '---' ends that")
+        if self.check_op("!"):
+            self.error("Write 'not x' for 'not'. '!' goes between two sets: a ! b is what they share")
         if t.type == "IDENT":
             self.advance()
             return self.node(A.Name, t, t.value)
@@ -457,12 +547,30 @@ class Parser:
         if self.check_op("["):
             return self.list_literal()
         if self.check_op("{"):
-            return self.dict_literal()
+            return self.brace_literal()
         self.error(f"Unexpected {self.describe(t)}; expected a value")
 
     def list_literal(self):
         t = self.advance()
         items = []
+        if not self.check_op("]"):
+            first = self.expression()
+            if self.check_kw("for"):             # [x * 2 for x in nums if x > 1]
+                self.advance()
+                var = self.expect_ident(" after 'for'")
+                if not self.check_kw("in"):
+                    self.error("Expected 'in', e.g. [x * 2 for x in nums]")
+                self.advance()
+                iterable = self.logic_or()
+                cond = None
+                if self.check_kw("if"):
+                    self.advance()
+                    cond = self.logic_or()
+                self.expect_op("]", " to close the list")
+                return self.node(A.ListComp, t, first, var, iterable, cond)
+            items.append(first)
+            if not self.check_op("]"):
+                self.expect_op(",", " between list items")
         while not self.check_op("]"):
             items.append(self.expression())
             if not self.check_op("]"):
@@ -470,8 +578,26 @@ class Parser:
         self.advance()
         return self.node(A.ListLit, t, items)
 
-    def dict_literal(self):
+    def brace_literal(self):
+        """{a: 1} is a dict, {1, 2} is a set, {} is an empty dict."""
         t = self.advance()
+        self.skip_newlines()
+        is_dict = self.check_op("}") or (
+            self.tok.type in ("IDENT", "STRING", "KEYWORD", "NUMBER")
+            and self.peek_tok().type == "OP" and self.peek_tok().value == ":")
+        if is_dict:
+            return self.dict_literal(t)
+        items = []
+        while not self.check_op("}"):
+            items.append(self.expression())
+            self.skip_newlines()
+            if not self.check_op("}"):
+                self.expect_op(",", " between set items")
+                self.skip_newlines()
+        self.advance()
+        return self.node(A.SetLit, t, items)
+
+    def dict_literal(self, t):
         pairs = []
         self.skip_newlines()
         while not self.check_op("}"):
@@ -490,6 +616,77 @@ class Parser:
                 self.skip_newlines()
         self.advance()
         return self.node(A.DictLit, t, pairs)
+
+    def template(self, t):
+        """Split t"Hi {name:>8}!" into ["Hi ", (Name name, ">8"), "!"]."""
+        text, parts, buf, i = t.value, [], [], 0
+        while i < len(text):
+            ch = text[i]
+            if ch in "{}" and text[i + 1:i + 2] == ch:          # {{ and }} are plain braces
+                buf.append(ch)
+                i += 2
+                continue
+            if ch == "}":
+                self.error("A single '}' in a t-string: write '}}' for a plain brace", t)
+            if ch != "{":
+                buf.append(ch)
+                i += 1
+                continue
+            depth, quote, colon, j = 0, None, None, i + 1
+            while j < len(text):
+                c = text[j]
+                if quote:
+                    quote = None if c == quote else quote
+                elif c in "\"'":
+                    quote = c
+                elif c in "([{":
+                    depth += 1
+                elif c in ")]}":
+                    if c == "}" and depth == 0:
+                        break
+                    depth -= 1
+                elif c == ":" and depth == 0 and colon is None:
+                    colon = j
+                j += 1
+            else:
+                self.error("Missing '}' in a t-string", t)
+            source = text[i + 1:colon if colon is not None else j]
+            spec = text[colon + 1:j] if colon is not None else ""
+            if not source.strip():
+                self.error("Empty {} in a t-string: put a value inside, like {name}, "
+                           "or write {{ for a plain brace", t)
+            try:
+                sub = Parser(tokenize(source))
+                expr = sub.expression()
+                sub.skip_newlines()
+                if not sub.check("EOF"):
+                    sub.error(f"Unexpected {sub.describe(sub.tok)}")
+            except DSLSyntaxError as exc:
+                raise DSLSyntaxError(f"In t-string {{{source.strip()}}}: {exc.message}",
+                                     t.line, t.col) from None
+            if buf:
+                parts.append("".join(buf))
+                buf = []
+            parts.append((expr, spec))
+            i = j + 1
+        if buf:
+            parts.append("".join(buf))
+        return self.node(A.Template, t, parts)
+
+    def input_expr(self):
+        t = self.advance()                       # "?"
+        prompt = None
+        if not (self.at_end_of_statement() or self.check("IDENT", "input_type")
+                or self.check_op(")", "]", ",")):
+            prompt = self.sum()
+        kind = "str"
+        if self.check("IDENT", "input_type"):
+            self.advance()
+            self.expect_op("=", " after input_type")
+            kind = self.expect_ident(" after 'input_type ='")
+            if kind not in INPUT_TYPES:
+                self.error(f"input_type can be {', '.join(INPUT_TYPES)}; not '{kind}'")
+        return self.node(A.Input, t, prompt, kind)
 
     def fn_literal(self):
         t = self.advance()

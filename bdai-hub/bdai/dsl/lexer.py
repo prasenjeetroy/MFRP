@@ -23,7 +23,11 @@ Newlines matter in BDAI Script because they end statements, BUT:
 
 `--` at the START of a statement is one token, the timing marker in
 `-- delay time(2000)` and `-- after time(5000) clr_scrn`.  Anywhere else
-it is still two minus signs, so `5 --3` is 5 - (-3) = 8.
+it is still two minus signs, so `5 --3` is 5 - (-3) = 8.  `---` on a line
+of its own ends a chain: the next line can't continue it with `.`.
+
+`t"Hi {name}"` is a TEMPLATE token: the text between the quotes, which the
+parser splits into plain text and the {expressions} to fill in.
 """
 
 from __future__ import annotations
@@ -41,7 +45,7 @@ KEYWORDS = {
 OPERATORS = [
     "|>", "=>", "**", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
     "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}",
-    ",", ":", ".", ";",
+    ",", ":", ".", ";", "!", "?", "@",
 ]
 
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "'": "'", "0": "\0"}
@@ -49,7 +53,7 @@ ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "'": "'", "0": "\0"}
 
 @dataclass(frozen=True)
 class Token:
-    type: str      # NUMBER, STRING, IDENT, KEYWORD, OP, NEWLINE, EOF
+    type: str      # NUMBER, STRING, TEMPLATE, IDENT, KEYWORD, OP, NEWLINE, EOF
     value: object
     line: int
     col: int
@@ -107,10 +111,14 @@ class Lexer:
                 self._number(line, col)
             elif ch in "\"'":
                 self._string(line, col)
+            elif ch == "t" and self.peek(1) and self.peek(1) in "\"'":
+                self.advance()
+                self._string(line, col, "TEMPLATE")
             elif ch == "-" and self.peek(1) == "-" and self._at_statement_start():
-                self.advance()
-                self.advance()
-                self.add("OP", "--", line, col)
+                marker = "---" if self.peek(2) == "-" else "--"
+                for _ in marker:
+                    self.advance()
+                self.add("OP", marker, line, col)
             elif ch.isalpha() or ch == "_":
                 self._identifier(line, col)
             else:
@@ -126,7 +134,9 @@ class Lexer:
             return                  # collapse blank lines
         if self.tokens[-1].type == "OP" and self.tokens[-1].value in ("{", ",", "|>", "=>"):
             return                  # obviously unfinished line
-        if self._next_line_continues():
+        if self.tokens[-1].type == "OP" and self.tokens[-1].value == "---":
+            pass                    # `---` ends the chain: never continue past it
+        elif self._next_line_continues():
             return
         self.add("NEWLINE", "\n", line, col)
 
@@ -176,7 +186,7 @@ class Lexer:
         value = float(text) if (seen_dot or seen_exp) else int(text)
         self.add("NUMBER", value, line, col)
 
-    def _string(self, line, col):
+    def _string(self, line, col, type_="STRING"):
         quote = self.advance()
         chars = []
         while True:
@@ -192,7 +202,7 @@ class Lexer:
                 chars.append(ESCAPES[esc])
             else:
                 chars.append(ch)
-        self.add("STRING", "".join(chars), line, col)
+        self.add(type_, "".join(chars), line, col)
 
     def _identifier(self, line, col):
         start = self.pos

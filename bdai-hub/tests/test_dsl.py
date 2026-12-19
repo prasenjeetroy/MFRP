@@ -364,8 +364,219 @@ print(predict(m, {sepal_length: 5.0, sepal_width: 3.5, petal_length: 1.4, petal_
     def test_every_example_runs(self):
         for name, example in EXAMPLES.items():
             with self.subTest(example=name):
-                result = run(example["source"])
+                result = run(example["source"], example.get("stdin"))
                 self.assertTrue(result["ok"], result.get("error"))
+
+
+
+def run_with(source, stdin):
+    from bdai.dsl import run as _run
+    return _run(source, stdin)
+
+
+class VariableTests(unittest.TestCase):
+    def test_plain_assignment_declares(self):
+        self.assertEqual(output('variable = "my variable"\nprint(variable)'), ["my variable"])
+
+    def test_assignment_changes_the_outer_variable(self):
+        self.assertEqual(output("x = 1\nfn bump() { x = x + 1 }\nbump()\nbump()\nprint(x)"), ["3"])
+
+    def test_new_variable_in_a_block_outlives_the_block(self):
+        self.assertEqual(output("if true { found = 5 }\nprint(found)"), ["5"])
+        self.assertEqual(output("for i in range(3) { last = i }\nprint(last)"), ["2"])
+
+    def test_let_still_stays_in_its_block(self):
+        self.assertIn("Undefined variable", error_of("if true { let inner = 1 }\nprint(inner)")["message"])
+
+    def test_new_variable_in_a_function_is_local(self):
+        self.assertIn("Undefined variable", error_of("fn f() { local = 1 }\nf()\nprint(local)")["message"])
+
+    def test_assignment_can_shadow_a_builtin(self):
+        self.assertEqual(output("count = 0\ncount += 2\nprint(count)"), ["2"])
+
+    def test_const(self):
+        self.assertEqual(output("const var = 3\nprint(var * 2)"), ["6"])
+        for change in ("var = 4", "var += 1", "let var = 5", "const var = 6"):
+            err = error_of(f"const var = 3\n{change}")
+            self.assertIn("constant", err["message"])
+            self.assertEqual(err["line"], 2)
+
+    def test_const_is_still_a_normal_name_elsewhere(self):
+        self.assertEqual(output("const = 7\nprint(const)"), ["7"])
+
+
+class TemplateStringTests(unittest.TestCase):
+    def test_values_are_filled_in(self):
+        self.assertEqual(output('name = "Ada"\nprint(t"Hi {name}, 2 + 3 = {2 + 3}!")'),
+                         ["Hi Ada, 2 + 3 = 5!"])
+
+    def test_format_specs_and_braces(self):
+        self.assertEqual(output('x = 3.14159\nprint(t"{x:.2f}|{7:>3}|{{x}}|{[1, 2][-1]}|{true}")'),
+                         ["3.14|  7|{x}|2|true"])
+
+    def test_errors_point_at_the_string(self):
+        self.assertIn("In t-string {1 +}", error_of('print(t"{1 +}")')["message"])
+        self.assertIn("Empty {}", error_of('print(t"{}")')["message"])
+        self.assertIn("Missing '}'", error_of('print(t"{x")')["message"])
+
+    def test_t_alone_is_still_a_name(self):
+        self.assertEqual(output("t = 4\nprint(t * 2)"), ["8"])
+
+
+class InputTests(unittest.TestCase):
+    def test_answers_come_in_order_and_are_echoed(self):
+        r = run_with('n = ? "Enter a number: " input_type = int\n'
+                     'name = ? "Name: "\nprint(t"{name} entered {n * 2}")', "21\nBhavyam")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Enter a number: 21", "Name: Bhavyam", "Bhavyam entered 42"])
+
+    def test_input_types(self):
+        r = run_with("print(? input_type = float, ? input_type = bool, ? input_type = number,"
+                     " ? input_type = number, input())", "2.5\nyes\n7\n7.5\nplain")
+        self.assertEqual(r["output"][-1]["text"], "2.5 true 7 7.5 plain")
+
+    def test_bad_answer(self):
+        r = run_with('n = ? "Age: " input_type = int', "twelve")
+        self.assertIn("Expected a whole number", r["error"]["message"])
+
+    def test_no_answer_left(self):
+        self.assertIn("Input box", error_of('x = ? "Name: "')["message"])
+
+    def test_unknown_input_type(self):
+        self.assertIn("input_type can be", error_of("x = ? input_type = date")["message"])
+
+
+class ListMethodTests(unittest.TestCase):
+    def test_send_delete_insert(self):
+        self.assertEqual(output('l = [1, "Hi", 2]\nl.send("Ho")\nl.delete("Hi")\nl.insert(25, 1)\nprint(l)'),
+                         ['[1, 25, 2, "Ho"]'])
+
+    def test_a_dot_line_carries_on_and_three_dashes_end_it(self):
+        self.assertEqual(output("l = [1, 2]\nl.send(3) # add\n.insert(0, 0)\n---\nprint(l)"),
+                         ["[0, 1, 2, 3]"])
+        self.assertIn("Nothing before '.'", error_of("l = [1]\nl.send(2)\n---\n.send(3)")["message"])
+
+    def test_python_methods(self):
+        self.assertEqual(output("l = [3, 1, 2, 1]\nprint(l.count(1), l.index(2), l.pop(), l.copy().sort(), l)\n"
+                                "l.append(9).reverse()\nprint(l)\nl.extend([4]).remove(9)\nprint(l, l.length)"),
+                         ["2 2 1 [1, 2, 3] [3, 1, 2]", "[9, 2, 1, 3]", "[2, 1, 3, 4] 4"])
+
+    def test_changing_methods_give_back_the_same_list(self):
+        self.assertEqual(output("a = [1]\nb = a.send(2)\nb.send(3)\nprint(a)"), ["[1, 2, 3]"])
+
+    def test_slices_and_negative_indexes(self):
+        self.assertEqual(output('l = [0, 1, 2, 3, 4]\nprint(l[1:3], l[:2], l[3:], l[::2], l[::-1], l[-1], "hello"[1:4])'),
+                         ["[1, 2] [0, 1] [3, 4] [0, 2, 4] [4, 3, 2, 1, 0] 4 ell"])
+
+    def test_comprehension(self):
+        self.assertEqual(output("print([x * x for x in range(6) if x % 2 == 0], [c for c in \"ab\"])"),
+                         ['[0, 4, 16] ["a", "b"]'])
+
+    def test_helpful_errors(self):
+        self.assertIn("is not in the list", error_of("[1].delete(5)")["message"])
+        self.assertIn("has no method 'sned'. Did you mean 'send'?", error_of("[1].sned(5)")["message"])
+
+
+class SetTests(unittest.TestCase):
+    def test_literal_removes_duplicates(self):
+        self.assertEqual(output('s = {1, 2, 2, "a", true}\nprint(s, len(s), 2 in s, type(s), {})'),
+                         ['{1, 2, "a", true} 4 true set {}'])
+
+    def test_operators(self):
+        self.assertEqual(output("a = {1, 2, 3}\nb = {3, 4}\nprint(a + b, a ! b, a - b, {1} <= a, a < a, a <= a, a > {1})"),
+                         ["{1, 2, 3, 4} {3} {1, 2} true false true true"])
+
+    def test_methods(self):
+        self.assertEqual(output("s = {1}\ns.send(2)\n.send(2)\n.delete(1)\nprint(s, set([3, 3]), set(), sorted({3, 1, 2}))"),
+                         ["{2} {3} set() [1, 2, 3]"])
+        self.assertIn("no order", error_of("{1}.insert(2, 0)")["message"])
+        self.assertIn("no order", error_of("s = {1}\nprint(s[0])")["message"])
+        self.assertIn("can hold", error_of("s = {[1]}")["message"])
+
+    def test_bang_needs_sets(self):
+        self.assertIn("For 'not'", error_of("print([1] ! [1])")["message"])
+
+
+class DictMethodTests(unittest.TestCase):
+    def test_methods(self):
+        self.assertEqual(output('d = {a: 1}\nd.update({b: 2})\nprint(d.keys(), d.values(), d.items(), d.get("z", 0), '
+                                'd.pop("a"), d, dict([["k", 1]]))'),
+                         ['["a", "b"] [1, 2] [["a", 1], ["b", 2]] 0 1 {b: 2} {k: 1}'])
+
+    def test_a_key_wins_over_a_method(self):
+        self.assertEqual(output("d = {keys: 5}\nprint(d.keys)"), ["5"])
+
+
+class MatrixTests(unittest.TestCase):
+    SRC = "my_matrix(3 * 3) = row1: [1, 2, 3] row2: [4, 5, 6] row3: [7, 8, 9]\n"
+
+    def test_declaration_and_printing(self):
+        self.assertEqual(output(self.SRC + "print(my_matrix)\nprint(my_matrix.shape, my_matrix[1][2], type(my_matrix))"),
+                         ["[[1, 2, 3],\n [4, 5, 6],\n [7, 8, 9]]", "[3, 3] 6 matrix"])
+
+    def test_rows_on_separate_lines(self):
+        self.assertEqual(output("m(2 * 2) =\n  row1: [1, 2]\n  row2: [3, 4]\nprint(m.T.tolist())"),
+                         ["[[1, 3], [2, 4]]"])
+
+    def test_maths(self):
+        self.assertEqual(output("a(2 * 2) = row1: [1, 2] row2: [3, 4]\n"
+                                "print((a @ a).tolist(), (a + a).tolist(), (a * 2).tolist(), a @ [1, 1], "
+                                "a.det(), (a @ a.inverse()).tolist(), a.trace(), a.sum(), a.col(0))"),
+                         ["[[7, 10], [15, 22]] [[2, 4], [6, 8]] [[2, 4], [6, 8]] [3, 7] -2 [[1, 0], [0, 1]] 5 10 [1, 3]"])
+
+    def test_changing_a_cell(self):
+        self.assertEqual(output("m = identity(2)\nm[0][1] = 5\nm[1] = [7, 8]\nprint(m.tolist())"),
+                         ["[[1, 5], [7, 8]]"])
+
+    def test_size_is_checked(self):
+        self.assertIn("needs 3 rows", error_of("m(3 * 2) = row1: [1, 2] row2: [3, 4]")["message"])
+        self.assertIn("row2 has 3 values", error_of("m(2 * 2) = row1: [1, 2] row2: [3, 4, 5]")["message"])
+        self.assertIn("Expected row2", error_of("m(2 * 2) = row1: [1, 2] row3: [3, 4]")["message"])
+        self.assertIn("rows * columns", error_of("m(4) = row1: [1, 2]")["message"])
+        self.assertIn("shapes must match", error_of("print(identity(2) + identity(3))")["message"])
+        self.assertIn("only numbers", error_of('m(1 * 1) = row1: ["a"]')["message"])
+
+    def test_a_call_is_still_a_call(self):
+        self.assertEqual(output("fn f(x) { return x }\nprint(f(2 * 3))"), ["6"])
+
+
+class PythonBuiltinTests(unittest.TestCase):
+    def test_conversions(self):
+        self.assertEqual(output('print(float("2.5"), list("ab"), list({1, 2}), sorted([3, 1], null, true), reversed([1, 2]))'),
+                         ['2.5 ["a", "b"] [1, 2] [3, 1] [2, 1]'])
+
+    def test_more(self):
+        self.assertEqual(output('print(any([0, 1]), all([1, 0]), chr(65), ord("A"), divmod(17, 5), bin(5), hex(255), '
+                                'isinstance([], "list"), "-".join(["a", "b"]), "hi".upper(), "  x ".strip(), "7".zfill(3))'),
+                         ['true false A 65 [3, 2] 0b101 0xff true a-b HI x 007'])
+
+    def test_help_lists_methods(self):
+        from bdai.dsl.builtins import catalog
+        names = {c["name"] for c in catalog()}
+        self.assertTrue({"list.send", "set.union", "matrix.det", "text.upper", "input", "sorted"} <= names)
+
+
+class UserExampleTests(unittest.TestCase):
+    def test_the_example_from_the_request(self):
+        src = '''
+variable = "my variable"
+const var = 3
+my_list = [1, 2, 3, 4, 5, true, false, 6.5, "Hello", "Hi", "BDAIScript", 97, "Coding is fun!!!"]
+my_set = {1, 2, 3, 4, 5, 6}
+my_list.send("Ho-ho-ho!") # adds value "Ho-ho-ho" at the end
+my_list.delete("Hi") # Removes "Hi"
+.insert(25, 3)
+---
+my_matrix(3 * 3) = row1: [1, 2, 3] row2: [4, 5, 6] row3: [7, 8, 9]
+my_input = ? "Enter a number: " input_type = int
+print(t"You entered {my_input}")
+print(my_list[3], my_list[-1], len(my_set), my_matrix[2][0])
+'''
+        r = run_with(src, "42")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Enter a number: 42", "You entered 42", "25 Ho-ho-ho! 6 7"])
 
 
 if __name__ == "__main__":

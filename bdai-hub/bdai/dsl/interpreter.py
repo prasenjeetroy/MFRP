@@ -17,6 +17,14 @@ Key ideas you'll meet here:
     thread, so it records {"type": "wait", "ms": ...} in the output instead.
     DSL Studio plays the output back with the real pauses, and clock()
     moves forward by every wait, so timing code still adds up.
+  * INPUT WITHOUT WAITING: `? "Your age: "` can't stop a server thread to
+    wait for a person either, so the answers are sent with the script (the
+    Input box in DSL Studio) and used in order.  In a terminal, `on_input`
+    asks for real.
+  * ASSIGNMENT DECLARES: `x = 5` changes x if it exists, and otherwise makes
+    a new variable, like Python.  A new variable made inside an if/while/for
+    block belongs to the function (or script) around it, so it is still
+    there after the block.  `let` still makes one only in the current block.
 """
 
 from __future__ import annotations
@@ -26,6 +34,7 @@ import time
 from typing import Any, Callable
 
 from . import ast as A
+from .datatypes import DSLSet, Matrix, bound_method, items_of, matrix_op, method_names, set_op
 from .errors import DSLError, DSLLimitError, DSLRuntimeError, suggest
 from .parser import parse
 
@@ -165,16 +174,30 @@ class ContinueSignal(Exception):
 
 
 class Environment:
-    """One scope.  `parent` links to the enclosing scope."""
+    """One scope.  `parent` links to the enclosing scope.
 
-    __slots__ = ("vars", "parent")
+    `block` marks the scope of an if/while/for body: a variable made there
+    with plain `x = ...` goes to the nearest scope that is not a block.
+    `consts` holds the names declared with `const` in this scope.
+    """
 
-    def __init__(self, parent: "Environment | None" = None):
+    __slots__ = ("vars", "parent", "block", "consts")
+
+    def __init__(self, parent: "Environment | None" = None, block: bool = False):
         self.vars: dict[str, Any] = {}
         self.parent = parent
+        self.block = block
+        self.consts: set[str] = set()
 
     def define(self, name: str, value):
         self.vars[name] = value
+
+    def home(self) -> "Environment":
+        """Where a brand-new `x = ...` variable lives: skip block scopes."""
+        env = self
+        while env.block and env.parent is not None:
+            env = env.parent
+        return env
 
     def lookup(self, name: str):
         env = self
@@ -230,6 +253,8 @@ def to_str(value, nested: bool = False) -> str:
         return "[" + ", ".join(to_str(v, True) for v in value) + "]"
     if isinstance(value, dict):
         return "{" + ", ".join(f"{k}: {to_str(v, True)}" for k, v in value.items()) + "}"
+    if hasattr(value, "dsl_str"):
+        return value.dsl_str(nested)
     return repr(value)
 
 
@@ -259,6 +284,8 @@ def truthy(value) -> bool:
         return value != 0
     if isinstance(value, (str, list, dict)):
         return len(value) > 0
+    if isinstance(value, (DSLSet, Matrix)):
+        return value.dsl_len() > 0
     return True
 
 
@@ -278,17 +305,23 @@ class Interpreter:
         self.output: list[dict] = []        # [{"type": "text", "text": ...}, ...]
         self.globals = Environment()
         self.waited_ms = 0.0                # total of every -- delay / -- after
+        self.input_lines: list[str] = []    # answers for ? and input(), in order
+        self.on_input: Callable[[str], str] | None = None   # set by the terminal runner
         self._deadline = 0.0
         from .builtins import install       # local import avoids a cycle
         install(self)
 
     # -- public API ---------------------------------------------------------
-    def run(self, source: str) -> dict:
-        """Parse and execute a program.  Never raises: errors are returned."""
+    def run(self, source: str, stdin: str | None = None) -> dict:
+        """Parse and execute a program.  Never raises: errors are returned.
+
+        stdin: the answers for `?` and input(), one per line.
+        """
         started = time.perf_counter()
         self._deadline = started + self.max_seconds
         self.steps = 0
         self.waited_ms = 0.0
+        self.input_lines = stdin.split("\n") if stdin else []
         error = None
         result = None
         try:
@@ -351,11 +384,48 @@ class Interpreter:
         return self.eval(node.expr, env)
 
     def exec_Let(self, node, env):
+        if node.name in env.consts:
+            self.error(node, f"'{node.name}' is a constant (const), so it can't be declared again")
         if node.name in env.vars and not isinstance(env.vars[node.name], Builtin):
             if env is not self.globals:
                 self.error(node, f"'{node.name}' is already declared in this scope; "
                                  f"use '{node.name} = ...' to change it")
         env.define(node.name, self.eval(node.value, env))
+
+    def exec_Const(self, node, env):
+        if node.name in env.consts:
+            self.error(node, f"'{node.name}' is already a constant")
+        if node.name in env.vars and env is not self.globals \
+                and not isinstance(env.vars[node.name], Builtin):
+            self.error(node, f"'{node.name}' is already declared in this scope")
+        env.define(node.name, self.eval(node.value, env))
+        env.consts.add(node.name)
+
+    def exec_MatrixDecl(self, node, env):
+        rows = self.eval(node.rows, env)
+        cols = self.eval(node.cols, env)
+        for what, n in (("rows", rows), ("columns", cols)):
+            if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+                self.error(node, f"The number of {what} must be a whole number of 1 or more, "
+                                 f"got {to_str(n, True)}")
+        if len(node.data) != rows:
+            self.error(node, f"{node.name}({rows} * {cols}) needs {rows} rows, but "
+                             f"{len(node.data)} {'is' if len(node.data) == 1 else 'are'} given")
+        data = []
+        for i, row_node in enumerate(node.data, 1):
+            row = self.eval(row_node, env)
+            if len(row) != cols:
+                self.error(row_node, f"row{i} has {len(row)} values, but {node.name}({rows} * {cols}) "
+                                     f"needs {cols} in every row")
+            data.append(row)
+        try:
+            matrix = Matrix.build(data)
+        except DSLRuntimeError as exc:
+            self.error(node, exc.message)
+        self.assign_name(node, env, node.name, matrix)
+
+    def exec_ChainEnd(self, node, env):
+        return None
 
     def exec_FnDecl(self, node, env):
         env.define(node.name, Function(node.name, node.params, node.body, env))
@@ -366,15 +436,15 @@ class Interpreter:
     def exec_If(self, node, env):
         for cond, body in node.branches:
             if truthy(self.eval(cond, env)):
-                self.execute_block(body, Environment(env))
+                self.execute_block(body, Environment(env, block=True))
                 return
         if node.else_body is not None:
-            self.execute_block(node.else_body, Environment(env))
+            self.execute_block(node.else_body, Environment(env, block=True))
 
     def exec_While(self, node, env):
         while truthy(self.eval(node.cond, env)):
             try:
-                self.execute_block(node.body, Environment(env))
+                self.execute_block(node.body, Environment(env, block=True))
             except BreakSignal:
                 break
             except ContinueSignal:
@@ -391,7 +461,7 @@ class Interpreter:
         elif not isinstance(iterable, list):
             self.error(node, f"Cannot loop over a {type_name(iterable)}")
         for item in list(iterable):
-            scope = Environment(env)
+            scope = Environment(env, block=True)
             scope.define(node.var, item)
             try:
                 self.execute_block(node.body, scope)
@@ -421,7 +491,7 @@ class Interpreter:
     def exec_After(self, node, env):
         self.wait(node, env)
         if node.is_block:
-            self.execute_block(node.body, Environment(env))
+            self.execute_block(node.body, Environment(env, block=True))
         else:
             return self.execute(node.body[0], env)
 
@@ -495,6 +565,69 @@ class Interpreter:
     def eval_DictLit(self, node, env):
         return {key: self.eval(value, env) for key, value in node.pairs}
 
+    def eval_SetLit(self, node, env):
+        try:
+            return DSLSet(self.eval(item, env) for item in node.items)
+        except DSLRuntimeError as exc:
+            self.error(node, exc.message)
+
+    def eval_ListComp(self, node, env):
+        iterable = self.eval(node.iterable, env)
+        try:
+            values = list(items_of(iterable, "A list comprehension"))
+        except DSLRuntimeError as exc:
+            self.error(node, exc.message)
+        out = []
+        for item in values:
+            scope = Environment(env, block=True)
+            scope.define(node.var, item)
+            if node.cond is None or truthy(self.eval(node.cond, scope)):
+                out.append(self.eval(node.expr, scope))
+                if len(out) > 1_000_000:
+                    self.error(node, "List too large (over 1,000,000 items)")
+        return out
+
+    def eval_Template(self, node, env):
+        out = []
+        for part in node.parts:
+            if isinstance(part, str):
+                out.append(part)
+                continue
+            expr, spec = part
+            value = self.eval(expr, env)
+            if not spec:
+                out.append(to_str(value))
+                continue
+            try:
+                if isinstance(value, (int, float, str)) and not isinstance(value, bool):
+                    out.append(format(value, spec))
+                else:
+                    out.append(format(to_str(value), spec))
+            except ValueError:
+                self.error(node, f"Can't use the format ':{spec}' on a {type_name(value)}")
+        return "".join(out)
+
+    def eval_Input(self, node, env):
+        prompt = "" if node.prompt is None else to_str(self.eval(node.prompt, env))
+        answer = self.read_input(prompt, node)
+        return convert_input(answer, node.kind, lambda msg: self.error(node, msg))
+
+    def read_input(self, prompt: str, node) -> str:
+        if self.on_input is not None:                      # a terminal: ask for real
+            asked = time.perf_counter()
+            try:
+                answer = self.on_input(prompt)
+            except EOFError:
+                self.error(node, "No more input")
+            self._deadline += time.perf_counter() - asked  # waiting for a person isn't running
+            return answer
+        if not self.input_lines:
+            self.error(node, "The script asks for input, but no answer is left. "
+                             "Type the answers in the Input box, one per line")
+        answer = self.input_lines.pop(0)
+        self.print(prompt + answer)                        # show it as a terminal would
+        return answer
+
     def eval_FnLit(self, node, env):
         return Function(node.name, node.params, node.body, env)
 
@@ -521,6 +654,25 @@ class Interpreter:
         num = (int, float)
         is_num = (isinstance(a, num) and not isinstance(a, bool)
                   and isinstance(b, num) and not isinstance(b, bool))
+        if isinstance(a, DSLSet) or isinstance(b, DSLSet):
+            result = set_op(op, a, b)
+            if result is not None:
+                return result
+        if isinstance(a, Matrix) or isinstance(b, Matrix):
+            try:
+                result = matrix_op(op, a, b)
+            except DSLRuntimeError as exc:
+                self.error(node, exc.message)
+            except (OverflowError, ValueError) as exc:
+                self.error(node, f"Math error: {exc}")
+            if result is not None:
+                return result
+        if op == "!":
+            self.error(node, f"'!' finds what two sets share; here it got a {type_name(a)} "
+                             f"and a {type_name(b)}. For 'not', write not x")
+        if op == "@":
+            self.error(node, f"'@' multiplies matrices; here it got a {type_name(a)} "
+                             f"and a {type_name(b)}")
         try:
             if op == "+":
                 if is_num:
@@ -561,6 +713,8 @@ class Interpreter:
                 if is_num or (isinstance(a, str) and isinstance(b, str)):
                     return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
             elif op == "in":
+                if isinstance(b, (DSLSet, Matrix)):
+                    return a in b.dsl_iter() if isinstance(b, Matrix) else a in b
                 if isinstance(b, (list, str, dict)):
                     if isinstance(b, str) and not isinstance(a, str):
                         self.error(node, "Left side of 'in <string>' must be a string")
@@ -571,7 +725,12 @@ class Interpreter:
 
     def eval_Index(self, node, env):
         obj = self.eval(node.obj, env)
+        if isinstance(node.index, A.Slice):
+            return self.slice(node, obj, env)
         index = self.eval(node.index, env)
+        if isinstance(obj, DSLSet):
+            self.error(node, "A set has no order, so it has no [index]. "
+                             "Use 'x in my_set', or loop over it")
         if isinstance(obj, (list, str)):
             if not isinstance(index, int) or isinstance(index, bool):
                 self.error(node, f"List index must be a whole number, got {type_name(index)}")
@@ -584,15 +743,51 @@ class Interpreter:
                            suggest(str(index), [str(k) for k in obj]))
             return obj[index]
         if hasattr(obj, "dsl_index"):
-            return obj.dsl_index(index)
+            try:
+                return obj.dsl_index(index)
+            except DSLRuntimeError as exc:
+                if exc.line is None:
+                    self.error(node, exc.message)
+                raise
         self.error(node, f"Cannot index into a {type_name(obj)}")
+
+    def slice(self, node, obj, env):
+        """x[start:stop:step], exactly as in Python."""
+        parts = []
+        for part in (node.index.start, node.index.stop, node.index.step):
+            value = None if part is None else self.eval(part, env)
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+                self.error(node, f"Slice positions must be whole numbers, got {type_name(value)}")
+            parts.append(value)
+        if parts[2] == 0:
+            self.error(node, "A slice step can't be 0")
+        if isinstance(obj, (list, str)):
+            return obj[slice(*parts)]
+        if isinstance(obj, Matrix):
+            rows = obj.rows[slice(*parts)]
+            if not rows:
+                self.error(node, "That slice has no rows")
+            return Matrix([list(r) for r in rows])
+        self.error(node, f"Cannot slice a {type_name(obj)}")
 
     def eval_Member(self, node, env):
         obj = self.eval(node.obj, env)
         if isinstance(obj, dict):
-            if node.name not in obj:
-                self.error(node, f"Dict has no key '{node.name}'." + suggest(node.name, obj.keys()))
-            return obj[node.name]
+            if node.name in obj:
+                return obj[node.name]
+            method = bound_method(obj, node.name)
+            if method is not None:
+                return method
+            self.error(node, f"Dict has no key '{node.name}'." + suggest(node.name, obj.keys()))
+        if isinstance(obj, (list, str)) and node.name == "length":
+            return len(obj)
+        method = bound_method(obj, node.name)
+        if method is not None:
+            return method
+        names = method_names(obj)
+        if names:
+            self.error(node, f"A {type_name(obj)} has no method '{node.name}'."
+                       + (suggest(node.name, names) or f" It has: {', '.join(names)}"))
         if hasattr(obj, "dsl_member"):
             try:
                 return obj.dsl_member(node.name)
@@ -613,17 +808,28 @@ class Interpreter:
             current = self.eval(target, env)
             value = self.binary_op(node, node.op[0], current, value)
         if isinstance(target, A.Name):
-            scope = env.lookup(target.id)
-            if scope is None:
-                self.error(node, f"Cannot assign to undeclared variable '{target.id}'. "
-                                 f"Use 'let {target.id} = ...' first")
-            if isinstance(scope.vars[target.id], Builtin):
-                self.error(node, f"Cannot overwrite built-in function '{target.id}'")
-            scope.vars[target.id] = value
+            self.assign_name(node, env, target.id, value)
         elif isinstance(target, A.Index):
             obj = self.eval(target.obj, env)
+            if isinstance(target.index, A.Slice):
+                self.error(node, "Can't assign to a slice; change the items one by one")
             key = self.eval(target.index, env)
-            if isinstance(obj, list):
+            if isinstance(obj, Matrix):
+                try:
+                    row = obj.dsl_index(key)
+                    if not isinstance(value, list) or len(value) != len(row):
+                        raise DSLRuntimeError(f"A row of this matrix must be a list of "
+                                              f"{len(row)} numbers")
+                    i = int(key) % len(obj.rows)
+                    old, obj.rows[i] = obj.rows[i], list(value)
+                    try:
+                        obj.check()
+                    except DSLRuntimeError:
+                        obj.rows[i] = old
+                        raise
+                except DSLRuntimeError as exc:
+                    self.error(node, exc.message)
+            elif isinstance(obj, list):
                 if not isinstance(key, int) or not -len(obj) <= key < len(obj):
                     self.error(node, f"Index {to_str(key)} out of range")
                 obj[key] = value
@@ -640,6 +846,16 @@ class Interpreter:
             else:
                 self.error(node, f"Cannot set field on a {type_name(obj)}")
         return value
+
+    def assign_name(self, node, env, name, value):
+        """x = value: change x where it lives, or make a new variable."""
+        scope = env.lookup(name)
+        if scope is not None and name in scope.consts:
+            self.error(node, f"'{name}' is a constant (const), so it can't be changed")
+        if scope is None or isinstance(scope.vars[name], Builtin):
+            env.home().define(name, value)       # new (or shadows a built-in), like Python
+        else:
+            scope.vars[name] = value
 
     def eval_Call(self, node, env):
         callee = self.eval(node.callee, env)
@@ -687,6 +903,29 @@ class Interpreter:
         self.error(node, f"{type_name(callee)} is not callable")
 
 
-def run(source: str, **limits) -> dict:
+def convert_input(answer: str, kind: str, fail):
+    """Turn typed text into the input_type asked for (str, int, float, number, bool)."""
+    text = answer.strip()
+    if kind == "str":
+        return answer
+    if kind == "bool":
+        if text.lower() in ("true", "yes", "y", "1"):
+            return True
+        if text.lower() in ("false", "no", "n", "0"):
+            return False
+        fail(f"Expected yes or no (input_type = bool), got {answer!r}")
+    try:
+        if kind == "int":
+            return int(text)
+        number = float(text)
+        if kind == "number" and number.is_integer() and "." not in text and "e" not in text.lower():
+            return int(text)
+        return number
+    except ValueError:
+        what = "a whole number" if kind == "int" else "a number"
+        fail(f"Expected {what} (input_type = {kind}), got {answer!r}")
+
+
+def run(source: str, stdin: str | None = None, **limits) -> dict:
     """Convenience: run a program in a fresh interpreter."""
-    return Interpreter(**limits).run(source)
+    return Interpreter(**limits).run(source, stdin)

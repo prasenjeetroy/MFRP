@@ -122,7 +122,7 @@ Keep the values out of the code and the start command: the repository is public,
 | **ML Lab** | Train 10 algorithms on 8 datasets. See decision boundaries, confusion matrices, loss curves, feature importances and tree rules; save models and predict |
 | **Neural Playground** | Build a network layer by layer and watch the boundary form epoch by epoch |
 | **Cluster Lab** | k-means with the elbow curve, silhouette score and convergence |
-| **DSL Studio** | Write BDAI Script with syntax highlighting, see tokens and the syntax tree, save scripts. Output plays back in real time, with `-- delay` waits and `clr_scrn` |
+| **DSL Studio** | Write BDAI Script with syntax highlighting, auto-closing brackets and auto-indent; see tokens and the syntax tree; save scripts. Output plays back in real time, with `-- delay` waits and `clr_scrn`. An Input box answers `?` and `input()` |
 | **Data Explorer** | Upload a CSV for an automatic profile, histograms, a correlation heatmap and insights; train on your own data |
 | **Text AI** | Naive Bayes sentiment with per-word evidence, per-sentence analysis and term frequencies |
 | **Academy** | 12 lessons with progress tracking. BDAI Script examples open in DSL Studio; Python examples run in your browser with a ▶ Run Python button |
@@ -218,6 +218,59 @@ print(twice(5))
 
 Scripts run on the server, which never sleeps: a wait is recorded in the output, and DSL Studio plays the output back with the real pauses (Stop ends it early). `clock()` counts the waits. In the terminal, waits really pause and `clr_scrn` clears the terminal. `group`, `module`, `use`, `start`, `end`, `after`, `delay` and `time` are only special in these positions, so they still work as variable names.
 
+### Variables, data structures and input (Python-style)
+
+```bdai
+# Normal variable
+variable = "my variable"
+# Constant variable (non-editable)
+const var = 3
+
+# Template strings: like Python's f"", written t""
+print(t"{variable} and {var * 2}, two decimals: {3.14159:.2f}")
+
+my_list = [1, 2, 3, 4, 5, true, false, 6.5, "Hello", "Hi", "BDAIScript", 97, "Coding is fun!!!"]
+my_list.send("Ho-ho-ho!")   # adds "Ho-ho-ho!" at the end
+my_list.delete("Hi")        # removes the first "Hi"
+.insert(25, 3)              # a line starting with "." works on the same list: 25 goes to index 3
+---                         # ends that: the next "." line can't continue it
+print(my_list[3], my_list[-1], my_list[1:4])
+
+my_set = {1, 2, 3, 4, 5, 6}
+print(my_set + {7}, my_set ! {2, 9}, my_set - {1}, {1, 2} <= my_set, {1, 2} < {1, 2})
+
+person = {name: "Bhavyam", age: 12}       # a dict, like Python's
+print(person.keys(), person.get("city", "unknown"))
+
+my_matrix(3 * 3) = row1: [1, 2, 3] row2: [4, 5, 6] row3: [7, 8, 9]
+print(my_matrix @ my_matrix.T)
+print([x * x for x in range(5) if x % 2 == 0])
+```
+
+```bdai
+my_input = ? "Enter a number: " input_type = int
+print(t"You entered {my_input}")
+```
+
+| Write | What it does |
+|---|---|
+| `x = value` | Changes `x`, or makes it if it doesn't exist yet (like Python). A variable made inside an `if`/`for`/`while` block is still there after it. `let x = value` still makes one that lives only in its block |
+| `const NAME = value` | A variable that can never be given a new value: `NAME = 1`, `NAME += 1` and `let NAME` are errors |
+| `t"text {expr}"` | A template string. `{x:.2f}`, `{x:>8}` and the other Python format specs work; `{{` and `}}` are plain braces |
+| `[a, b, c]` | A list. `l[0]`, `l[-1]`, `l[1:3]`, `l[::-1]`, `x in l`, `len(l)`, `[expr for x in l if cond]` |
+| `{a, b, c}` | A set: each value once, in the order first added. `+` union, `!` what both share, `-` difference, `<=` subset, `<` proper subset (and `>=`, `>`). `{}` is an empty dict; `set()` is an empty set |
+| `{key: value}` | A dict (an object). `d.key`, `d["key"]`, `d.keys()`, `d.values()`, `d.items()`, `d.get(k, default)`, `d.pop(k)`, `d.update(other)` |
+| `m(R * C) = row1: [...] row2: [...]` | A matrix of R rows and C columns; the rows can go on separate lines. `m[i][j]`, `m.shape`, `m.T`, `m + m`, `m * 2`, `m @ m` (matrix product), `m @ [1, 2]`, `m.det()`, `m.inverse()`, `m.trace()`, `m.row(i)`, `m.col(j)`, `m.flatten()`. Also `matrix(rows)`, `identity(n)`, `zeros(r, c)` |
+| `? "prompt" input_type = int` | Asks for a value. `input_type` can be `str` (the default), `int`, `float`, `number` or `bool` (yes/no). `input("prompt")` is the same as `? "prompt"` |
+| `.method(...)` at the start of a line | Carries on from the line above. `send`, `delete`, `insert`, `sort`, `reverse`, `extend` and `clear` give back the same list (sets: `send`, `delete`), so the next line works on it. `---` on its own line ends the chain |
+
+**List methods:** `send(x)` (or `append`), `delete(x)` (or `remove`), `insert(x, index)`, `pop(index?)`, `index(x)`, `count(x)`, `sort(key_fn?, descending?)`, `reverse()`, `extend(other)`, `copy()`, `clear()`. Note that `insert` takes the value first, then the index.
+**Text methods:** `upper`, `lower`, `title`, `capitalize`, `swapcase`, `strip`, `lstrip`, `rstrip`, `split`, `join`, `replace`, `startswith`, `endswith`, `find`, `count`, `zfill`, `center`, `ljust`, `rjust`, `isdigit`, `isalpha`, `isalnum`, `isspace`, `islower`, `isupper`.
+**Set methods:** `send(x)` (or `add`), `delete(x)` (or `remove`), `discard(x)`, `union`, `intersection`, `difference`, `issubset`, `issuperset`, `copy`, `clear`. A set has no order, so it has no `insert` and no `[index]`.
+**Python-style built-ins:** `input`, `int`, `float`, `str`, `bool`, `list`, `set`, `dict`, `matrix`, `identity`, `zeros`, `sorted`, `reversed`, `any`, `all`, `chr`, `ord`, `divmod`, `bin`, `oct`, `hex`, `isinstance`, plus the older `len`, `range`, `sum`, `min`, `max`, `abs`, `round`, `zip`, `enumerate`, `map`, `filter`. `help()` lists them all, and `help(x.method)` explains one.
+
+In DSL Studio, the answers for `?` and `input()` go in the **Input** box under the output, one per line, because the script runs on the server and can't stop to wait for you. In a terminal (`python3 -m bdai.dsl`), it asks for real. The editor closes brackets and quotes for you, and Enter keeps the indentation (one level more after `{`, `(`, `[` or `start`).
+
 ## Project layout
 
 ```text
@@ -229,7 +282,8 @@ bdai-hub/
 │   ├── api/               HTTP endpoints: auth, ml, dsl, data, notes/tasks, system
 │   ├── ml/                linalg, linear, neighbors, naive_bayes, tree, neural,
 │   │                      unsupervised, preprocessing, metrics, model_selection, text
-│   └── dsl/               lexer, parser, ast, interpreter, builtins, ml_builtins
+│   └── dsl/               lexer, parser, ast, interpreter, builtins, datatypes (sets,
+│                          matrices, methods), ml_builtins
 ├── static/                index.html, css/, js/core/, js/apps/ (one module per app)
 ├── lessons/               the Academy (Markdown)
 ├── examples/              .bdai scripts
@@ -242,7 +296,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 135 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups and modules) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 176 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups, modules, const, t-strings, input, sets, matrices and methods) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 

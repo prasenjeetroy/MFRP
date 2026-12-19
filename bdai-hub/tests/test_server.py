@@ -273,6 +273,14 @@ class FeatureTests(ServerTestCase):
         self.assertEqual([o["type"] for o in r["output"]], ["text", "wait", "clear", "text"])
         self.assertEqual(r["output"][1]["ms"], 5000)
 
+    def test_dsl_run_uses_the_input_box_answers(self):
+        src = 'age = ? "Age: " input_type = int\nprint(t"Next year: {age + 1}")'
+        _, _, r = self.admin.post("/api/dsl/run", {"source": src, "stdin": "12"})
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]], ["Age: 12", "Next year: 13"])
+        status, _, _ = self.admin.post("/api/dsl/run", {"source": src, "stdin": 5})
+        self.assertEqual(status, 400)
+
     def test_text_sentiment(self):
         _, _, r = self.admin.post("/api/ml/text", {"text": "This is wonderful and fast"})
         self.assertEqual(r["label"], "positive")

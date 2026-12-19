@@ -6,7 +6,13 @@
  * accessibility all just work) whose text is invisible, while a <pre> behind
  * it shows the same text with syntax colours.  We keep their scroll in sync.
  *
+ * Typing (, [, { or a quote adds its closing partner, typing the closer
+ * steps over it, and Enter keeps the indentation (one level more after an
+ * opening bracket or `start`).  Edits go through insertText() so Ctrl+Z
+ * still undoes them.
+ *
  * Scripts run on the server, which sends back the whole output at once.
+ * Answers for `?` and input() go with the script, from the Input box.
  * `-- delay time(ms)` and `clr_scrn` arrive as "wait" and "clear" items, and
  * play() shows the output in real time: it pauses for each wait and empties
  * the screen for each clear.  Stop, or running again, ends the playback.
@@ -19,6 +25,9 @@ import { highlight } from "../core/highlight.js";
 import { BarChart, LineChart, ScatterChart, legend } from "../core/charts.js";
 
 const DRAFT_KEY = "dsl:draft";
+const STDIN_KEY = "dsl:stdin";
+const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
+const CLOSERS = ")]}";
 
 export async function mount(root) {
   const [{ examples }, { builtins }] = await Promise.all([api.get("/api/dsl/examples"), api.get("/api/dsl/builtins")]);
@@ -49,29 +58,82 @@ export async function mount(root) {
   textarea.value = source;
   textarea.addEventListener("input", () => { errorLine = null; sync(); });
   layers.addEventListener("scroll", () => { gutter.scrollTop = layers.scrollTop; });
+  // Replace text a..b with `text` and put the cursor `caret` characters into it.
+  // execCommand keeps the browser's undo history; setRangeText is the fallback.
+  function insertText(text, a, b, caret = text.length) {
+    textarea.focus();
+    textarea.setSelectionRange(a, b);
+    if (!document.execCommand?.("insertText", false, text)) textarea.setRangeText(text, a, b, "end");
+    textarea.setSelectionRange(a + caret, a + caret);
+    errorLine = null;
+    sync();
+  }
+
   textarea.addEventListener("keydown", (e) => {
+    const { selectionStart: a, selectionEnd: b, value } = textarea;
+    const lineStart = value.lastIndexOf("\n", a - 1) + 1;
+    const before = value.slice(lineStart, a);          // this line, up to the cursor
+    const indent = before.match(/^\s*/)[0];
+    const prev = value[a - 1] ?? "", next = value[a] ?? "";
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      if (e.key === "Enter") { e.preventDefault(); runBtn.click(); }
+      return;
+    }
     if (e.key === "Tab") { // insert two spaces instead of leaving the editor
       e.preventDefault();
-      const { selectionStart: a, selectionEnd: b } = textarea;
-      textarea.setRangeText("  ", a, b, "end");
-      sync();
-    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      insertText("  ", a, b);
+    } else if (e.key === "Enter") {
+      // keep the indentation; one level more after ( [ { or "module name : start"
       e.preventDefault();
-      runBtn.click();
-    } else if (e.key === "Enter") { // keep indentation, add a level after "{"
+      const opens = "([{".includes(prev) && prev !== "";
+      const extra = opens || /(^|\s)start\s*$/.test(before) ? "  " : "";
+      if (opens && next === PAIRS[prev] && a === b) {        // {|}  ->  {\n  |\n}
+        insertText(`\n${indent}  \n${indent}`, a, b, indent.length + 3);
+      } else {
+        insertText(`\n${indent}${extra}`, a, b);
+      }
+    } else if (CLOSERS.includes(e.key) && a === b && next === e.key) {
+      e.preventDefault();                                     // step over the closer
+      textarea.setSelectionRange(a + 1, a + 1);
+    } else if (e.key === "}" && a === b && /^\s+$/.test(before)) {
+      e.preventDefault();                                     // "}" on an empty line: dedent
+      insertText(`${indent.slice(0, -2)}}`, lineStart, a);
+    } else if (PAIRS[e.key]) {
+      const open = e.key, close = PAIRS[e.key];
+      const quote = open === close;
+      if (a !== b) {                                          // wrap the selection
+        e.preventDefault();
+        insertText(open + value.slice(a, b) + close, a, b, b - a + 1);
+        textarea.setSelectionRange(a + 1, b + 1);
+        return;
+      }
+      if (quote && next === open) {                           // step over a closing quote
+        e.preventDefault();
+        textarea.setSelectionRange(a + 1, a + 1);
+        return;
+      }
+      const inString = openQuote(before) !== null;
+      const inComment = !inString && before.includes("#");
+      const roomAfter = next === "" || /[\s)\]},;:]/.test(next);
+      // don't pair the ' in don't, but do pair the " in t"..." (a template string)
+      const quoteOk = !quote || !/[\w"'\\]/.test(prev) || /(^|\W)[tfrb]$/.test(before);
+      if (inString || inComment || !roomAfter || !quoteOk) return;  // type it normally
       e.preventDefault();
-      const a = textarea.selectionStart;
-      const lineStart = textarea.value.lastIndexOf("\n", a - 1) + 1;
-      const indent = textarea.value.slice(lineStart, a).match(/^\s*/)[0];
-      const extra = textarea.value[a - 1] === "{" ? "  " : "";
-      textarea.setRangeText("\n" + indent + extra, a, textarea.selectionEnd, "end");
-      sync();
+      insertText(open + close, a, b, 1);
+    } else if (e.key === "Backspace" && a === b && prev && PAIRS[prev] === next) {
+      e.preventDefault();                                     // delete an empty pair: (|)
+      insertText("", a - 1, a + 1, 0);
     }
   });
 
   // ---------------------------------------------------------------- console
   const consoleBody = h("div", { class: "console-body" });
   const consoleMeta = h("div", { class: "console-meta" }, "Ctrl+Enter to run");
+  const stdinBox = h("textarea", { class: "input mono stdin", rows: 2, spellcheck: false,
+    placeholder: "Input: answers for ? and input(), one per line",
+    "aria-label": "Input: answers for ? and input(), one per line" });
+  stdinBox.value = localStorage.getItem(STDIN_KEY) || "";
+  stdinBox.addEventListener("input", () => localStorage.setItem(STDIN_KEY, stdinBox.value));
   const tabsHost = h("div", { class: "tabs" });
   let mode = "output";
 
@@ -83,7 +145,16 @@ export async function mount(root) {
   const saveBtn = h("button", { class: "btn", onClick: save }, icon("save"), "Save");
   const exampleSel = h("select", { class: "select", style: { width: "auto" }, onChange: () => {
     const ex = examples.find((x) => x.id === exampleSel.value);
-    if (ex) { textarea.value = ex.source; currentName = null; sync(); run(); }
+    if (ex) {
+      textarea.value = ex.source;
+      currentName = null;
+      if (ex.stdin !== undefined) {   // an example that asks questions brings its answers
+        stdinBox.value = ex.stdin;
+        localStorage.setItem(STDIN_KEY, ex.stdin);
+      }
+      sync();
+      run();
+    }
     exampleSel.value = "";
   } }, h("option", { value: "" }, "Load example…"), examples.map((ex) => h("option", { value: ex.id }, ex.title)));
 
@@ -104,7 +175,7 @@ export async function mount(root) {
         editor),
       h("section", { class: "card flush console" },
         h("div", { style: { padding: "0 12px" } }, tabsHost),
-        consoleBody, consoleMeta)));
+        consoleBody, stdinBox, consoleMeta)));
 
   function setTabs() {
     fill(tabsHost, [["output", "Output"], ["tokens", "Tokens"], ["ast", "Syntax tree"]].map(([id, label]) =>
@@ -117,7 +188,7 @@ export async function mount(root) {
     setTabs();
     const id = stopPlayback();
     try {
-      const r = await api.post("/api/dsl/run", { source });
+      const r = await api.post("/api/dsl/run", { source, stdin: stdinBox.value });
       if (id !== playback) return;
       errorLine = r.error?.line ?? null;
       sync();
@@ -222,6 +293,23 @@ export async function mount(root) {
   return () => { playback += 1; };   // leaving the page ends any playback
 }
 
+// The quote character of a string still open at the end of `line`, or null.
+function openQuote(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === "#") {
+      return null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    }
+  }
+  return quote;
+}
+
 function fmtSeconds(ms) {
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
@@ -263,8 +351,12 @@ function builtinPanel(builtins) {
   return h("div", {}, search, list);
 }
 
-const CHEAT = `let x = 10          # variable
+const CHEAT = `x = 10              # variable
 x += 1              # update
+const LIMIT = 3     # can't be changed
+let y = 1           # only in this { block }
+print(t"x is {x}, half {x / 2:.1f}")
+age = ? "Age: " input_type = int
 fn add(a, b) {      # function
   return a + b
 }
@@ -272,8 +364,15 @@ let sq = fn(n) => n * n
 if x > 5 { } elif x { } else { }
 for i in range(3) { print(i) }
 while x > 0 { x -= 1 }
-let d = {k: 5}      # dict: d.k
-let l = [1, 2, 3]   # list: l[0]
+d = {k: 5}          # dict: d.k, d.keys()
+l = [1, 2, 3]       # list: l[0], l[-1], l[1:3]
+l.send(4)           # add at the end
+.insert(25, 0)      # same list: 25 at index 0
+---                 # ends the "." chain
+s = {1, 2, 3}       # set: + ! - <= <
+[n * n for n in l if n > 1]
+m(2 * 2) = row1: [1, 2] row2: [3, 4]
+m @ m               # matrix product; m.T, m.det()
 l |> map(sq)        # pipe = map(l, sq)
 -- delay time(2000)  # wait 2 s
 -- after time(5000) clr_scrn

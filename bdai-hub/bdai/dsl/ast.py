@@ -67,6 +67,44 @@ class DictLit(Node):
 
 
 @dataclass
+class SetLit(Node):
+    """{1, 2, 3} -- a set: no duplicates, no order.  ({} alone is an empty dict.)"""
+    items: list
+
+
+@dataclass
+class ListComp(Node):
+    """[expr for var in iterable if cond] -- build a list, as in Python."""
+    expr: Node
+    var: str
+    iterable: Node
+    cond: Node | None
+
+
+@dataclass
+class Template(Node):
+    """t"Hi {name}, you are {age:.1f}" -- text with values filled in.
+
+    parts holds plain strings and (expression, format_spec) pairs."""
+    parts: list
+
+
+@dataclass
+class Slice(Node):
+    """The a:b:c inside x[a:b:c].  Any of the three may be missing (None)."""
+    start: Node | None
+    stop: Node | None
+    step: Node | None
+
+
+@dataclass
+class Input(Node):
+    """? "Your age: " input_type = int -- ask the user for a value."""
+    prompt: Node | None
+    kind: str            # str, int, float, number or bool
+
+
+@dataclass
 class FnLit(Node):
     params: list
     body: list           # list of statements
@@ -81,7 +119,7 @@ class Unary(Node):
 
 @dataclass
 class Binary(Node):
-    op: str              # + - * / % ** == != < > <= >=
+    op: str              # + - * / % ** @ ! == != < > <= >= in
     left: Node
     right: Node
 
@@ -126,6 +164,27 @@ class Assign(Node):
 class Let(Node):
     name: str
     value: Node
+
+
+@dataclass
+class Const(Node):
+    """const NAME = value -- a variable that can never be given a new value."""
+    name: str
+    value: Node
+
+
+@dataclass
+class MatrixDecl(Node):
+    """m(2 * 3) = row1: [1, 2, 3] row2: [4, 5, 6]"""
+    name: str
+    rows: Node           # the expected number of rows ...
+    cols: Node           # ... and columns, checked when the line runs
+    data: list           # [ListLit, ...], one per row
+
+
+@dataclass
+class ChainEnd(Node):
+    """--- on its own line: the next line can't continue this one with '.'."""
 
 
 @dataclass

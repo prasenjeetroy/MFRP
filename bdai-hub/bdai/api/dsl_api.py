@@ -13,6 +13,7 @@ from ..web import HTTPError
 from .training import heavy_job
 
 MAX_SOURCE = 20_000
+MAX_STDIN = 20_000
 
 
 def _source(req) -> str:
@@ -30,8 +31,11 @@ def register(app, ctx):
     @app.post("/api/dsl/run", auth=True, summary="Run a BDAI Script program (sandboxed)")
     def run(req):
         source = _source(req)
+        stdin = req.json_object().get("stdin", "")       # answers for ? and input()
+        if not isinstance(stdin, str) or len(stdin) > MAX_STDIN:
+            raise HTTPError(400, f"'stdin' must be text of at most {MAX_STDIN:,} characters")
         with heavy_job():
-            result = Interpreter(max_seconds=ctx.dsl_timeout).run(source)
+            result = Interpreter(max_seconds=ctx.dsl_timeout).run(source, stdin)
         db.log(req.user["id"], "dsl",
                f"Ran script ({len(source.splitlines())} lines): "
                + ("ok" if result["ok"] else result["error"]["kind"]))

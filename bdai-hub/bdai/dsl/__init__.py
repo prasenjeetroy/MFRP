@@ -27,6 +27,40 @@ __all__ = ["Interpreter", "run", "parse", "tokenize", "DSLError", "DSLSyntaxErro
            "DSLRuntimeError", "DSLLimitError", "EXAMPLES"]
 
 
+PYTHON_STYLE = '''# Variables, t-strings, input, lists, sets, dicts and matrices.
+# The answers for ? come from the Input box under the output, one per line.
+const SCHOOL = "BDAI Academy"           # const: can never be changed
+age = ? "Your age: " input_type = int
+name = ? "Your name: "
+print(t"{name} is {age}, and {age + 1} next year at {SCHOOL}.")
+
+scores = [72, 95, 88]
+scores.send(64)                         # add at the end
+.insert(100, 0)                         # same list: 100 at index 0
+---
+print(t"scores {scores}, best {max(scores)}, top two {sorted(scores, null, true)[:2]}")
+print(t"average {mean(scores):.1f}")
+
+passed = set([s for s in scores if s >= 70])   # unique values, no order
+print("passed:", passed, "  70 in it?", 70 in passed)
+a = {1, 2, 3}
+b = {3, 4}
+print(a + b, a ! b, a - b, {1, 2} <= a)
+
+person = {name: name, age: age}
+person.update({city: "Delhi"})
+for key in person.keys() {
+  print(t"{key:>5}: {person[key]}")
+}
+
+grid(2 * 3) = row1: [1, 2, 3] row2: [4, 5, 6]
+print(grid)
+print("shape", grid.shape, "  transposed:")
+print(grid.T)
+print("grid @ grid.T =")
+print(grid @ grid.T)
+'''
+
 EXAMPLES = {
     "hello": {
         "title": "1. Hello, BDAI",
@@ -234,5 +268,10 @@ print("spread:", stats.spread([3, 9, 4]), "version", stats.version)
 use stats
 print([[1, 5], [2, 8]] |> map(spread))
 ''',
+    },
+    "python": {
+        "title": "12. Python-style data & input",
+        "stdin": "12\nBhavyam",
+        "source": PYTHON_STYLE,
     },
 }
