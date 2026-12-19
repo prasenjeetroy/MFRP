@@ -132,6 +132,23 @@ class Logical(Node):
 
 
 @dataclass
+class Conditional(Node):
+    """then if cond else other -- Python's one-line if."""
+    cond: Node
+    then: Node
+    other: Node
+
+
+@dataclass
+class Guard(Node):
+    """expr if ZeroDivisionError handler  /  expr *{{if Error print("...")}}*
+
+    clauses: [(error_name, Error(...) argument or None, handler), ...]"""
+    expr: Node
+    clauses: list
+
+
+@dataclass
 class Call(Node):
     callee: Node
     args: list

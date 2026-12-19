@@ -360,14 +360,21 @@ age = ? "Age: " input_type = int
 fn add(a, b) {      # function
   return a + b
 }
-let sq = fn(n) => n * n
+define hi(name) {   # same as fn
+  return t"Hi, {name}"
+}
+sq = n ==> n * n    # short function
+op = (a, b) ==> a + b
+big = "yes" if x > 5 else "no"
+print(1 / x) if ZeroDivisionError print(err)
+r = 1 / x *{{if Error print("oops")}}*
 if x > 5 { } elif x { } else { }
 for i in range(3) { print(i) }
 while x > 0 { x -= 1 }
 d = {k: 5}          # dict: d.k, d.keys()
 l = [1, 2, 3]       # list: l[0], l[-1], l[1:3]
 l.send(4)           # add at the end
-.insert(25, 0)      # same list: 25 at index 0
+.insert(0, 25)      # same list: 25 at index 0
 ---                 # ends the "." chain
 s = {1, 2, 3}       # set: + ! - <= <
 [n * n for n in l if n > 1]

@@ -13,8 +13,8 @@ Grammar (EBNF-ish, lowest precedence first):
                 | "clr_scrn" | "---" | expression
     let        := "let" IDENT "=" expression
     const      := "const" IDENT "=" expression
+    fn_decl    := ("fn" | "define") IDENT "(" params? ")" block
     matrix     := IDENT "(" expr "*" expr ")" "=" ( "row1" ":" list ) ( "rowN" ":" list )*
-    fn_decl    := "fn" IDENT "(" params? ")" block
     if         := "if" expr block ("elif" expr block)* ("else" block)?
     while      := "while" expr block
     for        := "for" IDENT "in" expr block
@@ -26,12 +26,16 @@ Grammar (EBNF-ish, lowest precedence first):
     module     := "module" IDENT ":" "start" statement* "end"
     use        := "use" IDENT
 
-`group`, `module`, `use`, `start`, `end`, `after`, `delay`, `time`, `const`,
+`group`, `module`, `use`, `start`, `end`, `after`, `delay`, `time`, `const`, `define`,
 `input_type`, `row1`, `row2`, ... and `clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
 positions, so older scripts that use them as variable names still work.
 
     expression := assignment
-    assignment := pipe (("=" | "+=" | "-=" | "*=" | "/=") assignment)?
+    assignment := conditional (("=" | "+=" | "-=" | "*=" | "/=") assignment)?
+    conditional:= pipe guard* ( "if" or "else" conditional | ("if" catch)+ )?
+                                  a if c else b       a / b if ZeroDivisionError print("...")
+    guard      := "*{{" ("if" catch)+ "}}*"     a / b *{{if ZeroDivisionError print("...")}}*
+    catch      := ERROR_NAME ("(" expr ")")? pipe        Error(x) only: a custom check
     pipe       := or ("|>" or)*             a |> f(b)   ==>   f(a, b)
     or         := and ("or" and)*
     and        := not ("and" not)*
@@ -44,7 +48,8 @@ positions, so older scripts that use them as variable names still work.
     postfix    := primary ( "(" args ")" | "[" index "]" | "." IDENT )*
     index      := expr | expr? ":" expr? (":" expr?)?       a slice, as in Python
     primary    := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | IDENT
-                | "(" expr ")" | list | list_comp | dict | set | fn_literal | input
+                | "(" expr ")" | list | list_comp | dict | set | fn_literal | input | arrow
+    arrow      := ( "(" params? ")" | IDENT ) ("==>" | "=>") conditional
     list_comp  := "[" expr "for" IDENT "in" expr ("if" expr)? "]"
     set        := "{" expr ("," expr)* "}"          ({} alone is an empty dict)
     input      := "?" sum? ("input_type" "=" IDENT)?
@@ -54,7 +59,7 @@ positions, so older scripts that use them as variable names still work.
 from __future__ import annotations
 
 from . import ast as A
-from .errors import DSLSyntaxError
+from .errors import ERROR_TYPES, DSLSyntaxError
 from .lexer import Token, tokenize
 
 COMPARISON_OPS = ("==", "!=", "<", ">", "<=", ">=")
@@ -160,6 +165,9 @@ class Parser:
                 return self.node(A.Const, t, name, self.expression())
             if nxt.type == "OP" and nxt.value == "(" and self.looks_like_matrix():
                 return self.matrix_stmt()
+            if t.value == "define" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == "(":
+                return self.fn_stmt()           # define name(...) { } is fn name(...) { }
             if t.value == "group" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == "{":
                 return self.group_stmt()
@@ -235,7 +243,8 @@ class Parser:
             if self.check("EOF"):
                 self.error(f"Group '{name}' is missing its closing '}}'", t)
             member = self.tok
-            if self.check_kw("fn") and self.peek_tok().type == "IDENT":
+            if (self.check_kw("fn") or self.check("IDENT", "define")) \
+                    and self.peek_tok().type == "IDENT":
                 method = self.fn_stmt()
                 member_name = method.name
                 methods.append(method)
@@ -347,8 +356,8 @@ class Parser:
         return params
 
     def fn_stmt(self):
-        t = self.advance()
-        name = self.expect_ident(" after 'fn'")
+        t = self.advance()                       # "fn" or "define"
+        name = self.expect_ident(f" after '{t.value}'")
         params = self.params()
         return self.node(A.FnDecl, t, name, params, self.block(f"function '{name}'"))
 
@@ -397,7 +406,7 @@ class Parser:
         return self.assignment()
 
     def assignment(self):
-        left = self.pipe()
+        left = self.conditional()
         if self.check_op(*ASSIGN_OPS):
             t = self.advance()
             if not isinstance(left, (A.Name, A.Index, A.Member)):
@@ -405,6 +414,71 @@ class Parser:
             value = self.assignment()
             return self.node(A.Assign, t, left, t.value, value)
         return left
+
+    def conditional(self):
+        expr = self.pipe()
+        while self.check_op("*{{"):              # a / b *{{if ZeroDivisionError ...}}*
+            t = self.advance()
+            clauses = self.catch_clauses()
+            if not clauses:
+                self.error("Inside *{{ }}* write which error to catch, e.g. "
+                           "*{{if ZeroDivisionError print(\"Can't divide by zero\")}}*")
+            self.expect_op("}}*", " to close the error handler")
+            expr = self.node(A.Guard, t, expr, clauses)
+        if not self.check_kw("if"):
+            return expr
+        t = self.tok
+        clauses = self.catch_clauses()           # x if ZeroDivisionError print("...")
+        if clauses:
+            return self.node(A.Guard, t, expr, clauses)
+        self.advance()                           # x if cond else y
+        cond = self.logic_or()
+        if not self.check_kw("else"):
+            self.error("Expected 'else': a one-line if is: value if condition else other_value")
+        self.advance()
+        return self.node(A.Conditional, t, cond, expr, self.conditional())
+
+    def catch_clauses(self) -> list:
+        """("if" ERROR_NAME ("(" expr ")")? handler)* -- only clauses naming an error type."""
+        clauses = []
+        while self.check_kw("if") and self.peek_tok().type == "IDENT" \
+                and self.peek_tok().value in ERROR_TYPES:
+            self.advance()
+            t = self.advance()
+            arg = None
+            if self.check_op("("):
+                if t.value != "Error":
+                    self.error(f"Only Error(...) takes a value; write {t.value} on its own")
+                self.advance()
+                arg = self.expression()
+                self.expect_op(")", " to close Error(...)")
+            if self.at_end_of_statement() or self.check_op("}}*", "if"):
+                self.error(f"Say what to do when {t.value} happens, e.g. "
+                           f"if {t.value} print(\"Something went wrong\")")
+            clauses.append((t.value, arg, self.pipe()))
+        return clauses
+
+    def arrow_after_parens(self) -> bool:
+        """Is this ( ... ) the parameters of  (a, b) ==> a + b ?"""
+        depth, j = 0, self.i
+        while j < len(self.tokens):
+            t = self.tokens[j]
+            if t.type == "EOF":
+                return False
+            if t.type == "OP" and t.value in "([{":
+                depth += 1
+            elif t.type == "OP" and t.value in ")]}":
+                depth -= 1
+                if depth == 0:
+                    nxt = self.tokens[j + 1]
+                    return nxt.type == "OP" and nxt.value in ("==>", "=>")
+            j += 1
+        return False
+
+    def arrow(self, params, t):
+        self.advance()                           # "==>" or "=>"
+        body = self.conditional()
+        return self.node(A.FnLit, t, params, [A.Return(body, line=t.line, col=t.col)])
 
     def pipe(self):
         left = self.logic_or()
@@ -529,6 +603,8 @@ class Parser:
             self.error("Write 'not x' for 'not'. '!' goes between two sets: a ! b is what they share")
         if t.type == "IDENT":
             self.advance()
+            if self.check_op("==>"):             # x ==> x * 2
+                return self.arrow([t.value], t)
             return self.node(A.Name, t, t.value)
         if t.type == "KEYWORD":
             if t.value in ("true", "false"):
@@ -539,6 +615,8 @@ class Parser:
                 return self.node(A.Null, t)
             if t.value == "fn":
                 return self.fn_literal()
+        if self.check_op("(") and self.arrow_after_parens():
+            return self.arrow(self.params(), t)    # (a, b) ==> a + b
         if self.check_op("("):
             self.advance()
             expr = self.expression()

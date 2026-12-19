@@ -232,7 +232,7 @@ print(t"{variable} and {var * 2}, two decimals: {3.14159:.2f}")
 my_list = [1, 2, 3, 4, 5, true, false, 6.5, "Hello", "Hi", "BDAIScript", 97, "Coding is fun!!!"]
 my_list.send("Ho-ho-ho!")   # adds "Ho-ho-ho!" at the end
 my_list.delete("Hi")        # removes the first "Hi"
-.insert(25, 3)              # a line starting with "." works on the same list: 25 goes to index 3
+.insert(3, 25)              # a line starting with "." works on the same list: 25 goes to index 3
 ---                         # ends that: the next "." line can't continue it
 print(my_list[3], my_list[-1], my_list[1:4])
 
@@ -256,6 +256,7 @@ print(t"You entered {my_input}")
 |---|---|
 | `x = value` | Changes `x`, or makes it if it doesn't exist yet (like Python). A variable made inside an `if`/`for`/`while` block is still there after it. `let x = value` still makes one that lives only in its block |
 | `const NAME = value` | A variable that can never be given a new value: `NAME = 1`, `NAME += 1` and `let NAME` are errors |
+| `"say \"hi\""` | A backslash escapes the next character, as in Python: `print("\"")` prints `"`. Also `\'`, `\\` (one backslash), `\n` (new line) and `\t` (tab), in `t""` strings too |
 | `t"text {expr}"` | A template string. `{x:.2f}`, `{x:>8}` and the other Python format specs work; `{{` and `}}` are plain braces |
 | `[a, b, c]` | A list. `l[0]`, `l[-1]`, `l[1:3]`, `l[::-1]`, `x in l`, `len(l)`, `[expr for x in l if cond]` |
 | `{a, b, c}` | A set: each value once, in the order first added. `+` union, `!` what both share, `-` difference, `<=` subset, `<` proper subset (and `>=`, `>`). `{}` is an empty dict; `set()` is an empty set |
@@ -264,12 +265,51 @@ print(t"You entered {my_input}")
 | `? "prompt" input_type = int` | Asks for a value. `input_type` can be `str` (the default), `int`, `float`, `number` or `bool` (yes/no). `input("prompt")` is the same as `? "prompt"` |
 | `.method(...)` at the start of a line | Carries on from the line above. `send`, `delete`, `insert`, `sort`, `reverse`, `extend` and `clear` give back the same list (sets: `send`, `delete`), so the next line works on it. `---` on its own line ends the chain |
 
-**List methods:** `send(x)` (or `append`), `delete(x)` (or `remove`), `insert(x, index)`, `pop(index?)`, `index(x)`, `count(x)`, `sort(key_fn?, descending?)`, `reverse()`, `extend(other)`, `copy()`, `clear()`. Note that `insert` takes the value first, then the index.
+**List methods:** `send(x)` (or `append`), `delete(x)` (or `remove`), `insert(index, x)`, `pop(index?)`, `index(x)`, `count(x)`, `sort(key_fn?, descending?)`, `reverse()`, `extend(other)`, `copy()`, `clear()`. As in Python, `insert` takes the index first, then the value.
 **Text methods:** `upper`, `lower`, `title`, `capitalize`, `swapcase`, `strip`, `lstrip`, `rstrip`, `split`, `join`, `replace`, `startswith`, `endswith`, `find`, `count`, `zfill`, `center`, `ljust`, `rjust`, `isdigit`, `isalpha`, `isalnum`, `isspace`, `islower`, `isupper`.
 **Set methods:** `send(x)` (or `add`), `delete(x)` (or `remove`), `discard(x)`, `union`, `intersection`, `difference`, `issubset`, `issuperset`, `copy`, `clear`. A set has no order, so it has no `insert` and no `[index]`.
 **Python-style built-ins:** `input`, `int`, `float`, `str`, `bool`, `list`, `set`, `dict`, `matrix`, `identity`, `zeros`, `sorted`, `reversed`, `any`, `all`, `chr`, `ord`, `divmod`, `bin`, `oct`, `hex`, `isinstance`, plus the older `len`, `range`, `sum`, `min`, `max`, `abs`, `round`, `zip`, `enumerate`, `map`, `filter`. `help()` lists them all, and `help(x.method)` explains one.
 
 In DSL Studio, the answers for `?` and `input()` go in the **Input** box under the output, one per line, because the script runs on the server and can't stop to wait for you. In a terminal (`python3 -m bdai.dsl`), it asks for real. The editor closes brackets and quotes for you, and Enter keeps the indentation (one level more after `{`, `(`, `[` or `start`).
+
+### Functions, one-line if and catching errors
+
+```bdai
+# Defining functions (define is the same as fn)
+define function(param1, param2) {
+    return t"{param1}, {param2}"
+}
+function("Hello", "UFGHSJ-JHDJDJJ")
+
+# Short anonymous functions: (params) ==> expression
+operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
+*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
+*{{if Error print("Invalid operation")}}* if op == "^" else None
+
+# Error handling
+num1 = ? "Enter a number: " input_type = float
+num2 = ? "Enter another number: " input_type = float
+print(num1 / num2) if ZeroDivisionError print("Can't divide by zero")
+
+# Custom errors
+a = "Hello"
+b = ", Hi"
+print(t"{a}, {b}") if Error("Hello, , Hi") print("Double commas")
+```
+
+| Write | What it does |
+|---|---|
+| `define name(a, b) { ... }` | Makes a function, the same as `fn`. Works inside a `group` too |
+| `(a, b) ==> expr`, `n ==> expr`, `() ==> expr` | A short function that gives back `expr` (`=>` also works after the brackets) |
+| `x if condition else y` | A one-line if, as in Python. Chain them: `a if c1 else b if c2 else c` |
+| `expr if ZeroDivisionError handler` | Runs `expr`; if it fails with that error, runs `handler` instead, and the handler's value is the result. Add more clauses: `expr if IndexError h1 if KeyError h2` |
+| `expr *{{if ErrorType handler}}*` | The same, written inside an expression, e.g. on one branch of a one-line if. A line that starts with `*{{` carries on the line above |
+| `if Error handler` | `Error` catches any error |
+| `if Error(condition) handler` | If the condition is true, the handler runs **instead of** the expression |
+| `if Error(value) handler` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
+| `err` | Inside a handler: the error's message, e.g. `print(t"Oops: {err}")` |
+
+**Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError` (index out of range), `KeyError` (missing dict key), `NameError` (unknown variable), `AttributeError` (unknown method or field), `ValueError` (e.g. `int("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer left for `?`), `AssertionError`, and `Error` for all of them. An error that isn't caught shows its type, e.g. `ZeroDivisionError: line 3, col 12: Division by zero`. The sandbox's limits (too many steps, too deep, too much output) can't be caught. `None`, `True` and `False` work as `null`, `true` and `false`.
 
 ## Project layout
 
@@ -296,7 +336,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 176 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups, modules, const, t-strings, input, sets, matrices and methods) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 196 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 

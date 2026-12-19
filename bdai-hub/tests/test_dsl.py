@@ -449,7 +449,7 @@ class InputTests(unittest.TestCase):
 
 class ListMethodTests(unittest.TestCase):
     def test_send_delete_insert(self):
-        self.assertEqual(output('l = [1, "Hi", 2]\nl.send("Ho")\nl.delete("Hi")\nl.insert(25, 1)\nprint(l)'),
+        self.assertEqual(output('l = [1, "Hi", 2]\nl.send("Ho")\nl.delete("Hi")\nl.insert(1, 25)\nprint(l)'),
                          ['[1, 25, 2, "Ho"]'])
 
     def test_a_dot_line_carries_on_and_three_dashes_end_it(self):
@@ -566,7 +566,7 @@ my_list = [1, 2, 3, 4, 5, true, false, 6.5, "Hello", "Hi", "BDAIScript", 97, "Co
 my_set = {1, 2, 3, 4, 5, 6}
 my_list.send("Ho-ho-ho!") # adds value "Ho-ho-ho" at the end
 my_list.delete("Hi") # Removes "Hi"
-.insert(25, 3)
+.insert(3, 25)
 ---
 my_matrix(3 * 3) = row1: [1, 2, 3] row2: [4, 5, 6] row3: [7, 8, 9]
 my_input = ? "Enter a number: " input_type = int
@@ -577,6 +577,107 @@ print(my_list[3], my_list[-1], len(my_set), my_matrix[2][0])
         self.assertTrue(r["ok"], r["error"])
         self.assertEqual([o["text"] for o in r["output"]],
                          ["Enter a number: 42", "You entered 42", "25 Ho-ho-ho! 6 7"])
+
+
+class FunctionTests(unittest.TestCase):
+    def test_define_is_a_function(self):
+        src = 'define function(param1, param2) {\n  return t"{param1}, {param2}"\n}\nprint(function("Hello", "UFGHSJ-JHDJDJJ"))'
+        self.assertEqual(output(src), ["Hello, UFGHSJ-JHDJDJJ"])
+
+    def test_define_inside_a_group(self):
+        src = 'group Box {\n  let n = 2\n  define twice() { return self.n * 2 }\n}\nprint(Box().twice())'
+        self.assertEqual(output(src), ["4"])
+
+    def test_short_functions(self):
+        self.assertEqual(output("sq = n ==> n * n\nadd = (a, b) ==> a + b\nprint(sq(4), add(2, 3))"), ["16 5"])
+        self.assertEqual(output("none = () ==> 7\nprint(none(), [1, 2] |> map(x ==> x + 1))"), ["7 [2, 3]"])
+
+    def test_one_line_if(self):
+        self.assertEqual(output('x = 7\nprint("big" if x > 5 else "small")'), ["big"])
+        self.assertEqual(output('print("a" if false else "b" if false else "c")'), ["c"])
+
+    def test_one_line_if_needs_else(self):
+        self.assertIn("Expected 'else'", error_of("x = 1 if true")["message"])
+
+    def test_python_constants(self):
+        self.assertEqual(output("print(None == null, True, False)"), ["true true false"])
+
+    def test_the_operate_example(self):
+        src = ('operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b\n'
+               '*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b '
+               '*{{if Error print("Invalid operation")}}* if op == "^" else None\n'
+               'print(operate(2, 3, "+"), operate(2, 3, "-"), operate(2, 3, "*"), operate(6, 3, "/"), operate(2, 3, "^"))\n'
+               'operate(1, 0, "/")\noperate(0, -1, "^")\nprint(operate(1, 2, "?"))')
+        self.assertEqual(output(src), ["5 -1 6 2 8", "Cannot divide by zero", "Invalid operation", "null"])
+
+
+class EscapeTests(unittest.TestCase):
+    def test_backslash_escapes(self):
+        self.assertEqual(output(r'print("\"")'), ['"'])
+        self.assertEqual(output(r"print('it\'s', " + r'"a\\b")'), ["it's a\\b"])
+        self.assertEqual(output(r'print("x\ty\nz")'), ["x\ty\nz"])
+        self.assertEqual(output('name = "Bo"\n' + r'print(t"\"{name}\" said \\hi\\")'), ['"Bo" said \\hi\\'])
+
+
+class ErrorHandlingTests(unittest.TestCase):
+    def test_catch_zero_division_from_input(self):
+        src = ('num1 = ? "Enter a number" input_type = float\nnum2 = ? "Enter another number" input_type = float\n'
+               'print(num1 / num2) if ZeroDivisionError print("Can\'t divide by zero")')
+        r = run_with(src, "5\n0")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual(r["output"][-1]["text"], "Can't divide by zero")
+        r = run_with(src, "5\n2")
+        self.assertEqual(r["output"][-1]["text"], "2.5")
+
+    def test_only_the_named_error_is_caught(self):
+        self.assertEqual(error_of('[1][5] if ZeroDivisionError print("no")')["kind"], "IndexError")
+        self.assertEqual(output('[1][5] if ZeroDivisionError print("z") if IndexError print("i")'), ["i"])
+
+    def test_error_catches_everything_and_err_holds_the_message(self):
+        self.assertEqual(output('d = {a: 1}\nd["b"] if Error print(t"caught: {err}")'),
+                         ["caught: " + error_of('d = {a: 1}\nd["b"]')["message"]])
+        self.assertEqual(output("missing if NameError print(err)"), ["Undefined variable 'missing'."])
+
+    def test_value_comes_from_the_handler(self):
+        self.assertEqual(output('x = 1 / 0 if ZeroDivisionError 0\nprint(x)'), ["0"])
+
+    def test_inline_guard_and_continuation_line(self):
+        self.assertEqual(output('r = 1 / 0 *{{if Error print("oops")}}*\nprint(r)'), ["oops", "null"])
+        src = 'define g(x) {\n  return 10 / x\n  *{{if ZeroDivisionError print("zero")}}*\n}\nprint(g(0), g(5))'
+        self.assertEqual(output(src), ["zero", "null 2"])
+
+    def test_error_with_a_condition(self):
+        src = 'a = 0\nb = -1\nr = a ** b *{{if Error(a == 0 and b < 0) print("Invalid operation")}}*'
+        self.assertEqual(output(src), ["Invalid operation"])
+        self.assertEqual(output("x = 5 if Error(false) print(\"no\")\nprint(x)"), ["5"])
+
+    def test_custom_error_matches_printed_text(self):
+        src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}{b}") if Error("Hello, Hi") print("Matched")\nprint("after")'
+        self.assertEqual(output(src), ["Matched", "after"])
+        # The request's own example prints "Hello, , Hi", so "Hello,, Hi" doesn't match:
+        src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}, {b}") if Error("Hello,, Hi") print("Double commas")'
+        self.assertEqual(output(src), ["Hello, , Hi"])
+
+    def test_custom_error_matches_a_value(self):
+        self.assertEqual(output('x = 2 + 2 if Error(4) print("four")'), ["four"])
+        self.assertEqual(output('x = 2 + 3 if Error(4) print("four")\nprint(x)'), ["5"])
+
+    def test_limits_cannot_be_caught(self):
+        self.assertEqual(error_of('define f(n) { return f(n + 1) }\nf(0) if Error print("caught")')["kind"],
+                         "LimitError")
+
+    def test_uncaught_errors_show_their_type(self):
+        err = error_of("print(1 / 0)")
+        self.assertEqual(err["kind"], "ZeroDivisionError")
+        self.assertTrue(err["pretty"].startswith("ZeroDivisionError: line 1"))
+        self.assertEqual(error_of("0 ** -1")["kind"], "ZeroDivisionError")
+        self.assertEqual(error_of("(-8) ** 0.5")["kind"], "ValueError")
+
+    def test_only_error_takes_a_value(self):
+        self.assertIn("Error", error_of('1 if ValueError("x") print(1)')["message"])
+
+    def test_handler_is_required(self):
+        error_of("1 / 0 if ZeroDivisionError")
 
 
 if __name__ == "__main__":

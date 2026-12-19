@@ -27,6 +27,37 @@ __all__ = ["Interpreter", "run", "parse", "tokenize", "DSLError", "DSLSyntaxErro
            "DSLRuntimeError", "DSLLimitError", "EXAMPLES"]
 
 
+FUNCTIONS = '''# Functions, one-line if, and catching errors.
+
+define greet(param1, param2) {     # define is the same as fn
+  return t"{param1}, {param2}"
+}
+print(greet("Hello", "UFGHSJ-JHDJDJJ"))
+
+# Short functions: (params) ==> one expression
+square = n ==> n * n
+operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
+*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
+*{{if Error print("Invalid operation")}}* if op == "^" else None
+print(square(9), operate(2, 3, "+"), operate(2, 3, "^"), operate(7, 2, "/"))
+operate(1, 0, "/")                 # prints the message, gives None
+operate(0, -1, "^")                # 0 to a negative power: Invalid operation
+
+# Catch an error: expression if ErrorType handler
+num1 = ? "Enter a number: " input_type = float
+num2 = ? "Enter another number: " input_type = float
+print(num1 / num2) if ZeroDivisionError print("Can't divide by zero")
+scores = [90, 75]
+print(scores[5]) if IndexError print(t"No such score ({err})")
+
+# Custom errors: Error(text) is "caught" when that text would be printed
+a = "Hello"
+b = ", Hi"
+print(t"{a}{b}") if Error("Hello, Hi") print("Matched the text, so it wasn't printed")
+age = -3
+print(t"Age {age}") if Error(age < 0) print("An age can't be negative")
+'''
+
 PYTHON_STYLE = '''# Variables, t-strings, input, lists, sets, dicts and matrices.
 # The answers for ? come from the Input box under the output, one per line.
 const SCHOOL = "BDAI Academy"           # const: can never be changed
@@ -36,7 +67,7 @@ print(t"{name} is {age}, and {age + 1} next year at {SCHOOL}.")
 
 scores = [72, 95, 88]
 scores.send(64)                         # add at the end
-.insert(100, 0)                         # same list: 100 at index 0
+.insert(0, 100)                         # same list: 100 at index 0
 ---
 print(t"scores {scores}, best {max(scores)}, top two {sorted(scores, null, true)[:2]}")
 print(t"average {mean(scores):.1f}")
@@ -273,5 +304,10 @@ print([[1, 5], [2, 8]] |> map(spread))
         "title": "12. Python-style data & input",
         "stdin": "12\nBhavyam",
         "source": PYTHON_STYLE,
+    },
+    "functions": {
+        "title": "13. Functions & errors",
+        "stdin": "10\n0",
+        "source": FUNCTIONS,
     },
 }

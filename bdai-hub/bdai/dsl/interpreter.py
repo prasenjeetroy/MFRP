@@ -21,6 +21,12 @@ Key ideas you'll meet here:
     wait for a person either, so the answers are sent with the script (the
     Input box in DSL Studio) and used in order.  In a terminal, `on_input`
     asks for real.
+  * CATCHING ERRORS: `a / b if ZeroDivisionError print("...")` runs the
+    handler instead of stopping the script.  Errors carry Python's type
+    names (DSLRuntimeError.error_type).  Limit errors can't be caught.
+    `Error(x)` is a check of your own: true/false is a condition tested
+    first; any other value is compared with the result (for print(...),
+    with the text it is about to print).
   * ASSIGNMENT DECLARES: `x = 5` changes x if it exists, and otherwise makes
     a new variable, like Python.  A new variable made inside an if/while/for
     block belongs to the function (or script) around it, so it is still
@@ -158,6 +164,14 @@ class Builtin:
 
     def __repr__(self):
         return f"<builtin {self.name}>"
+
+
+class CustomMatch(Exception):
+    """print(...) produced the text an Error("...") check is looking for."""
+
+    def __init__(self, owner, value):
+        self.owner = owner
+        self.value = value
 
 
 class ReturnSignal(Exception):
@@ -307,6 +321,7 @@ class Interpreter:
         self.waited_ms = 0.0                # total of every -- delay / -- after
         self.input_lines: list[str] = []    # answers for ? and input(), in order
         self.on_input: Callable[[str], str] | None = None   # set by the terminal runner
+        self.print_checks: list[list] = []  # Error("text") checks watching print()
         self._deadline = 0.0
         from .builtins import install       # local import avoids a cycle
         install(self)
@@ -352,6 +367,10 @@ class Interpreter:
         self.output.append(item)
 
     def print(self, text: str):
+        for check in self.print_checks:     # Error("...") checks: stop before printing
+            for value in check:
+                if not isinstance(value, bool) and to_str(value) == text:
+                    raise CustomMatch(check, value)
         self.emit({"type": "text", "text": text})
 
     def define_builtin(self, name, fn, doc="", min_args=0, max_args=None, category="core"):
@@ -367,8 +386,8 @@ class Interpreter:
             raise DSLLimitError(f"Time limit exceeded ({self.max_seconds}s)",
                                 node.line, node.col)
 
-    def error(self, node, message):
-        raise DSLRuntimeError(message, node.line, node.col)
+    def error(self, node, message, error_type=None):
+        raise DSLRuntimeError(message, node.line, node.col, error_type)
 
     # -- statements ---------------------------------------------------------
     def execute(self, node, env):
@@ -704,7 +723,13 @@ class Interpreter:
             elif op == "**" and is_num:
                 if abs(b) > 1000 and abs(a) > 1:
                     self.error(node, "Exponent too large")
-                return a ** b
+                if a == 0 and b < 0:
+                    self.error(node, "0 can't be raised to a negative power", "ZeroDivisionError")
+                result = a ** b
+                if isinstance(result, complex):
+                    self.error(node, f"{format_number(a)} ** {format_number(b)} has no real answer",
+                                     "ValueError")
+                return result
             elif op == "==":
                 return a == b
             elif op == "!=":
@@ -847,6 +872,55 @@ class Interpreter:
                 self.error(node, f"Cannot set field on a {type_name(obj)}")
         return value
 
+    def eval_Conditional(self, node, env):
+        return self.eval(node.then if truthy(self.eval(node.cond, env)) else node.other, env)
+
+    def eval_Guard(self, node, env):
+        # Error(x) checks are worked out first.  true/false is a condition:
+        # if it is true the expression doesn't run at all.
+        watched = []
+        for name, arg, handler in node.clauses:
+            if arg is None:
+                continue
+            value = self.eval(arg, env)
+            if isinstance(value, bool):
+                if value:
+                    return self.handle(handler, "Error(...) condition was true", env)
+            else:
+                watched.append((value, handler))
+        check = [value for value, _ in watched]
+        self.print_checks.append(check)
+        caught = None                               # (handler, message) to run
+        try:
+            result = self.eval(node.expr, env)
+        except CustomMatch as match:
+            if match.owner is not check:
+                raise
+            handler = next(h for v, h in watched if v is match.value)
+            caught = (handler, f"It was about to print {to_str(match.value, True)}")
+        except DSLLimitError:
+            raise                                   # the sandbox's limits can't be caught
+        except DSLRuntimeError as exc:
+            handler = next((h for name, arg, h in node.clauses
+                            if arg is None and name in ("Error", exc.error_type)), None)
+            if handler is None:
+                raise
+            caught = (handler, exc.message)
+        finally:
+            self.print_checks.pop()                 # before the handler runs: it may print
+        if caught:
+            return self.handle(*caught, env)
+        for value, handler in watched:              # Error(value): the result is value
+            if same_value(result, value):
+                return self.handle(handler, f"The result was {to_str(value, True)}", env)
+        return result
+
+    def handle(self, handler, message, env):
+        """Run an error handler.  Inside it, `err` is the error message."""
+        scope = Environment(env, block=True)
+        scope.define("err", message)
+        return self.eval(handler, scope)
+
     def assign_name(self, node, env, name, value):
         """x = value: change x where it lives, or make a new variable."""
         scope = env.lookup(name)
@@ -901,6 +975,16 @@ class Interpreter:
         if isinstance(callee, Group):
             return self.instantiate(callee, args, node)
         self.error(node, f"{type_name(callee)} is not callable")
+
+
+def same_value(a, b) -> bool:
+    """== without Python's true == 1."""
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    try:
+        return a == b
+    except Exception:                               # noqa: BLE001
+        return False
 
 
 def convert_input(answer: str, kind: str, fail):

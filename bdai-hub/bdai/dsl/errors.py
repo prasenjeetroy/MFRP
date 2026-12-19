@@ -50,18 +50,64 @@ class DSLSyntaxError(DSLError):
     kind = "SyntaxError"
 
 
+# The error types a script can catch:   x / y if ZeroDivisionError print("...")
+# They have Python's names, so what you learn here carries over.  `Error`
+# catches every one of them.
+ERROR_TYPES = ("Error", "ZeroDivisionError", "ValueError", "TypeError", "IndexError",
+               "KeyError", "NameError", "AttributeError", "EOFError", "AssertionError")
+
+# Which type a message belongs to, checked in order.
+_ERROR_RULES = [
+    ("ZeroDivisionError", ("by zero", "to a negative power")),
+    ("IndexError", ("out of range",)),
+    ("KeyError", ("not found", "has no key")),
+    ("NameError", ("Undefined variable", "Undefined module")),
+    ("AttributeError", ("has no method", "has no field")),
+    ("EOFError", ("no answer is left", "No more input")),
+    ("AssertionError", ("Assertion failed",)),
+    ("ValueError", ("Expected a whole number", "Expected a number", "Expected yes or no",
+                    "Cannot convert", "is not in the list", "is not in the set",
+                    "can't be negative", "has no real answer", "Math error", "is undefined for")),
+    ("TypeError", ("Unsupported operation", "is not callable", "arguments, got", "must be a",
+                   "Cannot negate", "Cannot index", "Cannot loop", "Cannot slice", "needs a",
+                   "Can't use", "Can't multiply")),
+]
+
+
+def classify(message: str) -> str:
+    for name, parts in _ERROR_RULES:
+        if any(part in message for part in parts):
+            return name
+    return "Error"
+
+
 class DSLRuntimeError(DSLError):
+    """An error while running.  `error_type` is its catchable name, such as
+    ZeroDivisionError; it is also shown as the error's kind."""
+
     kind = "RuntimeError"
+
+    def __init__(self, message: str, line: int | None = None, col: int | None = None,
+                 error_type: str | None = None):
+        super().__init__(message, line, col)
+        self.error_type = error_type or classify(message)
+        if self.error_type != "Error":
+            self.kind = self.error_type
 
 
 class DSLLimitError(DSLRuntimeError):
     """Raised when a script exceeds its time / step / output budget.
 
     Scripts run ON THE SERVER, so an infinite loop must never be able to
-    freeze it.  This is called *sandboxing*.
+    freeze it.  This is called *sandboxing*.  It can't be caught by a
+    script's error handling, so a script can't escape its limits.
     """
 
     kind = "LimitError"
+
+    def __init__(self, message: str, line: int | None = None, col: int | None = None):
+        super().__init__(message, line, col, error_type="LimitError")
+        self.kind = "LimitError"
 
 
 def suggest(name: str, candidates) -> str:

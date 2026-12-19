@@ -46,6 +46,8 @@ def install(interp):
         interp.define_builtin(name, fn, doc, lo, hi, cat)
     interp.globals.define("pi", math.pi)
     interp.globals.define("e", math.e)
+    for name, value in (("None", None), ("True", True), ("False", False)):
+        interp.globals.define(name, value)     # Python's spellings of null, true, false
     interp._rng = random.Random(42)
 
 

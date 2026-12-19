@@ -7,7 +7,7 @@ value, and gives every kind its methods:
 
     my_list.send("Ho-ho-ho!")          add to the end
     my_list.delete("Hi")               remove the first "Hi"
-    my_list.insert(25, 3)              put 25 at index 3
+    my_list.insert(3, 25)              put 25 at index 3 (index first, as in Python)
     "hello".upper()                    text methods, as in Python
     {1, 2, 3} + {3, 4}                 a SET: no duplicates, no order
     m(2 * 2) = row1: [1, 2] row2: [3, 4]   a MATRIX: rows of numbers
@@ -20,7 +20,7 @@ Methods that change a list or set give the same list or set back, so a line
 starting with `.` can carry on working on it:
 
     my_list.send(4)
-    .insert(25, 3)          # the same list: [... 4] with 25 at index 3
+    .insert(3, 25)          # the same list: [... 4] with 25 at index 3
 """
 
 from __future__ import annotations
@@ -329,10 +329,10 @@ def _l_delete(interp, lst, args, node):
     return lst
 
 
-@_method(LIST_METHODS, "insert", 2, doc="list.insert(x, index) -- put x at that index "
-                                        "(0 is the first place); gives the list back.")
+@_method(LIST_METHODS, "insert", 2, doc="list.insert(index, x) -- put x at that index "
+                                        "(0 is the first place), as in Python; gives the list back.")
 def _l_insert(interp, lst, args, node):
-    lst.insert(_int(args[1], "The index"), args[0])
+    lst.insert(_int(args[0], "The index"), args[1])
     return lst
 
 

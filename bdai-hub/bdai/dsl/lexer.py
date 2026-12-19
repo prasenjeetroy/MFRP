@@ -26,6 +26,9 @@ Newlines matter in BDAI Script because they end statements, BUT:
 it is still two minus signs, so `5 --3` is 5 - (-3) = 8.  `---` on a line
 of its own ends a chain: the next line can't continue it with `.`.
 
+`*{{` and `}}*` wrap an error handler:  a / b *{{if ZeroDivisionError ...}}*
+A line starting with `*{{` continues the line above, like `|>` and `.`.
+
 `t"Hi {name}"` is a TEMPLATE token: the text between the quotes, which the
 parser splits into plain text and the {expressions} to fill in.
 """
@@ -43,7 +46,7 @@ KEYWORDS = {
 
 # Longest operators first, so "**" is matched before "*".
 OPERATORS = [
-    "|>", "=>", "**", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
+    "*{{", "}}*", "==>", "|>", "=>", "**", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
     "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}",
     ",", ":", ".", ";", "!", "?", "@",
 ]
@@ -161,7 +164,8 @@ class Lexer:
                     i += 1
             else:
                 rest = self.src[i:i + 2]
-                return rest == "|>" or (ch == "." and not rest[1:].isdigit())
+                return (rest == "|>" or self.src.startswith("*{{", i)
+                        or (ch == "." and not rest[1:].isdigit()))
         return False
 
     def _number(self, line, col):
@@ -216,9 +220,11 @@ class Lexer:
             if self.src.startswith(op, self.pos):
                 for _ in op:
                     self.advance()
-                if op in "([{":
+                if op == "*{{":
+                    self.brackets.append("(")       # newlines don't end the handler
+                elif op in "([{":
                     self.brackets.append(op)
-                elif op in ")]}" and self.brackets:
+                elif (op in ")]}" or op == "}}*") and self.brackets:
                     self.brackets.pop()
                 self.add("OP", op, line, col)
                 return
