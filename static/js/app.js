@@ -1203,16 +1203,16 @@ if len(languages) > 2 {
 group Account {
     let balance = 0
 
-    fn __constructor__(owner) {
+    define __constructor__(owner) {
         self.owner = owner
     }
 
-    fn deposit(amount) {
+    define deposit(amount) {
         self.balance += amount
         return self
     }
 
-    fn report() {
+    define report() {
         print(self.owner, "has", self.balance)
     }
 }
@@ -1228,11 +1228,11 @@ print(type(a), a)`,
 module geometry : start
     let pi = 3.14159
 
-    fn circle_area(r) {
+    define circle_area(r) {
         return round(pi * r * r, 2)
     }
 
-    fn square_area(side) {
+    define square_area(side) {
         return side * side
     }
 end
@@ -1291,8 +1291,11 @@ const BDAI_GUIDE = [
   { title: "-- blink part, part, ..., loop() while ...", isNew: true,
     text: "Shows each part on the same line; \"text\" after time(ms) waits after showing it, and clr_scrn clears the screen. loop() while condition runs the parts again while it's true; times is the round number (1, 2, 3, ...), so while times <= 10 means 10 rounds. A clr_scrn after loop() clears the screen once, when the whole animation is over.",
     code: "-- blink \".\" after time(1000/3), \".\" after time(1000/3), \".\" after time (1000/3), clr_scrn, loop() while times <= 10\n# . then 1/3 s, . then 1/3 s, . then 1/3 s, clear: 10 times\n\n-- blink \"Loading\" after time(300), \".\" after time(300), loop() while times <= 3, clr_scrn\n# clr_scrn last: clears once the animation is done" },
-  { title: "define name(a, b) { ... }", isNew: true, text: "Makes a function, the same as fn. Works inside a group too.",
+  { title: "define name(a, b) { ... }", isNew: true, text: "Makes a function (BDAI Script has no fn: define does it all). Works inside a group too.",
     code: "define greet(first, second) {\n    return t\"{first}, {second}\"\n}\nprint(greet(\"Hello\", \"Mathopea\"))" },
+  { title: "import name", isNew: true,
+    text: "Use the functions of a script you saved with Save as… (My scripts). import name gives you name.function(); from name import a, b brings names in directly, and from name import * brings in everything. Case, spaces and dashes in the name don't matter; for a name with spaces you can also write import \"My maths\" as m.",
+    code: "# saved as \"My maths\":  define sq(n) { return n * n }\nimport my_maths\nprint(my_maths.sq(4))\nfrom my_maths import sq\nprint(sq(5))\nimport \"My maths\" as m\nprint(m.sq(6))" },
   { title: "(a, b) ==> expression", isNew: true, text: "A short function that gives back one expression. One parameter needs no brackets: n ==> n * n.",
     code: "add = (a, b) ==> a + b\nsquare = n ==> n * n\nprint(add(2, 3), square(4))" },
   { title: "value if condition else other", isNew: true, text: "A one-line if, as in Python. Chain them: a if c1 else b if c2 else c.",
@@ -1315,16 +1318,16 @@ const BDAI_GUIDE = [
     code: "print(\"Ready\")\n-- delay time(20000)\nprint(\"20 seconds later\")" },
   { title: "clr_scrn", text: "Clears the screen. Works on its own line or after a wait.",
     code: "print(\"gone soon\")\nclr_scrn" },
-  { title: "group (like a class)", text: "Fields with let, functions with fn, and __constructor__ runs when you make one. Inside, self is the object.",
-    code: "group Point {\n    let x = 0\n    fn __constructor__(x) {\n        self.x = x\n    }\n    fn show() { print(\"x =\", self.x) }\n}\nlet p = Point(3)\np.show()" },
+  { title: "group (like a class)", text: "Fields with let, functions with define, and __constructor__ runs when you make one. Inside, self is the object.",
+    code: "group Point {\n    let x = 0\n    define __constructor__(x) {\n        self.x = x\n    }\n    define show() { print(\"x =\", self.x) }\n}\nlet p = Point(3)\np.show()" },
   { title: "module name : start ... end", text: "Groups code under a name. Use name.thing, or 'use name' to bring it all in.",
-    code: "module tools : start\n    fn double(n) { return n * 2 }\nend\nprint(tools.double(4))\nuse tools\nprint(double(5))" },
+    code: "module tools : start\n    define double(n) { return n * 2 }\nend\nprint(tools.double(4))\nuse tools\nprint(double(5))" },
   { title: "Variables and printing", text: "let makes a variable; = changes it. print shows values separated by spaces.",
     code: "let name = \"BDAI\"\nlet n = 2\nn += 1\nprint(\"Hi\", name, n * 10)" },
   { title: "Choices and loops", text: "if / elif / else, while, and for ... in. break and continue work in loops.",
     code: "for i in range(1, 4) {\n    if i == 2 { continue }\n    print(i)\n}\nwhile false { }" },
-  { title: "Functions", text: "fn name(params) { return value }. Functions can also be values: fn (x) { ... }.",
-    code: "fn add(a, b) {\n    return a + b\n}\nlet twice = fn (x) { return x * 2 }\nprint(add(1, 2), twice(5))" },
+  { title: "Functions", text: "define name(params) { return value }. Functions can also be values: define(x) { ... }.",
+    code: "define add(a, b) {\n    return a + b\n}\nlet twice = define(x) { return x * 2 }\nprint(add(1, 2), twice(5))" },
   { title: "Lists and dicts", text: "Lists: push, pop, sort, join, contains. Dicts: d[\"key\"], d.key, keys(d).",
     code: "let items = [3, 1, 2]\nitems.push(4)\nprint(items.sort(), items[0], len(items))\nlet ages = {\"ana\": 30, bo: 25}\nprint(ages.bo, \"ana\" in ages)" },
   { title: "Built-in functions", text: "print, input, len, range, str, num, int, round, abs, sqrt, floor, ceil, min, max, random, type, now, keys. Text: upper, lower, trim, split, replace, contains.",
@@ -1629,6 +1632,35 @@ function initStudio() {
 // ---- BDAI Script
 
 const bdaiRun = { running: false, stop: false, wake: null };
+// "My scripts": the BDAI scripts saved to your account. `import name` loads one.
+const bdaiSaved = { items: [], current: null };
+
+/** How import matches a saved name: case, spaces, dashes and underscores don't matter. */
+const importKey = (name) => name.trim().toLowerCase().replace(/\.bdai$/, "").replace(/[\s_-]+/g, "_");
+
+async function refreshBdaiScripts() {
+  try {
+    bdaiSaved.items = (await api("/api/bdai/scripts")).items;
+  } catch {
+    return;                                   // signed out, or offline: keep what we have
+  }
+  if (!bdaiSaved.items.some((s) => s.name === bdaiSaved.current)) bdaiSaved.current = null;
+  const select = $("#bdai-scripts");
+  select.replaceChildren(
+    el("option", { value: "", text: bdaiSaved.items.length ? "Open…" : "(none saved yet)" }),
+    ...bdaiSaved.items.map((s) => el("option", { value: s.name, text: s.name })));
+  $("#bdai-delete").disabled = !bdaiSaved.current;
+  $("#bdai-current").textContent = bdaiSaved.current
+    ? `Open: "${bdaiSaved.current}" (Save as… keeps changes).` : "";
+}
+
+/** An importer over My scripts, for runBdai: an exact name wins, then a loose match. */
+function bdaiImporter(items) {
+  return async (name) => {
+    const found = items.find((s) => s.name === name) || items.find((s) => importKey(s.name) === importKey(name));
+    return found ? { name: found.name, source: found.source } : null;
+  };
+}
 
 function setupBdai() {
   const editor = codeEditor($("#bdai-code"), "bdai", runBdaiProgram);
@@ -1638,6 +1670,45 @@ function setupBdai() {
   $("#bdai-run").addEventListener("click", runBdaiProgram);
   $("#bdai-stop").addEventListener("click", () => { bdaiRun.stop = true; if (bdaiRun.wake) bdaiRun.wake(); });
   $("#bdai-clear").addEventListener("click", () => outputScreen($("#bdai-screen")).clear());
+  const scripts = $("#bdai-scripts");
+  scripts.addEventListener("focus", refreshBdaiScripts);
+  scripts.addEventListener("change", () => {
+    const saved = bdaiSaved.items.find((s) => s.name === scripts.value);
+    scripts.value = "";
+    if (saved && confirm(`Replace your code with your saved script "${saved.name}"?`)) {
+      editor.value = saved.source;
+      bdaiSaved.current = saved.name;
+      refreshBdaiScripts();
+    }
+  });
+  $("#bdai-save").addEventListener("click", async () => {
+    const name = prompt("Save this script as (other scripts can then use import with this name):",
+      bdaiSaved.current || "");
+    if (name === null || !name.trim()) return;
+    const existing = bdaiSaved.items.find((s) => s.name === name.trim().replace(/\s+/g, " "));
+    if (existing && existing.name !== bdaiSaved.current && !confirm(`Replace your saved script "${existing.name}"?`)) return;
+    try {
+      const saved = await api("/api/bdai/scripts", { method: "POST", body: { name, source: editor.value } });
+      bdaiSaved.current = saved.name;
+      setRunStatus("#bdai-status", `Saved as "${saved.name}"`, "done");
+    } catch (error) {
+      setRunStatus("#bdai-status", error.message, "error");
+    }
+    refreshBdaiScripts();
+  });
+  $("#bdai-delete").addEventListener("click", async () => {
+    const saved = bdaiSaved.items.find((s) => s.name === bdaiSaved.current);
+    if (!saved || !confirm(`Delete your saved script "${saved.name}"? The code in the editor stays.`)) return;
+    try {
+      await api(`/api/bdai/scripts/${saved.id}`, { method: "DELETE" });
+      bdaiSaved.current = null;
+      setRunStatus("#bdai-status", `Deleted "${saved.name}"`);
+    } catch (error) {
+      setRunStatus("#bdai-status", error.message, "error");
+    }
+    refreshBdaiScripts();
+  });
+  refreshBdaiScripts();
   $("#bdai-guide-body").replaceChildren(...BDAI_GUIDE.map((item) => el("div", { class: item.isNew ? "guide-item new" : "guide-item" },
     el("h3", {}, el("code", { text: item.title }), item.isNew ? el("span", { class: "badge good", text: "new" }) : null),
     el("p", { text: item.text }),
@@ -1657,7 +1728,14 @@ async function runBdaiProgram() {
   const started = performance.now();
   let countdown = null;
   try {
+    // import loads your saved scripts: fetch them fresh, so a script saved a moment ago counts.
+    let importer;
+    if (/\bimport\b/.test(editor.value)) {
+      const items = await api("/api/bdai/scripts").then((r) => r.items, () => bdaiSaved.items);
+      importer = bdaiImporter(items);
+    }
     const result = await runBdai(editor.value, {
+      importer,
       print: (text) => out.write(text),
       append: (text) => out.append(text),
       clear: () => out.clear(),

@@ -284,6 +284,7 @@ class Auth:
             if target["role"] == "admin" and target["active"] and self._active_admins(conn) <= 1:
                 raise ValidationError("There must always be at least one active admin")
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM bdai_scripts WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
         return target
 

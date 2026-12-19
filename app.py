@@ -475,6 +475,27 @@ def delete_article(req):
     return {"deleted": req.params["id"]}
 
 
+# --------------------------------------------------------------------- API: DSL Studio
+
+# Each person's saved BDAI Script programs ("My scripts"). BDAI Script runs in
+# the browser, and `import name` loads one of these. Only the owner sees them.
+
+@route("GET", "/api/bdai/scripts")
+def list_bdai_scripts(req):
+    return {"items": req.db.list_scripts(req.user["id"])}
+
+
+@route("POST", "/api/bdai/scripts")
+def save_bdai_script(req):
+    return req.db.save_script(req.user["id"], req.body)
+
+
+@route("DELETE", "/api/bdai/scripts/<id>")
+def delete_bdai_script(req):
+    script = req.db.delete_script(req.user["id"], req.params["id"])
+    return {"deleted": script["id"]}
+
+
 # --------------------------------------------------------------------- API: TechEnhance
 
 @route("POST", "/api/tools/text")

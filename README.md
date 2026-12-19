@@ -120,16 +120,16 @@ print("Hello,", name)
 
 group Point {
     let x = 0
-    fn __constructor__(x) {
+    define __constructor__(x) {
         self.x = x
     }
-    fn show() { print("x =", self.x) }
+    define show() { print("x =", self.x) }
 }
 let p = Point(3)
 p.show()
 
 module tools : start
-    fn double(n) { return n * 2 }
+    define double(n) { return n * 2 }
 end
 print(tools.double(4))   # use a module's members with name.member
 use tools                # or bring them all in
@@ -142,15 +142,15 @@ print(double(5))
 | `-- delay time(ms)` | Waits `ms` milliseconds before the next line (at most 10 minutes; Stop ends it early) |
 | `clr_scrn` | Clears the screen |
 | `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once. A `clr_scrn` as the very last parameter, after `loop() while ...`, clears the screen once, when the whole animation is over: `-- blink "." after time(300), "." after time(300), loop() while times <= 5, clr_scrn` |
-| `group Name { ... }` | Like a class: `let` fields, `fn` functions, `__constructor__` runs on `Name(...)`, and `self` is the object |
+| `group Name { ... }` | Like a class: `let` fields, `define` functions, `__constructor__` runs on `Name(...)`, and `self` is the object |
 | `module name : start ... end` | Runs its code once and keeps what it defines under `name` |
-| Basics | `let`, `fn`, `return`, `if / elif / else`, `while`, `for x in ...`, `break`, `continue`, lists, dicts, `and / or / not` |
+| Basics | `let`, `define`, `return`, `if / elif / else`, `while`, `for x in ...`, `break`, `continue`, lists, dicts, `and / or / not` |
 | Built-ins | `print input len range str num int round abs sqrt floor ceil min max random type now keys` |
 
 **Functions, one-line if, input and catching errors:**
 
 ```
-# Defining functions (define is the same as fn)
+# Defining functions
 define function(param1, param2) {
     return t"{param1}, {param2}"
 }
@@ -174,7 +174,7 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
 
 | Feature | How it works |
 |---|---|
-| `define name(a, b) { ... }` | Makes a function, the same as `fn`. Works inside a `group` too |
+| `define name(a, b) { ... }` | Makes a function. Works inside a `group` too. `define(a, b) { ... }` without a name is a function value with several lines; for one expression use `(a, b) ==> ...`. (The old `fn` keyword is gone: writing it gives an error that says to use `define`.) |
 | `(a, b) ==> expr`, `n ==> expr`, `() ==> expr` | A short function that gives back `expr` (`=>` also works after the brackets) |
 | `x if condition else y` | A one-line if, as in Python. Chain them: `a if c1 else b if c2 else c` |
 | `t"text {expr}"` | A template string, like Python's `f""`. Format specs such as `{x:.2f}`, `{x:>6}`, `{n:,}` work; `{{` and `}}` are plain braces |
@@ -187,7 +187,25 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
 | `*{{if Error(condition) handler}}*` | If the condition is true, the handler runs **instead of** the expression |
 | `*{{if Error(value) handler}}*` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
 
-**Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError`, `KeyError`, `NameError`, `AttributeError`, `ValueError` (e.g. `num("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer to a question), and `Error` for all of them. Mistakes in how the code is written are a `SyntaxError`. The limits (too many steps, too deep) can't be caught.
+**My scripts and import:** **Save as…** saves the script in the editor to your account under a name; **My scripts** opens one again and **Delete** removes the open one. Only you can see your saved scripts (the SQL console can't read them either). Any of your scripts can then use what a saved script defines:
+
+```
+# saved as "My maths"
+define sq(n) { return n * n }
+cube = n ==> n * sq(n)
+```
+
+```
+import my_maths                # the whole script: my_maths.sq(4)
+import my_maths as m           # under another name: m.sq(4)
+import "My maths" as mm        # a saved name with spaces, in quotes, needs "as"
+from my_maths import sq, cube  # just these names
+from my_maths import *         # everything (names starting with _ stay private)
+```
+
+Case, spaces, dashes and underscores in the name don't matter, so `import my_maths` finds "My maths". Each saved script runs once per Run, however often it is imported. It starts with only the built-ins, so it can't see the importing script's variables, and two scripts can't import each other. An error inside an imported script names the script and its line and marks your line that led there, e.g. `ZeroDivisionError on line 5: Division by zero (in "My maths", line 6)`. A name that isn't saved is an `ImportError`. `import`, `from` and `as` are only special at the start of an import line, so they still work as variable names.
+
+**Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError`, `KeyError`, `NameError`, `AttributeError`, `ValueError` (e.g. `num("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer to a question), `ImportError` (no saved script by that name), and `Error` for all of them. Mistakes in how the code is written are a `SyntaxError`. The limits (too many steps, too deep) can't be caught.
 
 Errors name their type and the line they happened on, e.g. `ZeroDivisionError on line 3: Division by zero`, and mark the line in the editor.
 

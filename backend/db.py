@@ -1,4 +1,4 @@
-"""SQL storage (SQLite) for employees and TechKnowledge articles.
+"""SQL storage (SQLite) for employees, TechKnowledge articles and saved BDAI scripts.
 
 SQLite ships with Python, so the database is a single file in ``data/``
 and needs no separate server. Every method opens its own short-lived
@@ -40,6 +40,17 @@ CREATE TABLE IF NOT EXISTS articles (
     body        TEXT NOT NULL,
     created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- DSL Studio's "My scripts": each person's saved BDAI Script programs,
+-- which `import name` can load.
+CREATE TABLE IF NOT EXISTS bdai_scripts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    name        TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, name)
 );
 """
 
@@ -109,8 +120,12 @@ EMPLOYEE_SORTS = {"id", "first_name", "last_name", "email", "department",
 ARTICLE_CATEGORIES = PROJECTS + ["General"]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 QUERY_ROW_LIMIT = 500
-# Tables the SQL console must never read: password hashes and login sessions.
-PRIVATE_TABLES = {"users", "sessions"}
+# Tables the SQL console must never read: password hashes, login sessions,
+# and each person's own saved scripts.
+PRIVATE_TABLES = {"users", "sessions", "bdai_scripts"}
+SCRIPT_NAME_MAX = 60
+SCRIPT_SOURCE_MAX = 50_000
+SCRIPTS_PER_USER = 200
 
 
 class ValidationError(ValueError):
@@ -425,6 +440,52 @@ class Database:
             cur = conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
         if cur.rowcount == 0:
             raise NotFound(f"Article {article_id} not found")
+
+    # ------------------------------------------------------------- saved BDAI scripts
+
+    def list_scripts(self, user_id: int) -> list:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id, name, source, updated_at FROM bdai_scripts"
+                                " WHERE user_id = ? ORDER BY name COLLATE NOCASE", (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_script(self, user_id: int, data: dict) -> dict:
+        """Save a script under a name, replacing one of yours with the same name."""
+        name = " ".join(str(data.get("name") or "").split())
+        source = data.get("source")
+        if not name:
+            raise ValidationError("Give the script a name")
+        if len(name) > SCRIPT_NAME_MAX:
+            raise ValidationError(f"Script names can be at most {SCRIPT_NAME_MAX} characters")
+        if not isinstance(source, str):
+            raise ValidationError("'source' must be text")
+        if len(source) > SCRIPT_SOURCE_MAX:
+            raise ValidationError(f"Scripts can be at most {SCRIPT_SOURCE_MAX:,} characters")
+        with self.connect() as conn:
+            exists = conn.execute("SELECT 1 FROM bdai_scripts WHERE user_id = ? AND name = ?",
+                                  (user_id, name)).fetchone()
+            if exists:
+                conn.execute("UPDATE bdai_scripts SET source = ?, updated_at = CURRENT_TIMESTAMP"
+                             " WHERE user_id = ? AND name = ?", (source, user_id, name))
+            else:
+                count = conn.execute("SELECT COUNT(*) FROM bdai_scripts WHERE user_id = ?",
+                                     (user_id,)).fetchone()[0]
+                if count >= SCRIPTS_PER_USER:
+                    raise ValidationError(f"You can keep at most {SCRIPTS_PER_USER} scripts; delete one first")
+                conn.execute("INSERT INTO bdai_scripts (user_id, name, source) VALUES (?, ?, ?)",
+                             (user_id, name, source))
+            row = conn.execute("SELECT id, name, source, updated_at FROM bdai_scripts"
+                               " WHERE user_id = ? AND name = ?", (user_id, name)).fetchone()
+        return dict(row)
+
+    def delete_script(self, user_id: int, script_id: int) -> dict:
+        with self.connect() as conn:
+            row = conn.execute("SELECT id, name FROM bdai_scripts WHERE id = ? AND user_id = ?",
+                               (script_id, user_id)).fetchone()
+            if row is None:                 # someone else's script is "not found" too
+                raise NotFound(f"Script {script_id} not found")
+            conn.execute("DELETE FROM bdai_scripts WHERE id = ?", (script_id,))
+        return dict(row)
 
     def count_articles(self) -> int:
         with self.connect() as conn:

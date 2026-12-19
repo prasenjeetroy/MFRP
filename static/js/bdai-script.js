@@ -19,7 +19,7 @@ const YIELD_EVERY = 1000;                     // statements between pauses for t
 // The error types a script can catch with  expr *{{if ZeroDivisionError ...}}*.
 // `Error` catches all of them.
 export const ERROR_TYPES = ["Error", "ZeroDivisionError", "ValueError", "TypeError", "IndexError",
-  "KeyError", "NameError", "AttributeError", "EOFError"];
+  "KeyError", "NameError", "AttributeError", "EOFError", "ImportError"];
 
 // Message -> Python-style error type. The first rule that matches wins.
 const ERROR_RULES = [
@@ -64,7 +64,7 @@ class CustomMatch extends Error {
 // ------------------------------------------------------------------ lexer
 
 const KEYWORDS = new Set([
-  "let", "fn", "return", "if", "elif", "else", "while", "for", "in", "break", "continue",
+  "let", "return", "if", "elif", "else", "while", "for", "in", "break", "continue",
   "group", "module", "end", "use", "true", "false", "none", "and", "or", "not", "self",
   "clr_scrn", "define", "None", "True", "False",
 ]);
@@ -246,8 +246,8 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
           endOfStatement();
           return { kind: "let", name, value, line: t.line };
         }
-        case "fn": case "define": {
-          // define name(a, b) { ... } is the same as fn name(a, b) { ... }
+        case "define": {
+          // define name(a, b) { ... }    (define(a, b) { ... } alone is a function value)
           if (peek(1).type === "name") {
             next();
             const name = next().value;
@@ -255,7 +255,8 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
             endOfStatement();
             return { kind: "fndef", name, fn, line: t.line };
           }
-          if (t.value === "define") fail("Expected a function name after 'define'", peek(1));
+          if (peek(1).type === "symbol" && peek(1).value === "(") break;
+          fail("Expected a function name after 'define'", peek(1));
           break;
         }
         case "return": {
@@ -301,6 +302,13 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
         }
         default: break;
       }
+    }
+    if (t.type === "name") {
+      const second = peek(1);
+      if (t.value === "import" && (second.type === "name" || second.type === "string")) return importStatement();
+      if (t.value === "from" && (second.type === "name" || second.type === "string")
+          && peek(2).type === "name" && peek(2).value === "import") return fromImportStatement();
+      if (oldFn()) fail("BDAI Script uses define instead of fn: define name(a, b) { ... }");
     }
     if (isSymbol("{")) {
       const body = block();
@@ -417,6 +425,46 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     return { kind: "if", branches, otherwise, line: t.line };
   }
 
+  // import tools  |  import tools as t  |  import "My Tools" as t
+  function importStatement() {
+    const t = next();
+    const what = next();
+    let alias = null;
+    if (is("name", "as")) { next(); alias = expectName("a name after 'as'"); }
+    else if (what.type === "string") fail(`Give it a name to use: import "${what.value}" as tools`);
+    if (!(is("newline") || isSymbol(";") || isSymbol("}") || is("eof"))) {
+      fail("Expected the end of the line after the import, e.g. import tools as t");
+    }
+    endOfStatement();
+    return { kind: "import", module: what.value, alias, names: null, line: t.line };
+  }
+
+  // from tools import greet, add  |  from tools import *
+  function fromImportStatement() {
+    const t = next();
+    const module = next().value;
+    next();                                          // import
+    let names;
+    if (isSymbol("*")) { next(); names = ["*"]; }
+    else {
+      names = [expectName("a name after 'import' (a name, or * for everything)")];
+      while (isSymbol(",")) { next(); names.push(expectName("a name after ','")); }
+    }
+    endOfStatement();
+    return { kind: "import", module, alias: null, names, line: t.line };
+  }
+
+  // The old `fn name(...) {`, `fn(x) { ... }` or `fn(x) => ...`? (fn is an ordinary
+  // name now, so a function called fn can still be called: fn(2).)
+  function oldFn() {
+    if (!is("name", "fn")) return false;
+    const second = peek(1);
+    if (second.type === "name") return true;
+    if (second.type !== "symbol" || second.value !== "(") return false;
+    const after = afterParens(pos + 1);
+    return after.type === "symbol" && ["{", "=>", "==>"].includes(after.value);
+  }
+
   function functionRest(name) {
     expect("symbol", "(", "'(' after the function name");
     const params = [];
@@ -430,7 +478,7 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     return { name, params, body: block() };
   }
 
-  // group Name { let field = value   fn __constructor__(a) { ... }   fn method() { ... } }
+  // group Name { let field = value   define __constructor__(a) { ... }   define method() { ... } }
   function groupStatement() {
     const t = next();
     const name = expectName("a group name");
@@ -441,7 +489,8 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     while (!isSymbol("}")) {
       if (is("eof")) fail(`Group '${name}' is missing its closing '}'`);
       const member = peek();
-      if (isKeyword("fn") || isKeyword("define")) {
+      if (oldFn()) fail("BDAI Script uses define instead of fn: define name() { ... }");
+      if (isKeyword("define")) {
         next();
         const methodName = expectName("a method name");
         methods.push(functionRest(methodName));
@@ -452,7 +501,7 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
         if (isSymbol("=")) { next(); value = expression(); }
         fields.push({ name: field, value, line: member.line });
       } else {
-        fail(`Inside a group, write 'fn name() { ... }', 'define name() { ... }' or 'let field = value', not ${describe(member)}`);
+        fail(`Inside a group, write 'define name() { ... }' or 'let field = value', not ${describe(member)}`);
       }
       endOfStatement();
       skipNewlines();
@@ -530,22 +579,25 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     return clauses;
   }
 
-  // Is the "(" at the current position the start of  (a, b) ==> ... ?
-  function arrowAfterParens() {
+  // The token after the brackets that open at tokens[start] (eof if they never close).
+  function afterParens(start) {
     let depth = 0;
-    for (let j = pos; j < tokens.length; j += 1) {
+    for (let j = start; j < tokens.length; j += 1) {
       const t = tokens[j];
-      if (t.type === "eof") return false;
+      if (t.type === "eof") return t;
       if (t.type === "symbol" && (t.value === "(" || t.value === "[")) depth += 1;
       if (t.type === "symbol" && (t.value === ")" || t.value === "]")) {
         depth -= 1;
-        if (depth === 0) {
-          const after = tokens[j + 1];
-          return after.type === "symbol" && (after.value === "==>" || after.value === "=>");
-        }
+        if (depth === 0) return tokens[j + 1];
       }
     }
-    return false;
+    return tokens[tokens.length - 1];
+  }
+
+  // Is the "(" at the current position the start of  (a, b) ==> ... ?
+  function arrowAfterParens() {
+    const after = afterParens(pos);
+    return after.type === "symbol" && (after.value === "==>" || after.value === "=>");
   }
 
   // The body of a short function is one expression: its value is returned.
@@ -695,6 +747,7 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     if (t.type === "number" || t.type === "string") { next(); return { kind: "literal", value: t.value, line: t.line }; }
     if (t.type === "template") { next(); return template(t); }
     if (t.type === "name") {
+      if (oldFn()) fail("BDAI Script uses define instead of fn: write (x) ==> x * 2, or define(x) { ... } for a function with several lines");
       next();
       if (isSymbol("==>")) return arrow([t.value], t);          // n ==> n * n
       return { kind: "name", name: t.value, line: t.line };
@@ -719,7 +772,14 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
       }
       if (t.value === "none" || t.value === "None") { next(); return { kind: "literal", value: null, line: t.line }; }
       if (t.value === "self") { next(); return { kind: "self", line: t.line }; }
-      if (t.value === "fn") { next(); return { kind: "lambda", fn: functionRest("anonymous"), line: t.line }; }
+      if (t.value === "define" && peek(1).type === "symbol" && peek(1).value === "(") {
+        const after = afterParens(pos + 1);
+        if (after.type === "symbol" && (after.value === "==>" || after.value === "=>")) {
+          fail("For a one-expression function write (a, b) ==> a + b; define(a, b) takes a { block }");
+        }
+        next();
+        return { kind: "lambda", fn: functionRest("anonymous"), line: t.line };
+      }
     }
     if (isSymbol("(")) {
       next();
@@ -779,12 +839,13 @@ class Scope {
 }
 
 class BdaiFunction {
-  constructor(def, closure, self = null) {
+  constructor(def, closure, self = null, origin = null) {
     this.name = def.name;
     this.params = def.params;
     this.body = def.body;
     this.closure = closure;
     this.self = self;
+    this.origin = origin;     // the saved script it came from (null: this one)
   }
 }
 
@@ -796,11 +857,12 @@ class Builtin {
 }
 
 class Group {
-  constructor(name, fields, methods, scope) {
+  constructor(name, fields, methods, scope, origin = null) {
     this.name = name;
     this.fields = fields;
     this.methods = methods;   // Map name -> function definition
     this.scope = scope;
+    this.origin = origin;     // the saved script it came from (null: this one)
   }
 }
 
@@ -914,14 +976,19 @@ function equal(a, b) {
 /**
  * Run a BDAI Script program.
  * host: { print(text), clear(), sleep(ms) -> Promise, stopped() -> bool, onWait(ms)?, maxSteps?,
- *         input(prompt) -> Promise<string | null>?, append(text)? }
+ *         input(prompt) -> Promise<string | null>?, append(text)?,
+ *         importer(name) -> Promise<{ name, source } | null>? }
+ * importer finds a saved script for `import name` (DSL Studio looks in My scripts).
  * append adds text to the current line (for -- blink); without it each piece goes on its own line.
  * `? "prompt"` and input() ask host.input; null (or no host.input) means there is no answer.
  */
 export async function runBdai(source, host) {
   const program = parse(source);
   const globals = new Scope();
-  const state = { steps: 0, depth: 0, line: 0, midLine: false };
+  const state = { steps: 0, depth: 0, line: 0, midLine: false, file: null };   // file: the saved script running (null: this one)
+  const modules = new Map();   // saved name -> its module: each is imported once per run
+  const importing = [];        // imports in progress, to catch a cycle
+  let builtinVars = null;      // what an imported script starts with
   const maxSteps = host.maxSteps ?? Infinity;
   const printChecks = [];   // values that  *{{if Error("text") ...}}*  guards are watching print() for
 
@@ -1102,7 +1169,7 @@ export async function runBdai(source, host) {
         return null;
       case "assign": await assign(node, scope); return null;
       case "fndef":
-        scope.vars.set(node.name, new BdaiFunction(node.fn, scope));
+        scope.vars.set(node.name, new BdaiFunction(node.fn, scope, null, state.file));
         return null;
       case "return": return new Signal("return", node.value ? await evaluate(node.value, scope) : null);
       case "break": return new Signal("break");
@@ -1139,7 +1206,7 @@ export async function runBdai(source, host) {
       }
       case "group": {
         const methods = new Map(node.methods.map((m) => [m.name, m]));
-        scope.vars.set(node.name, new Group(node.name, node.fields, methods, scope));
+        scope.vars.set(node.name, new Group(node.name, node.fields, methods, scope, state.file));
         return null;
       }
       case "module": {
@@ -1147,6 +1214,22 @@ export async function runBdai(source, host) {
         const signal = await execBlock(node.body, moduleScope);
         if (signal) throw error(`'${signal.type}' can't be used directly inside a module`, node.line);
         scope.vars.set(node.name, new Module(node.name, moduleScope.vars));
+        return null;
+      }
+      case "import": {
+        const mod = await importModule(node);
+        if (!node.names) {                                  // import tools [as t]
+          scope.vars.set(node.alias || node.module, mod);
+        } else if (node.names[0] === "*") {                 // from tools import *
+          for (const [name, value] of mod.members) if (!name.startsWith("_")) scope.vars.set(name, value);
+        } else {                                            // from tools import a, b
+          for (const name of node.names) {
+            if (!mod.members.has(name)) {
+              throw error(`The saved script "${mod.name}" has no '${name}'`, node.line, { type: "ImportError" });
+            }
+            scope.vars.set(name, mod.members.get(name));
+          }
+        }
         return null;
       }
       case "use": {
@@ -1296,7 +1379,7 @@ export async function runBdai(source, host) {
         for (const entry of node.entries) out.set(entry.key, await evaluate(entry.value, scope));
         return out;
       }
-      case "lambda": return new BdaiFunction(node.fn, scope);
+      case "lambda": return new BdaiFunction(node.fn, scope, null, state.file);
       case "template": {
         let out = "";
         for (const part of node.parts) {
@@ -1440,7 +1523,7 @@ export async function runBdai(source, host) {
     if (object instanceof Instance) {
       if (object.fields.has(name)) return object.fields.get(name);
       const def = object.group.methods.get(name);
-      if (def) return new BdaiFunction(def, object.group.scope, object);
+      if (def) return new BdaiFunction(def, object.group.scope, object, object.group.origin);
       throw error(`${object.group.name} has no field or function '${name}'`);
     }
     if (object instanceof Module) {
@@ -1469,7 +1552,7 @@ export async function runBdai(source, host) {
       }
       const ctor = callee.methods.get("__constructor__");
       if (ctor) {
-        await invoke(new BdaiFunction(ctor, callee.scope, instance), args, `${callee.name}()`);
+        await invoke(new BdaiFunction(ctor, callee.scope, instance, callee.origin), args, `${callee.name}()`);
       } else {
         need(args.length === 0, `${callee.name} has no __constructor__, so it takes no values`);
       }
@@ -1487,18 +1570,73 @@ export async function runBdai(source, host) {
     fn.params.forEach((p, i) => local.vars.set(p, args[i]));
     if (fn.self) local.vars.set("self", fn.self);
     const callerLine = state.line;
+    const callerFile = state.file;
+    state.file = fn.origin;
     state.depth += 1;
     try {
       const signal = await execBlock(fn.body, local);
       if (signal?.type === "return") return signal.value;
       if (signal) throw error(`'${signal.type}' is only allowed inside a loop`);
       return null;
+    } catch (err) {
+      // An error inside another script: its line number belongs to that script.
+      if (err instanceof BdaiError && fn.origin !== callerFile) relocate(err, callerLine, fn.origin);
+      throw err;
     } finally {
       state.depth -= 1;
       state.line = callerLine;
+      state.file = callerFile;
     }
   }
 
+  // An error from another script: point at the line here that led to it.
+  function relocate(err, line, origin) {
+    const where = origin === null ? "this script" : `"${origin}"`;
+    err.message = `${err.message} (in ${where}, line ${err.line})`;
+    err.line = line;
+  }
+
+  // import: run a saved script once (with only the built-ins) and keep what it made.
+  async function importModule(node) {
+    const fail = (message) => error(message, node.line, { type: "ImportError" });
+    if (!host.importer) throw fail("import works with your saved scripts, which only DSL Studio can reach");
+    const found = await host.importer(node.module);
+    if (!found) throw fail(`There is no saved script called "${node.module}". Save it first (Save as… under My scripts)`);
+    const { name, source: text } = found;
+    if (modules.has(name)) return modules.get(name);
+    if (importing.includes(name)) {
+      throw fail(`Import cycle: ${[...importing, name].join(" -> ")}. Two scripts can't import each other`);
+    }
+    let body;
+    try {
+      body = parse(text);
+    } catch (err) {
+      if (err instanceof BdaiError) throw fail(`The saved script "${name}" has a mistake on line ${err.line}: ${err.message}`);
+      throw err;
+    }
+    const base = new Scope();
+    for (const [key, value] of builtinVars) base.vars.set(key, value);
+    const moduleScope = new Scope(base);
+    const callerFile = state.file;
+    state.file = name;
+    importing.push(name);
+    try {
+      const signal = await execBlock(body, moduleScope);
+      if (signal) throw error(`'${signal.type}' can't be used outside a function or a loop`);
+    } catch (err) {
+      if (err instanceof BdaiError) relocate(err, node.line, name);
+      throw err;
+    } finally {
+      importing.pop();
+      state.file = callerFile;
+      state.line = node.line;
+    }
+    const mod = new Module(name, moduleScope.vars);
+    modules.set(name, mod);
+    return mod;
+  }
+
+  builtinVars = new Map(globals.vars);
   try {
     const signal = await execBlock(program, globals);
     if (signal && signal.type !== "return") throw error(`'${signal.type}' is only allowed inside a loop`);

@@ -333,6 +333,27 @@ class ApiTests(ServerTestCase):
         tables = [t["table"] for t in self.call("/api/sql/tables")[1]["tables"]]
         self.assertNotIn("users", tables)
         self.assertNotIn("sessions", tables)
+        self.assertNotIn("bdai_scripts", tables)
+        self.assertEqual(self.call("/api/sql", "POST", {"sql": "SELECT source FROM bdai_scripts"})[0], 400)
+
+    def test_saved_bdai_scripts_are_private(self):
+        alice, _ = self.new_user("alice_scripts", "viewer")
+        bob, _ = self.new_user("bob_scripts", "viewer")
+        status, saved = alice.call("/api/bdai/scripts", "POST",
+                                   {"name": "  My   maths ", "source": "define sq(n) { return n * n }"})
+        self.assertEqual(status, 201)
+        self.assertEqual(saved["name"], "My maths")                 # spaces tidied
+        status, again = alice.call("/api/bdai/scripts", "POST", {"name": "My maths", "source": "x = 1"})
+        self.assertEqual((again["id"], again["source"]), (saved["id"], "x = 1"))   # same name: replaced
+        self.assertEqual([s["name"] for s in alice.call("/api/bdai/scripts")[1]["items"]], ["My maths"])
+        self.assertEqual(bob.call("/api/bdai/scripts")[1]["items"], [])          # Bob can't see it
+        self.assertEqual(bob.call(f"/api/bdai/scripts/{saved['id']}", "DELETE")[0], 404)
+        self.assertEqual(alice.call("/api/bdai/scripts", "POST", {"name": " ", "source": ""})[0], 400)
+        self.assertEqual(alice.call("/api/bdai/scripts", "POST", {"name": "x" * 61, "source": ""})[0], 400)
+        self.assertEqual(alice.call("/api/bdai/scripts", "POST", {"name": "n", "source": 5})[0], 400)
+        self.assertEqual(alice.call("/api/bdai/scripts", "POST", {"name": "n", "source": "s"}, csrf=False)[0], 403)
+        self.assertEqual(alice.call(f"/api/bdai/scripts/{saved['id']}", "DELETE")[0], 200)
+        self.assertEqual(alice.call("/api/bdai/scripts")[1]["items"], [])
 
 
 class AuthApiTests(ServerTestCase):

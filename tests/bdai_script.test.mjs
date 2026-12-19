@@ -50,7 +50,7 @@ print("second")
 print("third")
 
 group GroupName {
-    fn __constructor__(prm) {
+    define __constructor__(prm) {
     }
 }
 
@@ -95,14 +95,14 @@ test("groups work like classes", async () => {
 group Counter {
     let count = 0
     let label = "clicks"
-    fn __constructor__(start) {
+    define __constructor__(start) {
         self.count = start
     }
-    fn add(n) {
+    define add(n) {
         self.count += n
         return self
     }
-    fn describe() {
+    define describe() {
         return str(self.count) + " " + self.label
     }
 }
@@ -117,7 +117,7 @@ print(c)
 });
 
 test("group mistakes are reported", async () => {
-  await fails("group P {\n fn __constructor__(a) { }\n}\nP()", /takes 1 value but got 0/, 4);
+  await fails("group P {\n define __constructor__(a) { }\n}\nP()", /takes 1 value but got 0/, 4);
   await fails("group P { }\nP(1)", /no __constructor__/, 2);
   await fails("group P { }\nlet p = P()\nprint(p.x)", /P has no field or function 'x'/, 3);
   await fails("print(self)", /only works inside a group/, 1);
@@ -129,10 +129,10 @@ test("modules group code and can be used by name or with use", async () => {
 let greeting = "Hello"
 module shapes : start
     let unit = "cm"
-    fn area(w, h) {
+    define area(w, h) {
         return w * h
     }
-    fn label(w, h) {
+    define label(w, h) {
         return greeting + ": " + str(area(w, h)) + " " + unit
     }
 end
@@ -192,12 +192,12 @@ print(i, not true, true and none, false or "fallback")
 let scores = {"ana": 3, bo: 5}
 scores["cy"] = 1
 print(scores.bo, scores["ana"], keys(scores), "cy" in scores)
-fn fact(k) {
+define fact(k) {
     if k <= 1 { return 1 }
     return k * fact(k - 1)
 }
-let twice = fn (f, x) { return f(f(x)) }
-print(fact(10), twice(fn (v) { return v + 3 }, 1))
+let twice = define(f, x) { return f(f(x)) }
+print(fact(10), twice(define(v) { return v + 3 }, 1))
 print(round(3.14159, 2), int("42") + 1, abs(-2), max([4, 9, 2]), min(4, 1))
 `);
   assert.deepEqual(screen, [
@@ -218,8 +218,8 @@ test("runtime errors point at the line", async () => {
   await fails("let l = [1]\nprint(l[3])", /outside the list/, 2);
   await fails('print(1 + "a" - 1)', /must be a number/, 1);
   await fails("let x = 5\nx()", /not a function/, 2);
-  await fails("fn f(a) { return a }\nf(1, 2)", /takes 1 value but got 2/, 2);
-  await fails("fn f() { return f() }\nf()", /Too many nested/);
+  await fails("define f(a) { return a }\nf(1, 2)", /takes 1 value but got 2/, 2);
+  await fails("define f() { return f() }\nf()", /Too many nested/);
   await fails('print("open', /closing quote/, 1);
   await fails("if true {\nprint(1)", /missing its closing/);
   await fails("let = 3", /variable name/, 1);
@@ -379,4 +379,71 @@ test("blink: clr_scrn after loop() clears once, when the animation is over", asy
   // a clr_scrn part before loop() still clears every round
   const each = await run('-- blink "." after time(1), clr_scrn, loop() while times <= 3, clr_scrn');
   assert.equal(each.log.filter((x) => x === "<clear>").length, 4);
+});
+
+test("fn is gone: define makes every function", async () => {
+  assert.deepEqual(await screenOf("sq = define(n) {\n    return n * n\n}\nprint(sq(4))\nfn = (x) ==> x * 10\nprint(fn(2))"),
+    ["16", "20"]);
+  await fails("fn add(a, b) { return a + b }", /define instead of fn/, 1, "SyntaxError");
+  await fails("let f = fn (x) { return x }", /define instead of fn/, 1, "SyntaxError");
+  await fails("group P {\n    fn show() { }\n}", /define instead of fn/, 2, "SyntaxError");
+  await fails("f = define(x) ==> x", /one-expression function/, 1, "SyntaxError");
+});
+
+// A fake "My scripts" for import.
+const SAVED = {
+  maths: "define sq(n) { return n * n }\ncube = n ==> n * sq(n)\n_secret = 1\ndefine bad(x) {\n    return x / 0\n}\nprint(\"maths loaded\")",
+  "My Tools": "import maths\ndefine twice(n) { return 2 * maths.sq(n) }",
+  a: "import b", b: "import a",
+  broken: "define f( {",
+  peek: "define f() { return secret_of_main }",
+};
+const importKey = (name) => name.trim().toLowerCase().replace(/[\s_-]+/g, "_");
+async function runWithSaved(source) {
+  const screen = [];
+  await runBdai(source, {
+    print: (text) => screen.push(text),
+    clear: () => { screen.length = 0; },
+    sleep: async () => {},
+    stopped: () => false,
+    importer: async (name) => {
+      const saved = Object.keys(SAVED).find((k) => k === name) ?? Object.keys(SAVED).find((k) => importKey(k) === importKey(name));
+      return saved === undefined ? null : { name: saved, source: SAVED[saved] };
+    },
+  });
+  return screen;
+}
+async function importFails(source, pattern, line, type) {
+  await assert.rejects(runWithSaved(source), (err) => {
+    assert.ok(err instanceof BdaiError, `expected a BdaiError, got ${err}`);
+    assert.match(err.message, pattern);
+    if (line !== undefined) assert.equal(err.line, line);
+    if (type !== undefined) assert.equal(err.type, type);
+    return true;
+  });
+}
+
+test("import brings in functions from saved scripts", async () => {
+  assert.deepEqual(await runWithSaved("import maths\nprint(maths.sq(4), maths.cube(2))\nimport maths as m\nprint(m.sq(3))"),
+    ["maths loaded", "16 8", "9"]);                         // a script runs only once
+  assert.deepEqual(await runWithSaved("from maths import sq, cube\nprint(sq(5), cube(3))"), ["maths loaded", "25 27"]);
+  assert.deepEqual(await runWithSaved("from maths import *\nprint(cube(2))\nprint(_secret) *{{if NameError print(\"private\")}}*"),
+    ["maths loaded", "8", "private"]);
+  assert.deepEqual(await runWithSaved("import my_tools\nprint(my_tools.twice(3))"), ["maths loaded", "18"]);
+  assert.deepEqual(await runWithSaved("import \"My Tools\" as t\nprint(t.twice(2))"), ["maths loaded", "8"]);
+  assert.deepEqual(await runWithSaved("from \"my-tools\" import twice\nprint(twice(1))"), ["maths loaded", "2"]);
+  assert.deepEqual(await screenOf("import = 1\nfrom = 2\nas = 3\nprint(import + from + as)"), ["6"]);
+});
+
+test("import mistakes are clear", async () => {
+  await importFails("let x = 1\nimport nope", /no saved script called "nope"/, 2, "ImportError");
+  await importFails("from maths import sqr", /has no 'sqr'/, 1, "ImportError");
+  await importFails("import a", /Import cycle: a -> b -> a/, 1, "ImportError");
+  await importFails("import broken", /"broken" has a mistake on line 1/, 1, "ImportError");
+  await importFails("import \"My Tools\"", /as tools/, 1, "SyntaxError");
+  await fails("import maths", /only DSL Studio/, 1, "ImportError");
+  await importFails("from maths import bad\n\nprint(bad(1))", /Division by zero \(in "maths", line 5\)/, 3, "ZeroDivisionError");
+  await importFails("secret_of_main = 42\nfrom peek import f\nprint(f())", /secret_of_main/, 3, "NameError");
+  assert.deepEqual(await runWithSaved("from maths import bad\nprint(bad(1)) *{{if ZeroDivisionError print(\"caught\")}}*"),
+    ["maths loaded", "caught"]);
 });

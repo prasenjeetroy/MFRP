@@ -201,12 +201,15 @@
           <div class="card editor-card">
             <div class="toolbar">
               <label class="inline">Example <select id="bdai-examples"></select></label>
+              <label class="inline">My scripts <select id="bdai-scripts" title="Your saved scripts: open one, or import it from another script"></select></label>
+              <button type="button" id="bdai-save" title="Save this script under a name (import name loads it)">Save as…</button>
+              <button type="button" id="bdai-delete" title="Delete the open saved script" disabled>Delete</button>
               <span class="grow"></span>
               <button type="button" id="bdai-stop" disabled>■ Stop</button>
               <button type="button" class="primary" id="bdai-run">▶ Run</button>
             </div>
             <div class="code-editor"><pre class="gutter" aria-hidden="true"></pre><textarea id="bdai-code" class="code" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="BDAI Script code"></textarea></div>
-            <p class="muted small">Ctrl+Enter runs the program. Tab indents.</p>
+            <p class="muted small">Ctrl+Enter runs the program. Tab indents. <span id="bdai-current"></span></p>
           </div>
           <div class="card screen-card">
             <div class="toolbar">
