@@ -50,7 +50,7 @@ class DSLSyntaxError(DSLError):
     kind = "SyntaxError"
 
 
-# The error types a script can catch:   x / y if ZeroDivisionError print("...")
+# The error types a script can catch:   x / y *{{if ZeroDivisionError print("...")}}*
 # They have Python's names, so what you learn here carries over.  `Error`
 # catches every one of them.
 ERROR_TYPES = ("Error", "ZeroDivisionError", "ValueError", "TypeError", "IndexError",

@@ -33,7 +33,7 @@ positions, so older scripts that use them as variable names still work.
     expression := assignment
     assignment := conditional (("=" | "+=" | "-=" | "*=" | "/=") assignment)?
     conditional:= pipe guard* ( "if" or "else" conditional | ("if" catch)+ )?
-                                  a if c else b       a / b if ZeroDivisionError print("...")
+                                  a if c else b       a / b *{{if ZeroDivisionError print("...")}}*
     guard      := "*{{" ("if" catch)+ "}}*"     a / b *{{if ZeroDivisionError print("...")}}*
     catch      := ERROR_NAME ("(" expr ")")? pipe        Error(x) only: a custom check
     pipe       := or ("|>" or)*             a |> f(b)   ==>   f(a, b)
@@ -428,9 +428,10 @@ class Parser:
         if not self.check_kw("if"):
             return expr
         t = self.tok
-        clauses = self.catch_clauses()           # x if ZeroDivisionError print("...")
-        if clauses:
-            return self.node(A.Guard, t, expr, clauses)
+        name = self.peek_tok()
+        if name.type == "IDENT" and name.value in ERROR_TYPES:
+            self.error(f"An error handler goes inside *{{{{ }}}}*, e.g. "
+                       f"x / y *{{{{if {name.value} print(\"Something went wrong\")}}}}*")
         self.advance()                           # x if cond else y
         cond = self.logic_or()
         if not self.check_kw("else"):

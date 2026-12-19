@@ -38,24 +38,24 @@ print(greet("Hello", "UFGHSJ-JHDJDJJ"))
 square = n ==> n * n
 operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
 *{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
-*{{if Error print("Invalid operation")}}* if op == "^" else None
+*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None
 print(square(9), operate(2, 3, "+"), operate(2, 3, "^"), operate(7, 2, "/"))
 operate(1, 0, "/")                 # prints the message, gives None
 operate(0, -1, "^")                # 0 to a negative power: Invalid operation
 
-# Catch an error: expression if ErrorType handler
+# Catch an error: expression *{{if ErrorType handler}}*
 num1 = ? "Enter a number: " input_type = float
 num2 = ? "Enter another number: " input_type = float
-print(num1 / num2) if ZeroDivisionError print("Can't divide by zero")
+print(num1 / num2) *{{if ZeroDivisionError print("Can't divide by zero")}}*
 scores = [90, 75]
-print(scores[5]) if IndexError print(t"No such score ({err})")
+print(scores[5]) *{{if IndexError print(t"No such score ({err})")}}*
 
 # Custom errors: Error(text) is "caught" when that text would be printed
 a = "Hello"
 b = ", Hi"
-print(t"{a}{b}") if Error("Hello, Hi") print("Matched the text, so it wasn't printed")
+print(t"{a}{b}") *{{if Error("Hello, Hi") print("Matched the text, so it wasn't printed")}}*
 age = -3
-print(t"Age {age}") if Error(age < 0) print("An age can't be negative")
+print(t"Age {age}") *{{if Error(age < 0) print("An age can't be negative")}}*
 '''
 
 PYTHON_STYLE = '''# Variables, t-strings, input, lists, sets, dicts and matrices.

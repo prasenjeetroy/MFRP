@@ -366,7 +366,7 @@ define hi(name) {   # same as fn
 sq = n ==> n * n    # short function
 op = (a, b) ==> a + b
 big = "yes" if x > 5 else "no"
-print(1 / x) if ZeroDivisionError print(err)
+print(1 / x) *{{if ZeroDivisionError print(err)}}*
 r = 1 / x *{{if Error print("oops")}}*
 if x > 5 { } elif x { } else { }
 for i in range(3) { print(i) }

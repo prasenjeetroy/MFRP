@@ -21,7 +21,7 @@ Key ideas you'll meet here:
     wait for a person either, so the answers are sent with the script (the
     Input box in DSL Studio) and used in order.  In a terminal, `on_input`
     asks for real.
-  * CATCHING ERRORS: `a / b if ZeroDivisionError print("...")` runs the
+  * CATCHING ERRORS: `a / b *{{if ZeroDivisionError print("...")}}*` runs the
     handler instead of stopping the script.  Errors carry Python's type
     names (DSLRuntimeError.error_type).  Limit errors can't be caught.
     `Error(x)` is a check of your own: true/false is a condition tested

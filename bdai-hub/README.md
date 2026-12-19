@@ -284,17 +284,17 @@ function("Hello", "UFGHSJ-JHDJDJJ")
 # Short anonymous functions: (params) ==> expression
 operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
 *{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
-*{{if Error print("Invalid operation")}}* if op == "^" else None
+*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None
 
 # Error handling
 num1 = ? "Enter a number: " input_type = float
 num2 = ? "Enter another number: " input_type = float
-print(num1 / num2) if ZeroDivisionError print("Can't divide by zero")
+print(num1 / num2) *{{if ZeroDivisionError print("Can't divide by zero")}}*
 
 # Custom errors
 a = "Hello"
 b = ", Hi"
-print(t"{a}, {b}") if Error("Hello, , Hi") print("Double commas")
+print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
 ```
 
 | Write | What it does |
@@ -302,11 +302,10 @@ print(t"{a}, {b}") if Error("Hello, , Hi") print("Double commas")
 | `define name(a, b) { ... }` | Makes a function, the same as `fn`. Works inside a `group` too |
 | `(a, b) ==> expr`, `n ==> expr`, `() ==> expr` | A short function that gives back `expr` (`=>` also works after the brackets) |
 | `x if condition else y` | A one-line if, as in Python. Chain them: `a if c1 else b if c2 else c` |
-| `expr if ZeroDivisionError handler` | Runs `expr`; if it fails with that error, runs `handler` instead, and the handler's value is the result. Add more clauses: `expr if IndexError h1 if KeyError h2` |
-| `expr *{{if ErrorType handler}}*` | The same, written inside an expression, e.g. on one branch of a one-line if. A line that starts with `*{{` carries on the line above |
-| `if Error handler` | `Error` catches any error |
-| `if Error(condition) handler` | If the condition is true, the handler runs **instead of** the expression |
-| `if Error(value) handler` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
+| `expr *{{if ZeroDivisionError handler}}*` | Runs `expr`; if it fails with that error, runs `handler` instead, and the handler's value is the result. An error handler is always written inside `*{{ }}*`, straight after the part it guards, so it can sit on one branch of a one-line if. More clauses: `*{{if IndexError h1 if KeyError h2}}*`. A line that starts with `*{{` carries on the line above |
+| `*{{if Error handler}}*` | `Error` catches any error |
+| `*{{if Error(condition) handler}}*` | If the condition is true, the handler runs **instead of** the expression, e.g. `a ** b *{{if Error(a == 0 and b < 0) print("Invalid operation")}}*` |
+| `*{{if Error(value) handler}}*` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
 | `err` | Inside a handler: the error's message, e.g. `print(t"Oops: {err}")` |
 
 **Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError` (index out of range), `KeyError` (missing dict key), `NameError` (unknown variable), `AttributeError` (unknown method or field), `ValueError` (e.g. `int("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer left for `?`), `AssertionError`, and `Error` for all of them. An error that isn't caught shows its type, e.g. `ZeroDivisionError: line 3, col 12: Division by zero`. The sandbox's limits (too many steps, too deep, too much output) can't be caught. `None`, `True` and `False` work as `null`, `true` and `false`.
@@ -336,7 +335,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 196 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 197 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 

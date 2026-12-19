@@ -605,7 +605,7 @@ class FunctionTests(unittest.TestCase):
     def test_the_operate_example(self):
         src = ('operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b\n'
                '*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b '
-               '*{{if Error print("Invalid operation")}}* if op == "^" else None\n'
+               '*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None\n'
                'print(operate(2, 3, "+"), operate(2, 3, "-"), operate(2, 3, "*"), operate(6, 3, "/"), operate(2, 3, "^"))\n'
                'operate(1, 0, "/")\noperate(0, -1, "^")\nprint(operate(1, 2, "?"))')
         self.assertEqual(output(src), ["5 -1 6 2 8", "Cannot divide by zero", "Invalid operation", "null"])
@@ -622,7 +622,7 @@ class EscapeTests(unittest.TestCase):
 class ErrorHandlingTests(unittest.TestCase):
     def test_catch_zero_division_from_input(self):
         src = ('num1 = ? "Enter a number" input_type = float\nnum2 = ? "Enter another number" input_type = float\n'
-               'print(num1 / num2) if ZeroDivisionError print("Can\'t divide by zero")')
+               'print(num1 / num2) *{{if ZeroDivisionError print("Can\'t divide by zero")}}*')
         r = run_with(src, "5\n0")
         self.assertTrue(r["ok"], r["error"])
         self.assertEqual(r["output"][-1]["text"], "Can't divide by zero")
@@ -630,16 +630,16 @@ class ErrorHandlingTests(unittest.TestCase):
         self.assertEqual(r["output"][-1]["text"], "2.5")
 
     def test_only_the_named_error_is_caught(self):
-        self.assertEqual(error_of('[1][5] if ZeroDivisionError print("no")')["kind"], "IndexError")
-        self.assertEqual(output('[1][5] if ZeroDivisionError print("z") if IndexError print("i")'), ["i"])
+        self.assertEqual(error_of('[1][5] *{{if ZeroDivisionError print("no")}}*')["kind"], "IndexError")
+        self.assertEqual(output('[1][5] *{{if ZeroDivisionError print("z") if IndexError print("i")}}*'), ["i"])
 
     def test_error_catches_everything_and_err_holds_the_message(self):
-        self.assertEqual(output('d = {a: 1}\nd["b"] if Error print(t"caught: {err}")'),
+        self.assertEqual(output('d = {a: 1}\nd["b"] *{{if Error print(t"caught: {err}")}}*'),
                          ["caught: " + error_of('d = {a: 1}\nd["b"]')["message"]])
-        self.assertEqual(output("missing if NameError print(err)"), ["Undefined variable 'missing'."])
+        self.assertEqual(output("missing *{{if NameError print(err)}}*"), ["Undefined variable 'missing'."])
 
     def test_value_comes_from_the_handler(self):
-        self.assertEqual(output('x = 1 / 0 if ZeroDivisionError 0\nprint(x)'), ["0"])
+        self.assertEqual(output('x = 1 / 0 *{{if ZeroDivisionError 0}}*\nprint(x)'), ["0"])
 
     def test_inline_guard_and_continuation_line(self):
         self.assertEqual(output('r = 1 / 0 *{{if Error print("oops")}}*\nprint(r)'), ["oops", "null"])
@@ -649,21 +649,21 @@ class ErrorHandlingTests(unittest.TestCase):
     def test_error_with_a_condition(self):
         src = 'a = 0\nb = -1\nr = a ** b *{{if Error(a == 0 and b < 0) print("Invalid operation")}}*'
         self.assertEqual(output(src), ["Invalid operation"])
-        self.assertEqual(output("x = 5 if Error(false) print(\"no\")\nprint(x)"), ["5"])
+        self.assertEqual(output("x = 5 *{{if Error(false) print(\"no\")}}*\nprint(x)"), ["5"])
 
     def test_custom_error_matches_printed_text(self):
-        src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}{b}") if Error("Hello, Hi") print("Matched")\nprint("after")'
+        src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}{b}") *{{if Error("Hello, Hi") print("Matched")}}*\nprint("after")'
         self.assertEqual(output(src), ["Matched", "after"])
         # The request's own example prints "Hello, , Hi", so "Hello,, Hi" doesn't match:
-        src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}, {b}") if Error("Hello,, Hi") print("Double commas")'
+        src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}, {b}") *{{if Error("Hello,, Hi") print("Double commas")}}*'
         self.assertEqual(output(src), ["Hello, , Hi"])
 
     def test_custom_error_matches_a_value(self):
-        self.assertEqual(output('x = 2 + 2 if Error(4) print("four")'), ["four"])
-        self.assertEqual(output('x = 2 + 3 if Error(4) print("four")\nprint(x)'), ["5"])
+        self.assertEqual(output('x = 2 + 2 *{{if Error(4) print("four")}}*'), ["four"])
+        self.assertEqual(output('x = 2 + 3 *{{if Error(4) print("four")}}*\nprint(x)'), ["5"])
 
     def test_limits_cannot_be_caught(self):
-        self.assertEqual(error_of('define f(n) { return f(n + 1) }\nf(0) if Error print("caught")')["kind"],
+        self.assertEqual(error_of('define f(n) { return f(n + 1) }\nf(0) *{{if Error print("caught")}}*')["kind"],
                          "LimitError")
 
     def test_uncaught_errors_show_their_type(self):
@@ -674,10 +674,15 @@ class ErrorHandlingTests(unittest.TestCase):
         self.assertEqual(error_of("(-8) ** 0.5")["kind"], "ValueError")
 
     def test_only_error_takes_a_value(self):
-        self.assertIn("Error", error_of('1 if ValueError("x") print(1)')["message"])
+        self.assertIn("Error", error_of('1 *{{if ValueError("x") print(1)}}*')["message"])
 
     def test_handler_is_required(self):
-        error_of("1 / 0 if ZeroDivisionError")
+        error_of("1 / 0 *{{if ZeroDivisionError}}*")
+
+    def test_handlers_only_go_inside_the_braces(self):
+        err = error_of('print(1 / 0) if ZeroDivisionError print("no")')
+        self.assertEqual(err["kind"], "SyntaxError")
+        self.assertIn("inside *{{ }}*", err["message"])
 
 
 if __name__ == "__main__":
