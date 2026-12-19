@@ -11,6 +11,12 @@
  * opening bracket or `start`).  Edits go through insertText() so Ctrl+Z
  * still undoes them.
  *
+ * As you type, /api/dsl/check parses the script (without running it) and a
+ * third, invisible layer under the text draws wavy lines: red under syntax
+ * errors (and the error from the last Run), yellow under unknown names.  The
+ * list under the editor says what is wrong; clicking a row jumps to it.  The
+ * browser's own spelling and grammar checks are turned off for the code.
+ *
  * Scripts run on the server, which sends back the whole output at once.
  * Answers for `?` and input() go with the script, from the Input box.
  * `-- blink` text arrives as "text" items marked inline, which join the line before.
@@ -38,18 +44,34 @@ export async function mount(root) {
   let currentName = null;
 
   // ---------------------------------------------------------------- editor
-  const textarea = h("textarea", { spellcheck: false, autocapitalize: "off", autocomplete: "off", "aria-label": "BDAI Script source code" });
+  // Code, not prose: no spelling, grammar or writing suggestions from the
+  // browser (Edge's Microsoft Editor, Chrome) or from Grammarly.
+  const textarea = h("textarea", { spellcheck: false, autocapitalize: "off", autocomplete: "off", autocorrect: "off",
+    writingsuggestions: "false", "data-gramm": "false", "data-gramm_editor": "false", "data-enable-grammarly": "false",
+    "aria-label": "BDAI Script source code" });
   const pre = h("pre", { "aria-hidden": "true" });
+  const lintLayer = h("pre", { class: "lint", "aria-hidden": "true" });
   const gutter = h("div", { class: "gutter" });
-  const layers = h("div", { class: "layers" }, pre, textarea);
+  const layers = h("div", { class: "layers" }, pre, lintLayer, textarea);
   const editor = h("div", { class: "editor" }, gutter, layers);
-  let errorLine = null;
+  const problemsBar = h("div", { class: "problems", "aria-live": "polite" });
+  let problems = [];        // from /api/dsl/check: {severity, kind, message, line, col, length}
+  let runProblem = null;    // the error from the last Run, until the code changes
 
   function sync() {
     source = textarea.value;
     pre.innerHTML = highlight(source, "bdai") + "\n";
+    const shown = runProblem ? [runProblem, ...problems] : problems;
+    const marks = markRanges(source, shown);
+    lintLayer.innerHTML = lintHtml(source, marks);
+    const byLine = new Map();
+    for (const m of marks) if (!byLine.has(m.line) || m.severity === "error") byLine.set(m.line, m);
     const n = source.split("\n").length;
-    fill(gutter, Array.from({ length: n }, (_, i) => h("div", { class: i + 1 === errorLine ? "err" : "" }, i + 1)));
+    fill(gutter, Array.from({ length: n }, (_, i) => {
+      const m = byLine.get(i + 1);
+      return h("div", { class: m ? (m.severity === "error" ? "err" : "warn") : "", title: m ? `${m.kind}: ${m.message}` : null }, i + 1);
+    }));
+    showProblems(marks);
     textarea.style.height = "auto";
     textarea.style.height = `${Math.max(textarea.scrollHeight, layers.clientHeight)}px`;
     textarea.style.width = "auto";
@@ -57,7 +79,41 @@ export async function mount(root) {
     localStorage.setItem(DRAFT_KEY, source);
   }
   textarea.value = source;
-  textarea.addEventListener("input", () => { errorLine = null; sync(); });
+  textarea.addEventListener("input", () => { edited(); sync(); });
+
+  // The code changed: old squiggles no longer line up, so drop them and
+  // check again once typing pauses.  Answers that arrive late are ignored.
+  let checkTimer = null, checkSeq = 0, checking = false;
+  function edited() {
+    runProblem = null;
+    problems = [];
+    checking = true;
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(checkNow, 450);
+  }
+  async function checkNow() {
+    const seq = ++checkSeq;
+    try {
+      const r = await api.post("/api/dsl/check", { source: textarea.value });
+      if (seq !== checkSeq || textarea.value !== source) return;
+      problems = r.problems || [];
+    } catch { /* a failed check just leaves no squiggles */ }
+    if (seq !== checkSeq) return;
+    checking = false;
+    sync();
+  }
+
+  function showProblems(marks) {
+    if (!marks.length) {
+      fill(problemsBar, checking ? h("span", { class: "faint" }, "Checking…") : h("span", { class: "ok" }, "✓ No problems found"));
+      return;
+    }
+    fill(problemsBar, marks.slice(0, 8).map((m) => h("button", {
+      class: `problem ${m.severity}`, title: "Go to this line",
+      onClick: () => { textarea.focus(); textarea.setSelectionRange(m.start, m.end); },
+    }, h("b", {}, m.severity === "error" ? "✗ " : "⚠ "), `Line ${m.line}, col ${m.col} · ${m.kind}: ${m.message}`)),
+    marks.length > 8 ? h("span", { class: "faint small" }, `…and ${marks.length - 8} more`) : null);
+  }
   layers.addEventListener("scroll", () => { gutter.scrollTop = layers.scrollTop; });
   // Replace text a..b with `text` and put the cursor `caret` characters into it.
   // execCommand keeps the browser's undo history; setRangeText is the fallback.
@@ -66,7 +122,7 @@ export async function mount(root) {
     textarea.setSelectionRange(a, b);
     if (!document.execCommand?.("insertText", false, text)) textarea.setRangeText(text, a, b, "end");
     textarea.setSelectionRange(a + caret, a + caret);
-    errorLine = null;
+    edited();
     sync();
   }
 
@@ -148,6 +204,7 @@ export async function mount(root) {
     const ex = examples.find((x) => x.id === exampleSel.value);
     if (ex) {
       textarea.value = ex.source;
+      edited();
       currentName = null;
       if (ex.stdin !== undefined) {   // an example that asks questions brings its answers
         stdinBox.value = ex.stdin;
@@ -173,7 +230,7 @@ export async function mount(root) {
           h("pre", { class: "code", style: { fontSize: "0.72rem" }, html: highlight(CHEAT, "bdai") }))),
       h("section", { class: "card flush editor-wrap" },
         h("div", { class: "editor-toolbar" }, runBtn, stopBtn, inspectBtn, saveBtn, h("div", { class: "grow" }), exampleSel),
-        editor),
+        editor, problemsBar),
       h("section", { class: "card flush console" },
         h("div", { style: { padding: "0 12px" } }, tabsHost),
         consoleBody, stdinBox, consoleMeta)));
@@ -191,7 +248,7 @@ export async function mount(root) {
     try {
       const r = await api.post("/api/dsl/run", { source, stdin: stdinBox.value });
       if (id !== playback) return;
-      errorLine = r.error?.line ?? null;
+      runProblem = r.error ? { severity: "error", length: 0, ...r.error } : null;
       sync();
       play(r, id);    // not awaited: Run stays usable while the output plays
     } catch (err) {
@@ -283,7 +340,7 @@ export async function mount(root) {
   async function loadScripts() {
     const { scripts } = await api.get("/api/dsl/scripts");
     fill(scriptsHost, scripts.length ? scripts.map((sc) => h("div", { class: `list-item ${sc.name === currentName ? "active" : ""}`,
-      onClick: () => { textarea.value = sc.source; currentName = sc.name; sync(); loadScripts(); } },
+      onClick: () => { textarea.value = sc.source; edited(); currentName = sc.name; sync(); loadScripts(); } },
       icon("code", 16), h("div", { class: "grow" }, h("div", { class: "small" }, sc.name), h("div", { class: "meta" }, fmt.ago(sc.updated_at))),
       h("button", { class: "btn ghost sm", title: "Delete", onClick: async (e) => {
         e.stopPropagation();
@@ -294,6 +351,7 @@ export async function mount(root) {
 
   setTabs();
   sync();
+  edited();     // check the script that is already in the editor
   loadScripts();
   run();
   return () => { playback += 1; };   // leaving the page ends any playback
@@ -314,6 +372,49 @@ function openQuote(line) {
     }
   }
   return quote;
+}
+
+// ------------------------------------------------------------------ squiggles
+// Turn problems (1-based line/col) into character ranges of the source.  A
+// problem with no length covers the word or symbol at its column, or the last
+// character before it when it points past the end of a line ("missing ')'").
+function markRanges(src, list) {
+  const starts = [0];
+  for (let i = 0; i < src.length; i++) if (src[i] === "\n") starts.push(i + 1);
+  const marks = [];
+  for (const p of list) {
+    if (!p || !p.line) continue;
+    const lineIdx = Math.min(p.line, starts.length) - 1;
+    const lineEnd = lineIdx + 1 < starts.length ? starts[lineIdx + 1] - 1 : src.length;
+    let start = Math.min(starts[lineIdx] + Math.max(p.col, 1) - 1, lineEnd);
+    let length = p.length || (src.slice(start).match(/^(?:[A-Za-z_]\w*|\d[\w.]*|[^\s])/)?.[0].length ?? 0);
+    if (!length || start >= lineEnd) {
+      let j = Math.min(start, src.length) - 1;
+      while (j >= 0 && /\s/.test(src[j])) j--;
+      if (j < 0) continue;
+      start = j;
+      length = 1;
+    }
+    const line = src.slice(0, start).split("\n").length;
+    marks.push({ ...p, line, start, end: start + length });
+  }
+  marks.sort((x, y) => x.start - y.start || (x.severity === "error" ? -1 : 1));
+  return marks.filter((m, i) => i === 0 || m.start >= marks[i - 1].end);   // no overlaps
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+}
+
+// The same text as the editor, invisible, with the marked ranges underlined.
+function lintHtml(src, marks) {
+  let out = "", at = 0;
+  for (const m of marks) {
+    out += escapeHtml(src.slice(at, m.start));
+    out += `<span class="squiggle ${m.severity === "error" ? "err" : "warn"}">${escapeHtml(src.slice(m.start, m.end))}</span>`;
+    at = m.end;
+  }
+  return out + escapeHtml(src.slice(at)) + "\n";
 }
 
 function fmtSeconds(ms) {

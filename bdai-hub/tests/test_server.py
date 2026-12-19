@@ -281,6 +281,18 @@ class FeatureTests(ServerTestCase):
         status, _, _ = self.admin.post("/api/dsl/run", {"source": src, "stdin": 5})
         self.assertEqual(status, 400)
 
+    def test_dsl_check_finds_mistakes_without_running(self):
+        _, _, r = self.admin.post("/api/dsl/check", {"source": 'pritn("hi")\nprint(1'})
+        self.assertEqual(r["problems"][0]["severity"], "error")      # a syntax error stops the parse
+        self.assertEqual(r["problems"][0]["kind"], "SyntaxError")
+        _, _, r = self.admin.post("/api/dsl/check", {"source": 'pritn("hi")'})
+        self.assertEqual([(p["line"], p["col"], p["length"]) for p in r["problems"]], [(1, 1, 5)])
+        self.assertIn("Did you mean 'print'", r["problems"][0]["message"])
+        _, _, r = self.admin.post("/api/dsl/check", {"source": "while true { }"})   # never runs
+        self.assertEqual(r["problems"], [])
+        status, _, _ = self.admin.post("/api/dsl/check", {"source": 5})
+        self.assertEqual(status, 400)
+
     def test_text_sentiment(self):
         _, _, r = self.admin.post("/api/ml/text", {"text": "This is wonderful and fast"})
         self.assertEqual(r["label"], "positive")

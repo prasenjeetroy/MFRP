@@ -1,5 +1,5 @@
 """
-bdai.api.dsl_api -- Run BDAI Script, inspect its tokens/AST, save scripts.
+bdai.api.dsl_api -- Run BDAI Script, check it as you type, inspect its tokens/AST, save scripts.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import time
 from ..dsl import EXAMPLES, DSLError, Interpreter, parse, tokenize
 from ..dsl import ast as dsl_ast
 from ..dsl.builtins import catalog
+from ..dsl.lint import check
 from ..web import HTTPError
 from .training import heavy_job
 
@@ -40,6 +41,12 @@ def register(app, ctx):
                f"Ran script ({len(source.splitlines())} lines): "
                + ("ok" if result["ok"] else result["error"]["kind"]))
         return result
+
+    @app.post("/api/dsl/check", auth=True,
+              summary="Find syntax errors and unknown names without running the script")
+    def check_source(req):
+        # Only parses: nothing runs, so it is cheap and safe to call as you type.
+        return {"problems": check(_source(req))}
 
     @app.post("/api/dsl/inspect", auth=True,
               summary="Show the lexer tokens and parser AST for a program (for learning)")

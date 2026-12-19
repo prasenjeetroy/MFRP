@@ -622,6 +622,35 @@ class BlinkTests(unittest.TestCase):
         self.assertEqual(error_of('-- blink "." after time(1000), clr_scrn, loop() while true')["kind"], "LimitError")
 
 
+class LintTests(unittest.TestCase):
+    def test_syntax_errors_and_unknown_names(self):
+        from bdai.dsl.lint import check
+        self.assertEqual(check('print("a"')[0]["kind"], "SyntaxError")
+        probs = check('pritn("hi")\nx = 1\nprint(x, y)')
+        self.assertEqual([(p["line"], p["col"], p["length"]) for p in probs], [(1, 1, 5), (3, 10, 1)])
+        self.assertIn("Did you mean 'print'?", probs[0]["message"])
+
+    def test_names_made_anywhere_are_known(self):
+        from bdai.dsl.lint import check
+        src = """define f(a) { return a + later }
+later = 2
+sq = n ==> n * n
+for i in range(3) { print(i, sq(i), [k for k in [1]]) }
+group P { let x = 0
+  fn show() { print(self.x) } }
+const C = 1
+m(1 * 1) = row1: [1]
+-- blink t"{times}", loop() while times <= 2
+r = 1 / 0 *{{if Error print(err)}}*
+print(f(1), P, C, m, None, True, pi)"""
+        self.assertEqual(check(src), [])
+
+    def test_every_example_is_clean(self):
+        from bdai.dsl.lint import check
+        for key, example in EXAMPLES.items():
+            self.assertEqual(check(example["source"]), [], key)
+
+
 class FunctionTests(unittest.TestCase):
     def test_define_is_a_function(self):
         src = 'define function(param1, param2) {\n  return t"{param1}, {param2}"\n}\nprint(function("Hello", "UFGHSJ-JHDJDJJ"))'

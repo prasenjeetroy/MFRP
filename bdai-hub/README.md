@@ -273,7 +273,7 @@ print(t"You entered {my_input}")
 **Set methods:** `send(x)` (or `add`), `delete(x)` (or `remove`), `discard(x)`, `union`, `intersection`, `difference`, `issubset`, `issuperset`, `copy`, `clear`. A set has no order, so it has no `insert` and no `[index]`.
 **Python-style built-ins:** `input`, `int`, `float`, `str`, `bool`, `list`, `set`, `dict`, `matrix`, `identity`, `zeros`, `sorted`, `reversed`, `any`, `all`, `chr`, `ord`, `divmod`, `bin`, `oct`, `hex`, `isinstance`, plus the older `len`, `range`, `sum`, `min`, `max`, `abs`, `round`, `zip`, `enumerate`, `map`, `filter`. `help()` lists them all, and `help(x.method)` explains one.
 
-In DSL Studio, the answers for `?` and `input()` go in the **Input** box under the output, one per line, because the script runs on the server and can't stop to wait for you. In a terminal (`python3 -m bdai.dsl`), it asks for real. The editor closes brackets and quotes for you, and Enter keeps the indentation (one level more after `{`, `(`, `[` or `start`).
+In DSL Studio, the answers for `?` and `input()` go in the **Input** box under the output, one per line, because the script runs on the server and can't stop to wait for you. In a terminal (`python3 -m bdai.dsl`), it asks for real. The editor closes brackets and quotes for you, and Enter keeps the indentation (one level more after `{`, `(`, `[` or `start`). As you type, the editor checks your script without running it: a **red wavy line** marks a syntax error (and the error from your last Run), and a **yellow wavy line** marks a name that is never made anywhere in the script, usually a typo (`pritn` → "Did you mean 'print'?"). The list under the editor says what's wrong; click a row to jump there. The browser's own spelling and grammar checks (Microsoft Editor in Edge, Chrome, Grammarly) are turned off in the code editor.
 
 ### Functions, one-line if and catching errors
 
@@ -338,7 +338,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 203 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 207 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 
