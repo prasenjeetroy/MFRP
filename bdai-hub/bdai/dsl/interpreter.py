@@ -490,8 +490,8 @@ class Interpreter:
                 continue
 
     # -- waits, groups and modules -----------------------------------------
-    def wait(self, node, env):
-        ms = self.eval(node.ms, env)
+    def wait(self, node, env, ms_node=None):
+        ms = self.eval(ms_node or node.ms, env)
         if not isinstance(ms, (int, float)) or isinstance(ms, bool):
             self.error(node, f"time() needs a number of milliseconds, not a {type_name(ms)}")
         if ms != ms or ms < 0:
@@ -503,6 +503,29 @@ class Interpreter:
                                 node.line, node.col)
         self.waited_ms += ms
         self.emit({"type": "wait", "ms": ms})
+
+    def exec_Blink(self, node, env):
+        """Show each part on the same line ("inline" text items), with its wait;
+        clr_scrn parts clear; loop() while ... runs the parts again."""
+        local = Environment(env, block=True)     # `times` is the round number
+        times = 1
+        while True:
+            local.define("times", times)
+            if times > 1:
+                if not truthy(self.eval(node.loop, local)):
+                    return None
+                self.tick(node)
+            for part in node.parts:
+                if part is None:
+                    self.emit({"type": "clear"})
+                    continue
+                value, ms = part
+                self.emit({"type": "text", "text": to_str(self.eval(value, local)), "inline": True})
+                if ms is not None:
+                    self.wait(node, local, ms)
+            if node.loop is None:
+                return None
+            times += 1
 
     def exec_Delay(self, node, env):
         self.wait(node, env)

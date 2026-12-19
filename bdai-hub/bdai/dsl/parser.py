@@ -22,6 +22,8 @@ Grammar (EBNF-ish, lowest precedence first):
 
     timing     := "--" "delay" "time" "(" expr ")"
                 | "--" "after" "time" "(" expr ")" ( block | statement )
+                | "--" "blink" part ("," part)* ("," "loop" "(" ")" "while" expr)?
+    part       := "clr_scrn" | expr ("after" "time" "(" expr ")")?
     group      := "group" IDENT "{" ( "let" IDENT ("=" expr)? | fn_decl )* "}"
     module     := "module" IDENT ":" "start" statement* "end"
     use        := "use" IDENT
@@ -216,15 +218,12 @@ class Parser:
     # -- timing, groups and modules -------------------------------------------
     def timing_stmt(self):
         t = self.advance()                       # the "--"
-        if not (self.check("IDENT", "after") or self.check("IDENT", "delay")):
-            self.error("After '--' write 'after time(ms) ...' or 'delay time(ms)'")
+        if not any(self.check("IDENT", w) for w in ("after", "delay", "blink")):
+            self.error("After '--' write 'after time(ms) ...', 'delay time(ms)' or 'blink ...'")
         word = self.advance().value
-        if not self.check("IDENT", "time"):
-            self.error(f"Expected time(milliseconds) after '{word}', e.g. -- {word} time(2000)")
-        self.advance()
-        self.expect_op("(", " after 'time'")
-        ms = self.expression()
-        self.expect_op(")", " to close time(...)")
+        if word == "blink":
+            return self.blink(t)
+        ms = self.time_call(word)
         if word == "delay":
             return self.node(A.Delay, t, ms)
         if self.at_end_of_statement():
@@ -232,6 +231,51 @@ class Parser:
         if self.check_op("{"):
             return self.node(A.After, t, ms, self.block("after"), True)
         return self.node(A.After, t, ms, [self.statement()], False)
+
+    def time_call(self, word):
+        """time(ms), after the word that needs it."""
+        if not self.check("IDENT", "time"):
+            self.error(f"Expected time(milliseconds) after '{word}', e.g. -- {word} time(2000)")
+        self.advance()
+        self.expect_op("(", " after 'time'")
+        ms = self.expression()
+        self.expect_op(")", " to close time(...)")
+        return ms
+
+    def blink(self, t):
+        """-- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 10"""
+        parts, loop = [], None
+        while True:
+            if self.check("IDENT", "loop") and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
+                self.advance()
+                self.advance()
+                self.expect_op(")", " after loop(")
+                if not self.check_kw("while"):
+                    self.error("Expected 'while' after loop(), e.g. loop() while times <= 10")
+                self.advance()
+                loop = self.expression()
+                if self.check_op(","):
+                    self.error("loop() while ... must be the last part of a blink")
+                break
+            if self.check("IDENT", "clr_scrn"):
+                self.advance()
+                if self.check_op("("):
+                    self.advance()
+                    self.expect_op(")", " after clr_scrn(")
+                parts.append(None)
+            else:
+                if self.at_end_of_statement():
+                    self.error('Say what to show, e.g. -- blink "." after time(300), clr_scrn')
+                value = self.expression()
+                ms = None
+                if self.check("IDENT", "after"):
+                    self.advance()
+                    ms = self.time_call("after")
+                parts.append((value, ms))
+            if not self.check_op(","):
+                break
+            self.advance()
+        return self.node(A.Blink, t, parts, loop)
 
     def group_stmt(self):
         t = self.advance()                       # "group"

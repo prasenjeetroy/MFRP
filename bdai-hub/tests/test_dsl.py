@@ -579,6 +579,40 @@ print(my_list[3], my_list[-1], len(my_set), my_matrix[2][0])
                          ["Enter a number: 42", "You entered 42", "25 Ho-ho-ho! 6 7"])
 
 
+class BlinkTests(unittest.TestCase):
+    def test_the_example_from_the_request(self):
+        src = ('-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), '
+               'clr_scrn, loop() while times <= 10\nprint("done")')
+        r = run(src)
+        self.assertTrue(r["ok"], r["error"])
+        third = 1000 / 3
+        one_round = [("text", ".", True), ("wait", third), ("text", ".", True), ("wait", third),
+                     ("text", ".", True), ("wait", third), ("clear",)]
+        got = [(o["type"], o["text"], o["inline"]) if o["type"] == "text" and o.get("inline")
+               else (o["type"], o["ms"]) if o["type"] == "wait" else (o["type"],) if o["type"] == "clear"
+               else (o["type"], o["text"]) for o in r["output"]]
+        self.assertEqual(got, one_round * 10 + [("text", "done")])
+
+    def test_times_is_the_round_number_and_stays_inside(self):
+        r = run('-- blink t"{times}", "-", loop() while times <= 3')
+        self.assertEqual("".join(o["text"] for o in r["output"]), "1-2-3-")
+        self.assertTrue(all(o.get("inline") for o in r["output"]))
+        self.assertEqual(error_of('-- blink "x", loop() while times < 2\nprint(times)')["kind"], "NameError")
+
+    def test_runs_once_without_loop(self):
+        self.assertEqual(items('-- blink "a" after time(10), "b"'), [("text", "a"), ("wait", 10), ("text", "b")])
+
+    def test_mistakes_are_explained(self):
+        self.assertIn("Say what to show", error_of("-- blink")["message"])
+        self.assertIn("Expected 'while'", error_of('-- blink ".", loop()')["message"])
+        self.assertIn("last part", error_of('-- blink loop() while true, "."')["message"])
+        self.assertIn("time(milliseconds)", error_of('-- blink "." after 300')["message"])
+        self.assertIn("'blink ...'", error_of("-- flash")["message"])
+
+    def test_an_endless_blink_hits_a_limit(self):
+        self.assertEqual(error_of('-- blink "." after time(1000), clr_scrn, loop() while true')["kind"], "LimitError")
+
+
 class FunctionTests(unittest.TestCase):
     def test_define_is_a_function(self):
         src = 'define function(param1, param2) {\n  return t"{param1}, {param2}"\n}\nprint(function("Hello", "UFGHSJ-JHDJDJJ"))'

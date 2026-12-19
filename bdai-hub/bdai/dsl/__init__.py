@@ -262,6 +262,12 @@ print("The screen was cleared.")
   print("A { block } can follow 'after' too.")
   print("clock() counts the waits:", round(clock() - started) >= 6000)
 }
+
+# -- blink: each part on the same line; loop() while ... repeats (times = round number)
+print("Thinking")
+-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 5
+-- blink t"{times} " after time(200), loop() while times <= 5
+print("Done!")
 ''',
     },
     "groups": {

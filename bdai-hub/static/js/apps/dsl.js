@@ -13,6 +13,7 @@
  *
  * Scripts run on the server, which sends back the whole output at once.
  * Answers for `?` and input() go with the script, from the Input box.
+ * `-- blink` text arrives as "text" items marked inline, which join the line before.
  * `-- delay time(ms)` and `clr_scrn` arrive as "wait" and "clear" items, and
  * play() shows the output in real time: it pauses for each wait and empties
  * the screen for each clear.  Stop, or running again, ends the playback.
@@ -210,8 +211,13 @@ export async function mount(root) {
       if (item.type === "clear") fill(consoleBody);
       else if (item.type === "wait") {
         if (!(await countdown(item.ms, id))) return;
+      } else if (item.inline && consoleBody.lastElementChild?.dataset.open) {
+        consoleBody.lastElementChild.append(item.text);   // -- blink: same line
+        consoleBody.scrollTop = consoleBody.scrollHeight;
       } else {
-        consoleBody.append(renderItem(item));
+        const node = renderItem(item);
+        if (item.inline) node.dataset.open = "1";
+        consoleBody.append(node);
         consoleBody.scrollTop = consoleBody.scrollHeight;
       }
     }
@@ -383,6 +389,7 @@ m @ m               # matrix product; m.T, m.det()
 l |> map(sq)        # pipe = map(l, sq)
 -- delay time(2000)  # wait 2 s
 -- after time(5000) clr_scrn
+-- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 5
 group Point {       # like a class
   let x = 0
   fn __constructor__(x) { self.x = x }

@@ -190,6 +190,8 @@ print("Get ready")
 # Clears the screen after 5000 milliseconds (5 seconds), then does the next work
 -- delay time(2000)
 # Waits 2000 milliseconds (2 seconds), then runs the lines after it
+-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 10
+# Displays . then waits 1/3 of a second, . then 1/3 s, . then 1/3 s, clears, and starts again: 10 times
 
 group Point {                      # like a class
   let x = 0
@@ -213,10 +215,11 @@ print(twice(5))
 | `-- delay time(ms)` | Waits `ms` milliseconds, then carries on (at most 10 minutes; 1 hour in total per run) |
 | `-- after time(ms) ...` | Waits, then does one statement or a `{ block }` |
 | `clr_scrn` | Clears the output screen; the brackets are optional |
+| `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once |
 | `group Name { ... }` | Fields (`let`), methods (`fn`), `__constructor__` runs on `Name(...)`, `self` is the object |
 | `module name : start ... end` | Runs its code once and keeps what it defines under `name`; `use name` copies it all in |
 
-Scripts run on the server, which never sleeps: a wait is recorded in the output, and DSL Studio plays the output back with the real pauses (Stop ends it early). `clock()` counts the waits. In the terminal, waits really pause and `clr_scrn` clears the terminal. `group`, `module`, `use`, `start`, `end`, `after`, `delay` and `time` are only special in these positions, so they still work as variable names.
+Scripts run on the server, which never sleeps: a wait is recorded in the output, and DSL Studio plays the output back with the real pauses (Stop ends it early). `clock()` counts the waits. In the terminal, waits really pause and `clr_scrn` clears the terminal. `group`, `module`, `use`, `start`, `end`, `after`, `delay`, `blink`, `loop` and `time` are only special in these positions, so they still work as variable names.
 
 ### Variables, data structures and input (Python-style)
 
@@ -335,7 +338,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 197 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 202 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 

@@ -257,6 +257,16 @@ class Delay(Node):
 
 
 @dataclass
+class Blink(Node):
+    """-- blink part, part, ..., loop() while cond
+
+    parts: (value_node, ms_node_or_None), or None for clr_scrn.  Each value is
+    shown on the same line, then the wait; `times` is the round number."""
+    parts: list
+    loop: object        # the loop() while condition, or None to run once
+
+
+@dataclass
 class After(Node):
     """-- after time(ms) <statement or { block }>: wait, then do it."""
     ms: Node

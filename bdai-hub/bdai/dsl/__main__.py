@@ -90,13 +90,31 @@ def render(item: dict) -> str:
     return item.get("text", "")
 
 
+_line_open = False      # did a -- blink leave the terminal line open?
+
+
+def end_line():
+    """Finish a line a -- blink left open, before anything else is written."""
+    global _line_open
+    if _line_open:
+        print(flush=True)
+        _line_open = False
+
+
 def show(item: dict, pause: bool = True):
+    global _line_open
     kind = item.get("type")
     if kind == "wait":
         if pause:
             sys.stdout.flush()
             time.sleep(item["ms"] / 1000)
-    elif kind == "clear":
+        return
+    if kind == "text" and item.get("inline"):
+        print(item.get("text", ""), end="", flush=True)     # -- blink: same line
+        _line_open = True
+        return
+    end_line()
+    if kind == "clear":
         if sys.stdout.isatty():
             print("\033[2J\033[H", end="", flush=True)    # ANSI: clear screen, cursor home
         else:
@@ -119,13 +137,16 @@ def run_source(interp: Interpreter, source: str, show_result: bool = False,
     def ask(prompt: str) -> str:
         # `? "Your name: "` in a terminal: show what came before, then really ask.
         show_pending()
+        end_line()
         return input(prompt)
 
     interp.on_input = ask
     try:
         result = interp.run(source)
         show_pending()
+        end_line()
     except KeyboardInterrupt:
+        end_line()
         print("\nStopped.", file=sys.stderr)
         return False
     if result["ok"] and show_result and result["result"] is not None and not result["output"]:
