@@ -513,6 +513,8 @@ class Interpreter:
             local.define("times", times)
             if times > 1:
                 if not truthy(self.eval(node.loop, local)):
+                    if node.clear_at_end:               # the animation is over
+                        self.emit({"type": "clear"})
                     return None
                 self.tick(node)
             for part in node.parts:

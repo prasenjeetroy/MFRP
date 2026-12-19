@@ -605,9 +605,18 @@ class BlinkTests(unittest.TestCase):
     def test_mistakes_are_explained(self):
         self.assertIn("Say what to show", error_of("-- blink")["message"])
         self.assertIn("Expected 'while'", error_of('-- blink ".", loop()')["message"])
-        self.assertIn("last part", error_of('-- blink loop() while true, "."')["message"])
+        self.assertIn("only clr_scrn can come", error_of('-- blink loop() while true, "."')["message"])
         self.assertIn("time(milliseconds)", error_of('-- blink "." after 300')["message"])
         self.assertIn("'blink ...'", error_of("-- flash")["message"])
+
+    def test_a_final_clr_scrn_clears_once_after_the_animation(self):
+        src = 'print("Loading")\n--blink "." after time(100), ".." after time(100), loop() while times <= 2, clr_scrn\nprint("Ready")'
+        self.assertEqual(items(src), [("text", "Loading"), ("text", "."), ("wait", 100), ("text", ".."), ("wait", 100),
+                                      ("text", "."), ("wait", 100), ("text", ".."), ("wait", 100), ("clear",),
+                                      ("text", "Ready")])
+        # a clr_scrn part before loop() still clears every round
+        each = items('-- blink "." after time(1), clr_scrn, loop() while times <= 3, clr_scrn')
+        self.assertEqual(each.count(("clear",)), 4)
 
     def test_an_endless_blink_hits_a_limit(self):
         self.assertEqual(error_of('-- blink "." after time(1000), clr_scrn, loop() while true')["kind"], "LimitError")

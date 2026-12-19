@@ -267,6 +267,9 @@ print("The screen was cleared.")
 print("Thinking")
 -- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 5
 -- blink t"{times} " after time(200), loop() while times <= 5
+print("")
+# clr_scrn as the very last parameter: clear once, after the whole animation
+-- blink "Loading" after time(300), "." after time(300), "." after time(300), loop() while times <= 2, clr_scrn
 print("Done!")
 ''',
     },

@@ -22,7 +22,7 @@ Grammar (EBNF-ish, lowest precedence first):
 
     timing     := "--" "delay" "time" "(" expr ")"
                 | "--" "after" "time" "(" expr ")" ( block | statement )
-                | "--" "blink" part ("," part)* ("," "loop" "(" ")" "while" expr)?
+                | "--" "blink" part ("," part)* ("," "loop" "(" ")" "while" expr ("," "clr_scrn")?)?
     part       := "clr_scrn" | expr ("after" "time" "(" expr ")")?
     group      := "group" IDENT "{" ( "let" IDENT ("=" expr)? | fn_decl )* "}"
     module     := "module" IDENT ":" "start" statement* "end"
@@ -243,8 +243,10 @@ class Parser:
         return ms
 
     def blink(self, t):
-        """-- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 10"""
-        parts, loop = [], None
+        """-- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 10, clr_scrn
+
+        A clr_scrn after loop() clears once, when the whole animation is over."""
+        parts, loop, clear_at_end = [], None, False
         while True:
             if self.check("IDENT", "loop") and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
                 self.advance()
@@ -255,7 +257,14 @@ class Parser:
                 self.advance()
                 loop = self.expression()
                 if self.check_op(","):
-                    self.error("loop() while ... must be the last part of a blink")
+                    self.advance()
+                    if not self.check("IDENT", "clr_scrn"):
+                        self.error("After loop() while ... only clr_scrn can come (to clear the screen at the end)")
+                    self.advance()
+                    if self.check_op("("):
+                        self.advance()
+                        self.expect_op(")", " after clr_scrn(")
+                    clear_at_end = True
                 break
             if self.check("IDENT", "clr_scrn"):
                 self.advance()
@@ -275,7 +284,7 @@ class Parser:
             if not self.check_op(","):
                 break
             self.advance()
-        return self.node(A.Blink, t, parts, loop)
+        return self.node(A.Blink, t, parts, loop, clear_at_end)
 
     def group_stmt(self):
         t = self.advance()                       # "group"

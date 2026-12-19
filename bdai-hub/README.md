@@ -215,7 +215,7 @@ print(twice(5))
 | `-- delay time(ms)` | Waits `ms` milliseconds, then carries on (at most 10 minutes; 1 hour in total per run) |
 | `-- after time(ms) ...` | Waits, then does one statement or a `{ block }` |
 | `clr_scrn` | Clears the output screen; the brackets are optional |
-| `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once |
+| `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once. A `clr_scrn` as the very last parameter, after `loop() while ...`, clears the screen once, when the whole animation is over: `-- blink "." after time(300), "." after time(300), loop() while times <= 5, clr_scrn` |
 | `group Name { ... }` | Fields (`let`), methods (`fn`), `__constructor__` runs on `Name(...)`, `self` is the object |
 | `module name : start ... end` | Runs its code once and keeps what it defines under `name`; `use name` copies it all in |
 
@@ -338,7 +338,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 202 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 203 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions and error handling) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
 
 ## Security notes
 

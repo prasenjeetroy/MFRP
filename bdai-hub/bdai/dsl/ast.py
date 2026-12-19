@@ -264,6 +264,7 @@ class Blink(Node):
     shown on the same line, then the wait; `times` is the round number."""
     parts: list
     loop: object        # the loop() while condition, or None to run once
+    clear_at_end: bool = False   # a clr_scrn after loop(): clear once the animation is over
 
 
 @dataclass
