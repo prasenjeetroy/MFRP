@@ -29,7 +29,7 @@ __all__ = ["Interpreter", "run", "parse", "tokenize", "DSLError", "DSLSyntaxErro
 
 FUNCTIONS = '''# Functions, one-line if, and catching errors.
 
-define greet(param1, param2) {     # define is the same as fn
+define greet(param1, param2) {     # define makes a function
   return t"{param1}, {param2}"
 }
 print(greet("Hello", "UFGHSJ-JHDJDJJ"))
@@ -99,7 +99,7 @@ EXAMPLES = {
 let name = "Data Scientist"
 print("Hello,", name + "!")
 
-fn square(x) {
+define square(x) {
   return x * x
 }
 
@@ -108,16 +108,16 @@ for i in range(1, 6) {
 }
 
 # Lambdas + the pipe operator: x |> f(y) means f(x, y)
-let evens = range(10) |> filter(fn(n) => n % 2 == 0) |> map(fn(n) => n * 10)
+let evens = range(10) |> filter((n) ==> n % 2 == 0) |> map((n) ==> n * 10)
 print("evens x10:", evens)
 ''',
     },
     "functions": {
         "title": "2. Functions & closures",
         "source": '''# Functions are values: pass them around, return them
-fn make_counter() {
+define make_counter() {
   let count = 0
-  return fn() {
+  return define() {
     count += 1
     return count
   }
@@ -129,17 +129,17 @@ next()
 print("counter is at", next())
 
 # Recursion
-fn fib(n) {
+define fib(n) {
   if n < 2 { return n }
   return fib(n - 1) + fib(n - 2)
 }
 print("fib(15) =", fib(15))
 
 # Higher-order functions
-let total = reduce([1, 2, 3, 4, 5], fn(acc, x) => acc + x, 0)
+let total = reduce([1, 2, 3, 4, 5], (acc, x) ==> acc + x, 0)
 print("sum via reduce:", total)
 let words = ["banana", "kiwi", "apple"]
-print("sorted by length:", sort(words, fn(w) => len(w)))
+print("sorted by length:", sort(words, (w) ==> len(w)))
 ''',
     },
     "iris": {
@@ -212,7 +212,7 @@ chart("scatter", flat, {title: "True species (PCA view)"})
 chart("scatter", flat, {title: "k-means clusters", color: km.labels})
 
 # Elbow method: inertia vs k
-let curve = map(range(1, 8), fn(k) => kmeans(iris, k).inertia)
+let curve = map(range(1, 8), (k) ==> kmeans(iris, k).inertia)
 chart("line", curve, {title: "Elbow curve (k = 1..7)"})
 ''',
     },
@@ -279,15 +279,15 @@ print("Done!")
 group Account {
   let owner = "nobody"
   let balance = 0
-  fn __constructor__(owner, balance) {
+  define __constructor__(owner, balance) {
     self.owner = owner
     self.balance = balance
   }
-  fn deposit(amount) {
+  define deposit(amount) {
     self.balance += amount
     return self
   }
-  fn describe() {
+  define describe() {
     return format("{} has {}", self.owner, self.balance)
   }
 }
@@ -299,7 +299,7 @@ print(account, type(account))
 
 module stats : start
   let version = "1.0"
-  fn spread(xs) {
+  define spread(xs) {
     return max(xs) - min(xs)
   }
 end
@@ -314,7 +314,7 @@ print([[1, 5], [2, 8]] |> map(spread))
         "stdin": "12\nBhavyam",
         "source": PYTHON_STYLE,
     },
-    "functions": {
+    "errors": {
         "title": "13. Functions & errors",
         "stdin": "10\n0",
         "source": FUNCTIONS,

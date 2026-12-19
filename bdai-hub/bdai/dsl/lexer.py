@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from .errors import DSLSyntaxError
 
 KEYWORDS = {
-    "let", "fn", "return", "if", "elif", "else", "while", "for", "in",
+    "let", "return", "if", "elif", "else", "while", "for", "in",
     "break", "continue", "true", "false", "null", "and", "or", "not",
 }
 

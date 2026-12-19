@@ -464,10 +464,10 @@ const LIMIT = 3     # can't be changed
 let y = 1           # only in this { block }
 print(t"x is {x}, half {x / 2:.1f}")
 age = ? "Age: " input_type = int
-fn add(a, b) {      # function
+define add(a, b) {      # function
   return a + b
 }
-define hi(name) {   # same as fn
+define hi(name) {   # a function
   return t"Hi, {name}"
 }
 sq = n ==> n * n    # short function
@@ -493,8 +493,8 @@ l |> map(sq)        # pipe = map(l, sq)
 -- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 5
 group Point {       # like a class
   let x = 0
-  fn __constructor__(x) { self.x = x }
+  define __constructor__(x) { self.x = x }
 }
 module tools : start
-  fn twice(n) { return n * 2 }
+  define twice(n) { return n * 2 }
 end                 # tools.twice(4), use tools`;

@@ -13,7 +13,7 @@ Grammar (EBNF-ish, lowest precedence first):
                 | "clr_scrn" | "---" | expression
     let        := "let" IDENT "=" expression
     const      := "const" IDENT "=" expression
-    fn_decl    := ("fn" | "define") IDENT "(" params? ")" block
+    fn_decl    := "define" IDENT "(" params? ")" block     (fn is gone: define is the only way)
     matrix     := IDENT "(" expr "*" expr ")" "=" ( "row1" ":" list ) ( "rowN" ":" list )*
     if         := "if" expr block ("elif" expr block)* ("else" block)?
     while      := "while" expr block
@@ -34,8 +34,7 @@ positions, so older scripts that use them as variable names still work.
 
     expression := assignment
     assignment := conditional (("=" | "+=" | "-=" | "*=" | "/=") assignment)?
-    conditional:= pipe guard* ( "if" or "else" conditional | ("if" catch)+ )?
-                                  a if c else b       a / b *{{if ZeroDivisionError print("...")}}*
+    conditional:= pipe guard* ( "if" or "else" conditional )?        a if c else b
     guard      := "*{{" ("if" catch)+ "}}*"     a / b *{{if ZeroDivisionError print("...")}}*
     catch      := ERROR_NAME ("(" expr ")")? pipe        Error(x) only: a custom check
     pipe       := or ("|>" or)*             a |> f(b)   ==>   f(a, b)
@@ -50,12 +49,12 @@ positions, so older scripts that use them as variable names still work.
     postfix    := primary ( "(" args ")" | "[" index "]" | "." IDENT )*
     index      := expr | expr? ":" expr? (":" expr?)?       a slice, as in Python
     primary    := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | IDENT
-                | "(" expr ")" | list | list_comp | dict | set | fn_literal | input | arrow
+                | "(" expr ")" | list | list_comp | dict | set | define_lit | input | arrow
     arrow      := ( "(" params? ")" | IDENT ) ("==>" | "=>") conditional
     list_comp  := "[" expr "for" IDENT "in" expr ("if" expr)? "]"
     set        := "{" expr ("," expr)* "}"          ({} alone is an empty dict)
     input      := "?" sum? ("input_type" "=" IDENT)?
-    fn_literal := "fn" "(" params? ")" ( block | "=>" expression )
+    define_lit := "define" "(" params? ")" block     a nameless function with a block body
 """
 
 from __future__ import annotations
@@ -169,7 +168,9 @@ class Parser:
                 return self.matrix_stmt()
             if t.value == "define" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == "(":
-                return self.fn_stmt()           # define name(...) { } is fn name(...) { }
+                return self.fn_stmt()           # define name(...) { ... }
+            if self.old_fn():
+                self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
             if t.value == "group" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == "{":
                 return self.group_stmt()
@@ -186,11 +187,9 @@ class Parser:
                 return self.node(A.ExprStmt, t, call)
         if t.type == "KEYWORD":
             handler = {
-                "let": self.let_stmt, "fn": self.fn_stmt, "return": self.return_stmt,
+                "let": self.let_stmt, "return": self.return_stmt,
                 "if": self.if_stmt, "while": self.while_stmt, "for": self.for_stmt,
             }.get(t.value)
-            if t.value == "fn" and self.tokens[self.i + 1].type != "IDENT":
-                handler = None     # anonymous fn used as an expression statement
             if handler:
                 return handler()
             if t.value == "break":
@@ -296,8 +295,9 @@ class Parser:
             if self.check("EOF"):
                 self.error(f"Group '{name}' is missing its closing '}}'", t)
             member = self.tok
-            if (self.check_kw("fn") or self.check("IDENT", "define")) \
-                    and self.peek_tok().type == "IDENT":
+            if self.old_fn():
+                self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
+            if self.check("IDENT", "define") and self.peek_tok().type == "IDENT":
                 method = self.fn_stmt()
                 member_name = method.name
                 methods.append(method)
@@ -409,7 +409,7 @@ class Parser:
         return params
 
     def fn_stmt(self):
-        t = self.advance()                       # "fn" or "define"
+        t = self.advance()                       # "define"
         name = self.expect_ident(f" after '{t.value}'")
         params = self.params()
         return self.node(A.FnDecl, t, name, params, self.block(f"function '{name}'"))
@@ -512,21 +512,38 @@ class Parser:
             clauses.append((t.value, arg, self.pipe()))
         return clauses
 
-    def arrow_after_parens(self) -> bool:
-        """Is this ( ... ) the parameters of  (a, b) ==> a + b ?"""
-        depth, j = 0, self.i
+    def after_parens(self, j: int):
+        """The token after the ( ... ) that starts at token j, or None."""
+        depth = 0
         while j < len(self.tokens):
             t = self.tokens[j]
             if t.type == "EOF":
-                return False
+                return None
             if t.type == "OP" and t.value in "([{":
                 depth += 1
             elif t.type == "OP" and t.value in ")]}":
                 depth -= 1
                 if depth == 0:
-                    nxt = self.tokens[j + 1]
-                    return nxt.type == "OP" and nxt.value in ("==>", "=>")
+                    return self.tokens[j + 1]
             j += 1
+        return None
+
+    def arrow_after_parens(self) -> bool:
+        """Is this ( ... ) the parameters of  (a, b) ==> a + b ?"""
+        nxt = self.after_parens(self.i)
+        return nxt is not None and nxt.type == "OP" and nxt.value in ("==>", "=>")
+
+    def old_fn(self) -> bool:
+        """Is this the old `fn name(...) {` or `fn(x) => ...` / `fn(x) { ... }`?
+        (fn is an ordinary name now, so `fn(2)` is still a call.)"""
+        if not self.check("IDENT", "fn"):
+            return False
+        nxt = self.peek_tok()
+        if nxt.type == "IDENT":
+            return True
+        if nxt.type == "OP" and nxt.value == "(":
+            after = self.after_parens(self.i + 1)
+            return after is not None and after.type == "OP" and after.value in ("{", "=>", "==>")
         return False
 
     def arrow(self, params, t):
@@ -656,6 +673,11 @@ class Parser:
         if self.check_op("!"):
             self.error("Write 'not x' for 'not'. '!' goes between two sets: a ! b is what they share")
         if t.type == "IDENT":
+            if t.value == "define" and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
+                return self.define_literal()       # define(x) { ... }: a nameless function
+            if self.old_fn():
+                self.error("BDAI Script uses define instead of fn: write (x) ==> x * 2, "
+                           "or define(x) { ... } for a function with several lines")
             self.advance()
             if self.check_op("==>"):             # x ==> x * 2
                 return self.arrow([t.value], t)
@@ -667,8 +689,6 @@ class Parser:
             if t.value == "null":
                 self.advance()
                 return self.node(A.Null, t)
-            if t.value == "fn":
-                return self.fn_literal()
         if self.check_op("(") and self.arrow_after_parens():
             return self.arrow(self.params(), t)    # (a, b) ==> a + b
         if self.check_op("("):
@@ -820,16 +840,14 @@ class Parser:
                 self.error(f"input_type can be {', '.join(INPUT_TYPES)}; not '{kind}'")
         return self.node(A.Input, t, prompt, kind)
 
-    def fn_literal(self):
+    def define_literal(self):
+        """define(a, b) { ... } -- a function without a name, as a value."""
         t = self.advance()
         params = self.params()
-        if self.check_op("=>"):
-            self.advance()
-            expr = self.expression()
-            body = [A.Return(expr, line=t.line, col=t.col)]
-        else:
-            body = self.block("function")
-        return self.node(A.FnLit, t, params, body)
+        if self.check_op("=>", "==>"):
+            self.error("For a one-expression function write (a, b) ==> a + b; "
+                       "define(a, b) takes a { block }")
+        return self.node(A.FnLit, t, params, self.block("function"))
 
 
 def parse(source: str) -> A.Program:

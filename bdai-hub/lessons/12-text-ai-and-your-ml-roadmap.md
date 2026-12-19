@@ -198,5 +198,5 @@ Most people learn ML by calling `model.fit()` and hoping for the best. You have 
 ```bdai
 let skills = ["functions", "HTTP", "security", "frontend", "regression", "trees", "neural nets", "clustering", "languages", "text"]
 print("You covered", len(skills), "topics:")
-skills |> map(fn(s) => "  ✓ " + s) |> join("\n") |> print()
+skills |> map((s) ==> "  ✓ " + s) |> join("\n") |> print()
 ```

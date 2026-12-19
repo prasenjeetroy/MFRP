@@ -43,17 +43,17 @@ Now write it yourself. This fits `y = 3x + 2` from noisy points:
 
 ```bdai
 seed(1)
-let xs = map(range(40), fn(i) => i / 10)
-let ys = map(xs, fn(x) => 3 * x + 2 + (random() - 0.5))
+let xs = map(range(40), (i) ==> i / 10)
+let ys = map(xs, (x) ==> 3 * x + 2 + (random() - 0.5))
 
 let w = 0
 let b = 0
 let lr = 0.05
 let losses = []
 for epoch in range(200) {
-  let errors = map(range(len(xs)), fn(i) => w * xs[i] + b - ys[i])
-  push(losses, mean(map(errors, fn(e) => e * e)))
-  let gw = 2 * mean(map(range(len(xs)), fn(i) => errors[i] * xs[i]))
+  let errors = map(range(len(xs)), (i) ==> w * xs[i] + b - ys[i])
+  push(losses, mean(map(errors, (e) ==> e * e)))
+  let gw = 2 * mean(map(range(len(xs)), (i) ==> errors[i] * xs[i]))
   let gb = 2 * mean(errors)
   w -= lr * gw
   b -= lr * gb
@@ -102,9 +102,9 @@ zₖ = wₖ·x + bₖ           pₖ = e^(zₖ) / Σⱼ e^(zⱼ)
 
 ```bdai
 let z = [2.0, 1.0, 0.1]
-let ez = map(z, fn(v) => exp(v))
+let ez = map(z, (v) ==> exp(v))
 let total = sum(ez)
-print("softmax:", map(ez, fn(v) => round(v / total, 3)))
+print("softmax:", map(ez, (v) ==> round(v / total, 3)))
 ```
 
 ### Cross-entropy loss

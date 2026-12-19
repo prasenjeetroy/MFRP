@@ -195,15 +195,15 @@ print("Get ready")
 
 group Point {                      # like a class
   let x = 0
-  fn __constructor__(x) {
+  define __constructor__(x) {
     self.x = x
   }
-  fn show() { print("x =", self.x) }
+  define show() { print("x =", self.x) }
 }
 Point(3).show()
 
 module tools : start
-  fn twice(n) { return n * 2 }
+  define twice(n) { return n * 2 }
 end
 print(tools.twice(4))              # name.member
 use tools                          # or bring every member in
@@ -216,7 +216,7 @@ print(twice(5))
 | `-- after time(ms) ...` | Waits, then does one statement or a `{ block }` |
 | `clr_scrn` | Clears the output screen; the brackets are optional |
 | `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once. A `clr_scrn` as the very last parameter, after `loop() while ...`, clears the screen once, when the whole animation is over: `-- blink "." after time(300), "." after time(300), loop() while times <= 5, clr_scrn` |
-| `group Name { ... }` | Fields (`let`), methods (`fn`), `__constructor__` runs on `Name(...)`, `self` is the object |
+| `group Name { ... }` | Fields (`let`), methods (`define`), `__constructor__` runs on `Name(...)`, `self` is the object |
 | `module name : start ... end` | Runs its code once and keeps what it defines under `name`; `use name` copies it all in |
 
 Scripts run on the server, which never sleeps: a wait is recorded in the output, and DSL Studio plays the output back with the real pauses (Stop ends it early). `clock()` counts the waits. In the terminal, waits really pause and `clr_scrn` clears the terminal. `group`, `module`, `use`, `start`, `end`, `after`, `delay`, `blink`, `loop` and `time` are only special in these positions, so they still work as variable names.
@@ -278,7 +278,7 @@ In DSL Studio, the answers for `?` and `input()` go in the **Input** box under t
 ### Functions, one-line if and catching errors
 
 ```bdai
-# Defining functions (define is the same as fn)
+# Defining functions
 define function(param1, param2) {
     return t"{param1}, {param2}"
 }
@@ -302,7 +302,7 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
 
 | Write | What it does |
 |---|---|
-| `define name(a, b) { ... }` | Makes a function, the same as `fn`. Works inside a `group` too |
+| `define name(a, b) { ... }` | Makes a function. Works inside a `group` too. `define(a, b) { ... }` without a name is a function value with several lines; for one expression use `(a, b) ==> ...`. (The old `fn` keyword is gone: writing it gives an error that says to use `define`.) |
 | `(a, b) ==> expr`, `n ==> expr`, `() ==> expr` | A short function that gives back `expr` (`=>` also works after the brackets) |
 | `x if condition else y` | A one-line if, as in Python. Chain them: `a if c1 else b if c2 else c` |
 | `expr *{{if ZeroDivisionError handler}}*` | Runs `expr`; if it fails with that error, runs `handler` instead, and the handler's value is the result. An error handler is always written inside `*{{ }}*`, straight after the part it guards, so it can sit on one branch of a one-line if. More clauses: `*{{if IndexError h1 if KeyError h2}}*`. A line that starts with `*{{` carries on the line above |

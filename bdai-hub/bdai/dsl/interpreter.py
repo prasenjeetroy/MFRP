@@ -67,7 +67,7 @@ class Function:
         self.closure = closure
 
     def __repr__(self):
-        return f"<fn {self.name}({', '.join(self.params)})>"
+        return f"<function {self.name}({', '.join(self.params)})>"
 
 
 class Group:

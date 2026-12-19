@@ -113,9 +113,9 @@ gain = impurity(parent) − weighted impurity(children)
 ```
 
 ```bdai
-fn gini(counts) {
+define gini(counts) {
   let total = sum(counts)
-  return 1 - sum(map(counts, fn(c) => (c / total) * (c / total)))
+  return 1 - sum(map(counts, (c) ==> (c / total) * (c / total)))
 }
 print("pure [10, 0]:     ", gini([10, 0]))
 print("mixed [5, 5]:     ", gini([5, 5]))

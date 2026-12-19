@@ -5,7 +5,7 @@ let name = "Data Scientist"
 print("Hello,", name + "!")
 
 # functions, loops, conditionals
-fn describe_number(n) {
+define describe_number(n) {
   if n % 15 == 0 { return "FizzBuzz" }
   elif n % 3 == 0 { return "Fizz" }
   elif n % 5 == 0 { return "Buzz" }
@@ -15,7 +15,7 @@ print(join(map(range(1, 16), describe_number), " "))
 
 # lists, dicts and the pipe operator
 let scores = {ada: 91, grace: 87, alan: 78, linus: 95}
-let ranked = keys(scores) |> sort(fn(k) => -scores[k])
+let ranked = keys(scores) |> sort((k) ==> -scores[k])
 for pair in enumerate(ranked) {
   print(format("#{} {} ({})", pair[0] + 1, pair[1], scores[pair[1]]))
 }

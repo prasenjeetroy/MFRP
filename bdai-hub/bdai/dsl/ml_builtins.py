@@ -261,7 +261,7 @@ def b_select(interp, args, node):
 
 @builtin("where", 2, 2, "data")
 def b_where(interp, args, node):
-    """where(dataset, fn(row) => bool) -- keep rows matching a condition."""
+    """where(dataset, (row) ==> bool) -- keep rows matching a condition."""
     d = _dataset(args[0])
     fn = args[1]
     keep = []

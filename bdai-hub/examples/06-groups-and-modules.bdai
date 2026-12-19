@@ -5,15 +5,15 @@
 group Account {
   let owner = "nobody"
   let balance = 0
-  fn __constructor__(owner, balance) {
+  define __constructor__(owner, balance) {
     self.owner = owner
     self.balance = balance
   }
-  fn deposit(amount) {
+  define deposit(amount) {
     self.balance += amount
     return self
   }
-  fn describe() {
+  define describe() {
     return format("{} has {}", self.owner, self.balance)
   }
 }
@@ -25,7 +25,7 @@ print(account, type(account))
 
 module stats : start
   let version = "1.0"
-  fn spread(xs) {
+  define spread(xs) {
     return max(xs) - min(xs)
   }
 end

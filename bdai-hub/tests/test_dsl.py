@@ -67,7 +67,7 @@ class ParserTests(unittest.TestCase):
 
     def test_else_if_and_elif(self):
         src = """
-fn grade(n) {
+define grade(n) {
   if n >= 90 { return "A" } elif n >= 80 { return "B" } else if n >= 70 { return "C" } else { return "F" }
 }
 print(grade(95), grade(85), grade(75), grade(10))
@@ -78,9 +78,9 @@ print(grade(95), grade(85), grade(75), grade(10))
 class InterpreterTests(unittest.TestCase):
     def test_closures(self):
         src = """
-fn counter() {
+define counter() {
   let n = 0
-  return fn() { n += 1; return n }
+  return define() { n += 1; return n }
 }
 let c = counter()
 c()
@@ -90,11 +90,11 @@ print(c())
         self.assertEqual(output(src), ["3"])
 
     def test_recursion(self):
-        self.assertEqual(output("fn f(n) { if n < 2 { return n }\n return f(n-1) + f(n-2) }\nprint(f(15))"),
+        self.assertEqual(output("define f(n) { if n < 2 { return n }\n return f(n-1) + f(n-2) }\nprint(f(15))"),
                          ["610"])
 
     def test_higher_order_builtins(self):
-        src = 'print(range(10) |> filter(fn(n) => n % 2 == 0) |> map(fn(n) => n * n) |> sum())'
+        src = 'print(range(10) |> filter((n) ==> n % 2 == 0) |> map((n) ==> n * n) |> sum())'
         self.assertEqual(output(src), ["120"])
 
     def test_loops_break_continue(self):
@@ -120,7 +120,7 @@ print(out, j)
                          ['HI! 1 + 2 ["a", "b"]'])
 
     def test_scoping_rules(self):
-        err = error_of("fn f() { let a = 1\n let a = 2 }\nf()")
+        err = error_of("define f() { let a = 1\n let a = 2 }\nf()")
         self.assertIn("already declared", err["message"])
 
     def test_did_you_mean(self):
@@ -142,7 +142,7 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(result["error"]["kind"], "LimitError")
 
     def test_runaway_recursion_is_stopped(self):
-        err = error_of("fn f(n) { return f(n + 1) }\nf(0)")
+        err = error_of("define f(n) { return f(n + 1) }\nf(0)")
         self.assertIn("recursion", err["message"].lower())
 
     def test_output_flood_is_stopped(self):
@@ -199,7 +199,7 @@ print(x)"""
         self.assertEqual(items(src), [("wait", 10), ("wait", 20), ("text", "12"), ("text", "2")])
 
     def test_waits_inside_loops_and_functions(self):
-        src = """fn beep(n) {
+        src = """define beep(n) {
   -- delay time(n * 100)
   return n
 }
@@ -244,12 +244,12 @@ class GroupTests(unittest.TestCase):
         src = """group Point {
   let x = 0
   let y = 0
-  fn __constructor__(x, y) {
+  define __constructor__(x, y) {
     self.x = x
     self.y = y
   }
-  fn length() { return (self.x ** 2 + self.y ** 2) ** 0.5 }
-  fn moved(dx) { return Point(self.x + dx, self.y) }
+  define length() { return (self.x ** 2 + self.y ** 2) ** 0.5 }
+  define moved(dx) { return Point(self.x + dx, self.y) }
 }
 let p = Point(3, 4)
 print(p.length(), p.moved(1).x, p.x)
@@ -260,7 +260,7 @@ print(p.length(), p, type(p), type(Point))"""
     def test_defaults_are_fresh_for_every_object(self):
         src = """group Bag {
   let items = []
-  fn add(x) { push(self.items, x) }
+  define add(x) { push(self.items, x) }
 }
 let a = Bag()
 let b = Bag()
@@ -270,7 +270,7 @@ print(len(a.items), len(b.items))"""
 
     def test_the_example_shape(self):
         src = """group GroupName {
-    fn __constructor__(prm) {
+    define __constructor__(prm) {
         self.prm = prm
     }
 }
@@ -280,7 +280,7 @@ print(GroupName(7).prm)"""
     def test_group_errors(self):
         cases = {
             "group G { }\nG(1)": "no __constructor__",
-            "group G { fn __constructor__(a) { } }\nG()": "takes 1 arguments",
+            "group G { define __constructor__(a) { } }\nG()": "takes 1 arguments",
             "group G { let a = 1 }\nprint(G().b)": "has no field 'b'",
             "group G { print(1) }": "inside a group",
             "group G { let a = 1\nlet a = 2 }": "already has a member",
@@ -294,7 +294,7 @@ class ModuleTests(unittest.TestCase):
     def test_members_assignment_and_use(self):
         src = """module tools : start
   let factor = 2
-  fn scale(n) { return n * factor }
+  define scale(n) { return n * factor }
 end
 print(tools.scale(5), tools.factor, tools)
 tools.factor = 10
@@ -379,7 +379,7 @@ class VariableTests(unittest.TestCase):
         self.assertEqual(output('variable = "my variable"\nprint(variable)'), ["my variable"])
 
     def test_assignment_changes_the_outer_variable(self):
-        self.assertEqual(output("x = 1\nfn bump() { x = x + 1 }\nbump()\nbump()\nprint(x)"), ["3"])
+        self.assertEqual(output("x = 1\ndefine bump() { x = x + 1 }\nbump()\nbump()\nprint(x)"), ["3"])
 
     def test_new_variable_in_a_block_outlives_the_block(self):
         self.assertEqual(output("if true { found = 5 }\nprint(found)"), ["5"])
@@ -389,7 +389,7 @@ class VariableTests(unittest.TestCase):
         self.assertIn("Undefined variable", error_of("if true { let inner = 1 }\nprint(inner)")["message"])
 
     def test_new_variable_in_a_function_is_local(self):
-        self.assertIn("Undefined variable", error_of("fn f() { local = 1 }\nf()\nprint(local)")["message"])
+        self.assertIn("Undefined variable", error_of("define f() { local = 1 }\nf()\nprint(local)")["message"])
 
     def test_assignment_can_shadow_a_builtin(self):
         self.assertEqual(output("count = 0\ncount += 2\nprint(count)"), ["2"])
@@ -538,7 +538,7 @@ class MatrixTests(unittest.TestCase):
         self.assertIn("only numbers", error_of('m(1 * 1) = row1: ["a"]')["message"])
 
     def test_a_call_is_still_a_call(self):
-        self.assertEqual(output("fn f(x) { return x }\nprint(f(2 * 3))"), ["6"])
+        self.assertEqual(output("define f(x) { return x }\nprint(f(2 * 3))"), ["6"])
 
 
 class PythonBuiltinTests(unittest.TestCase):
@@ -637,13 +637,23 @@ later = 2
 sq = n ==> n * n
 for i in range(3) { print(i, sq(i), [k for k in [1]]) }
 group P { let x = 0
-  fn show() { print(self.x) } }
+  define show() { print(self.x) } }
 const C = 1
 m(1 * 1) = row1: [1]
 -- blink t"{times}", loop() while times <= 2
 r = 1 / 0 *{{if Error print(err)}}*
 print(f(1), P, C, m, None, True, pi)"""
         self.assertEqual(check(src), [])
+
+    def test_examples_are_all_listed_in_order(self):
+        # Each example needs its own key: a repeated key silently replaces the
+        # earlier example while keeping its place in the list.
+        import re
+        from pathlib import Path
+        keys = re.findall(r'^    "(\w+)": \{$', Path("bdai/dsl/__init__.py").read_text(), re.M)
+        self.assertEqual(len(keys), len(set(keys)), keys)
+        numbers = [int(e["title"].split(".")[0]) for e in EXAMPLES.values()]
+        self.assertEqual(numbers, list(range(1, len(EXAMPLES) + 1)))
 
     def test_every_example_is_clean(self):
         from bdai.dsl.lint import check
@@ -652,6 +662,18 @@ print(f(1), P, C, m, None, True, pi)"""
 
 
 class FunctionTests(unittest.TestCase):
+    def test_fn_is_gone_and_define_does_everything(self):
+        self.assertEqual(output("define add(a, b) { return a + b }\nprint(add(1, 2))"), ["3"])
+        self.assertEqual(output("sq = define(n) {\n  return n * n\n}\nprint(sq(4), sq)"), ["16 <function <lambda>(n)>"])
+        for old in ("fn add(a, b) { return a + b }", "x = fn(n) => n * 2", "y = fn(n) { return n }",
+                    "group P {\n  fn show() { print(1) }\n}"):
+            err = error_of(old)
+            self.assertEqual(err["kind"], "SyntaxError", old)
+            self.assertIn("define instead of fn", err["message"])
+        self.assertIn("(a, b) ==> a + b", error_of("f = define(x) => x")["message"])
+        # fn is an ordinary name now
+        self.assertEqual(output("fn = (x) ==> x * 10\nprint(fn(2))"), ["20"])
+
     def test_define_is_a_function(self):
         src = 'define function(param1, param2) {\n  return t"{param1}, {param2}"\n}\nprint(function("Hello", "UFGHSJ-JHDJDJJ"))'
         self.assertEqual(output(src), ["Hello, UFGHSJ-JHDJDJJ"])

@@ -33,11 +33,11 @@ f, df = ACTIVATIONS[self.activation]
 BDAI Script, the language in DSL Studio, treats functions the same way:
 
 ```bdai
-fn shout(text) { return upper(text) + "!" }
+define shout(text) { return upper(text) + "!" }
 let speak = shout
 print(speak("hello"))
 
-let ops = {double: fn(x) => x * 2, square: fn(x) => x * x}
+let ops = {double: (x) ==> x * 2, square: (x) ==> x * x}
 print(ops.square(7))
 ```
 
@@ -103,8 +103,8 @@ app.use(auth_middleware(ctx.sessions))
 Run the same idea in BDAI Script:
 
 ```bdai
-fn make_multiplier(n) {
-  return fn(x) => x * n
+define make_multiplier(n) {
+  return (x) ==> x * n
 }
 let triple = make_multiplier(3)
 print(triple(14))
@@ -182,13 +182,13 @@ print(squares, evens, total, by_len, best["name"])
 
 ```bdai
 let nums = [5, 3, 8, 1, 9, 2]
-print("squares:", map(nums, fn(n) => n * n))
-print("evens:  ", filter(nums, fn(n) => n % 2 == 0))
-print("total:  ", reduce(nums, fn(acc, n) => acc + n, 0))
-print("sorted by distance from 5:", sort(nums, fn(n) => abs(n - 5)))
+print("squares:", map(nums, (n) ==> n * n))
+print("evens:  ", filter(nums, (n) ==> n % 2 == 0))
+print("total:  ", reduce(nums, (acc, n) ==> acc + n, 0))
+print("sorted by distance from 5:", sort(nums, (n) ==> abs(n - 5)))
 
 # The pipe operator chains the same steps left to right
-range(20) |> filter(fn(n) => n % 3 == 0) |> map(fn(n) => n * n) |> print()
+range(20) |> filter((n) ==> n % 3 == 0) |> map((n) ==> n * n) |> print()
 ```
 
 ## 6. Generators: lazy sequences
@@ -240,9 +240,9 @@ That is the real signature from `bdai/ml/model_selection.py`. `int | None` means
 4. Write a generator `windows(xs, n)` that yields every run of `n` neighbouring items. Moving averages use this.
 
 ```bdai
-fn compose(f, g) {
-  return fn(x) => f(g(x))
+define compose(f, g) {
+  return (x) ==> f(g(x))
 }
-let inc_then_double = compose(fn(x) => x * 2, fn(x) => x + 1)
+let inc_then_double = compose((x) ==> x * 2, (x) ==> x + 1)
 print(inc_then_double(5))   # expect 12
 ```

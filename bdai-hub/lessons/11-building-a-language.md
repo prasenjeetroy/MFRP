@@ -48,14 +48,14 @@ let total = sum([
 print(total)
 ```
 
-The lexer keeps a **stack** of open brackets. While the top of the stack is `(` or `[`, newlines are ignored. Inside `{ }` they still count, because blocks contain statements. An early version used a simple depth counter and broke on `map(xs, fn(x) { ... })`, a block nested inside a call. The stack fixed that.
+The lexer keeps a **stack** of open brackets. While the top of the stack is `(` or `[`, newlines are ignored. Inside `{ }` they still count, because blocks contain statements. An early version used a simple depth counter and broke on `map(xs, define(x) { ... })`, a block nested inside a call. The stack fixed that.
 
 A line that starts with `|>` or `.` continues the previous line, so pipelines can be written one step per line:
 
 ```bdai
 range(1, 30)
-  |> filter(fn(n) => n % 7 == 0)
-  |> map(fn(n) => n * n)
+  |> filter((n) ==> n % 7 == 0)
+  |> map((n) ==> n * n)
   |> print()
 ```
 
@@ -74,7 +74,7 @@ product    := unary (("*" | "/" | "%") unary)*
 unary      := "-" unary | power
 power      := postfix ("**" unary)?
 postfix    := primary ( "(" args ")" | "[" expr "]" | "." IDENT )*
-primary    := NUMBER | STRING | IDENT | "(" expr ")" | list | dict | fn
+primary    := NUMBER | STRING | IDENT | "(" expr ")" | list | dict | define
 ```
 
 **Precedence comes from the call order.** `sum` calls `product` for each operand, so `*` binds tighter than `+`:
@@ -156,10 +156,10 @@ def lookup(self, name):
 Every block (`if`, a loop body, a function call) gets a new child environment. A function value captures the environment **where it was defined**. That is lexical scoping, and it is what makes closures work:
 
 ```bdai
-fn make_account(balance) {
+define make_account(balance) {
   return {
-    deposit: fn(x) { balance += x; return balance },
-    get: fn() => balance
+    deposit: define(x) { balance += x; return balance },
+    get: () ==> balance
   }
 }
 let acct = make_account(100)
@@ -195,8 +195,8 @@ Each new feature touches the same three stages. Here is how four of them were ad
 ```bdai
 group Counter {
   let count = 0
-  fn __constructor__(start) { self.count = start }
-  fn up() {
+  define __constructor__(start) { self.count = start }
+  define up() {
     self.count += 1
     return self.count
   }
@@ -226,7 +226,7 @@ Anyone logged in can run code on the server, so the interpreter enforces limits 
 `tick()` counts every node evaluated and checks the clock every 2,000 steps.
 
 ```bdai
-fn forever(n) { return forever(n + 1) }
+define forever(n) { return forever(n + 1) }
 forever(0)
 ```
 

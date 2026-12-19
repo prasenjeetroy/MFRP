@@ -129,7 +129,7 @@ def b_help(interp, args, node):
         if isinstance(fn, Builtin):
             interp.print(fn.doc or f"{fn.name}: no documentation")
         elif isinstance(fn, Function):
-            interp.print(f"fn {fn.name}({', '.join(fn.params)}) -- user-defined function")
+            interp.print(f"define {fn.name}({', '.join(fn.params)}) -- user-defined function")
         else:
             interp.print(f"{to_str(fn, True)} is a {type_name(fn)}, not a function")
         return None
@@ -446,7 +446,7 @@ def b_unique(interp, args, node):
 
 @builtin("map", 2, 2, "func")
 def b_map(interp, args, node):
-    """map(list, fn) -- apply fn to every item.  [1,2,3] |> map(fn(x) => x * 2)"""
+    """map(list, fn) -- apply fn to every item.  [1,2,3] |> map((x) ==> x * 2)"""
     fn = _callable(args[1], "map function")
     return [interp.call(fn, [v], node) for v in _list(args[0])]
 
@@ -460,7 +460,7 @@ def b_filter(interp, args, node):
 
 @builtin("reduce", 3, 3, "func")
 def b_reduce(interp, args, node):
-    """reduce(list, fn, start) -- combine items: reduce([1,2,3], fn(a,b) => a+b, 0) == 6."""
+    """reduce(list, fn, start) -- combine items: reduce([1,2,3], (a,b) ==> a+b, 0) == 6."""
     fn = _callable(args[1], "reduce function")
     acc = args[2]
     for v in _list(args[0]):

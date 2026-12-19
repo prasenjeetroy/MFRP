@@ -20,7 +20,7 @@ It minimises **inertia**, the sum of squared distances from points to their cent
 Write it yourself on 1-D data:
 
 ```bdai
-fn mean_or_zero(g) {
+define mean_or_zero(g) {
   if len(g) == 0 { return 0 }
   return mean(g)
 }
@@ -30,12 +30,12 @@ for step in range(6) {
   # assign
   let groups = [[], [], []]
   for x in xs {
-    let d = map(centres, fn(c) => abs(x - c))
+    let d = map(centres, (c) ==> abs(x - c))
     push(groups[index_of(d, min(d))], x)
   }
   # update
   centres = map(groups, mean_or_zero)
-  print("step", step, "centres:", map(centres, fn(c) => round(c, 2)))
+  print("step", step, "centres:", map(centres, (c) ==> round(c, 2)))
 }
 ```
 
@@ -64,7 +64,7 @@ Inertia **always** falls as k grows: with k = n it reaches 0. Plot it and look f
 
 ```bdai
 let iris = dataset("iris")
-let curve = map(range(1, 9), fn(k) => kmeans(iris, k).inertia)
+let curve = map(range(1, 9), (k) ==> kmeans(iris, k).inertia)
 chart("line", curve, {title: "Elbow: inertia for k = 1..8"})
 ```
 
@@ -129,7 +129,7 @@ for i in range(30) {
   let norm = sqrt(dot(w, w))
   v = [w[0] / norm, w[1] / norm]
 }
-print("top eigenvector ≈", map(v, fn(x) => round(x, 4)), "  (exact: [0.7071, 0.7071])")
+print("top eigenvector ≈", map(v, (x) ==> round(x, 4)), "  (exact: [0.7071, 0.7071])")
 print("eigenvalue ≈", round(dot(v, [dot(C[0], v), dot(C[1], v)]), 4), "  (exact: 3)")
 ```
 
