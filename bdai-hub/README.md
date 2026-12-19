@@ -1,0 +1,377 @@
+# BDAI Hub
+
+**Big Data + AI learning server.** A self-contained, hi-tech web platform you can read from top to bottom: a Python HTTP framework, a login system, a machine-learning library, a programming language (BDAI Script) and 12 apps, all written from scratch on the Python standard library and vanilla HTML/CSS/JS. It comes with a 12-lesson Academy that teaches you how every part works.
+
+No `pip install`, no `npm install`, no build step.
+
+## Quick start
+
+```bash
+cd bdai-hub
+python3 server.py --demo
+```
+
+Open <http://127.0.0.1:8000> and log in as **demo / demo12345**, or register your own account. The first account ever registered becomes the admin.
+
+Requires Python 3.10+. Useful flags:
+
+| Flag | Meaning |
+|---|---|
+| `--port 9000` | listen on another port (default 8000) |
+| `--host 0.0.0.0` | reachable from other devices on your network |
+| `--db path.sqlite3` | database file (default `data/bdai.sqlite3`) |
+| `--demo` | create the demo account with a sample note and tasks |
+| `--quiet` | don't log every request |
+| `--secure-cookies` | mark cookies `Secure` (use when running behind HTTPS) |
+
+## Run it in the cloud (no download)
+
+### PythonAnywhere (free, keeps your data)
+
+PythonAnywhere's free plan keeps files permanently, so the SQLite database (accounts, notes, tasks, progress, saved models) survives. The app talks to it through WSGI (`wsgi.py`, `bdai/web/wsgi.py`).
+
+1. Create a free **Beginner** account at pythonanywhere.com.
+2. **Consoles → Bash**, then run:
+   `git clone -b claude/vibrant-feynman-h2hcmo https://github.com/prasenjeetroy/MFRP.git`
+3. **Web → Add a new web app → Next → Manual configuration** (not Flask or Django) **→** the newest Python 3 offered (3.10+) **→ Next**.
+4. On the **Web** tab, open the **WSGI configuration file** link (`/var/www/<username>_pythonanywhere_com_wsgi.py`), delete everything in it, paste the template below, fill in your values and **Save**. This file is private to your account; never put the real values in this repository.
+5. On the **Web** tab, under **Security**, switch **Force HTTPS** on.
+6. Press the green **Reload** button and open `https://<username>.pythonanywhere.com`.
+
+```python
+import os
+import sys
+
+os.environ["BDAI_ADMIN_USER"] = "your_username"
+os.environ["BDAI_ADMIN_PASSWORD"] = "a long password with digits 2026"
+os.environ["BDAI_ACCESS_KEY"] = "key that normal users type to log in"
+os.environ["BDAI_ADMIN_KEY"] = "key that admin accounts type to log in"
+os.environ["BDAI_ALLOW_REGISTRATION"] = "1"   # "0" = nobody else can sign up
+os.environ["BDAI_SECURE_COOKIES"] = "1"       # needs Force HTTPS
+os.environ["BDAI_TRUST_X_REAL_IP"] = "1"      # PythonAnywhere's proxy sends the visitor's IP
+
+sys.path.insert(0, "/home/YOUR_PYTHONANYWHERE_USERNAME/MFRP/bdai-hub")
+from wsgi import application  # noqa: E402,F401
+```
+
+Delete the `BDAI_ACCESS_KEY` / `BDAI_ADMIN_KEY` lines if you don't want keys. If a value contains a `"`, wrap it in single quotes instead.
+
+- **Something wrong?** The **Error log** link on the Web tab shows the reason (for example a weak `BDAI_ADMIN_PASSWORD`).
+- **Updating:** in a Bash console run `cd ~/MFRP && git pull`, then press **Reload**. Your data stays.
+- **Keeping it on:** free web apps must be extended every 3 months with the **Run until 3 months from today** button on the Web tab.
+
+### Render (free; add the GitHub backup to keep your data)
+
+Free web service:
+
+| Setting | Value |
+|---|---|
+| Branch | the branch that contains `bdai-hub/` |
+| Root Directory | `bdai-hub` |
+| Language / Runtime | Python 3 |
+| Build Command | `echo "no dependencies"` |
+| Start Command | `python3 -u server.py --host 0.0.0.0 --secure-cookies` |
+| Health Check Path | `/api/system/health` |
+
+Render tells the server which port to use through the `PORT` variable, and the server reads it. The site is public, so lock it with the environment variables below. Don't use `--demo` on a public site. On the free plan the service sleeps when idle, and its disk is wiped whenever it restarts (including waking from sleep). Turn on the GitHub backup below to keep your data.
+
+### Keeping Render's data: backup to a private GitHub repo
+
+With two environment variables set, the server saves its database to a **private** GitHub repository a few seconds after each change, and once more when Render stops it. When Render starts it again, it loads the last backup before opening the database. Every save is a commit, so GitHub also keeps the old versions.
+
+1. On GitHub, create a new repository, for example `bdai-data`. Choose **Private**, tick **Add a README file**, then click **Create repository**.
+2. Make a token: GitHub → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+   - **Repository access:** *Only select repositories* → `bdai-data`.
+   - **Permissions → Repository permissions → Contents:** *Read and write*.
+   - Generate it and copy it. GitHub shows it only once.
+3. On Render, open your service → **Environment**, add these two variables, then save and deploy:
+
+| Variable | Value |
+|---|---|
+| `BDAI_BACKUP_REPO` | `yourname/bdai-data` |
+| `BDAI_BACKUP_TOKEN` | the token |
+
+The log then shows `Backup   : yourname/bdai-data -- no backup yet, starting fresh` and, after the first change, `Backup: saved to GitHub`. After later restarts it shows `restored bdai.sqlite3.gz`.
+
+Things to know:
+
+- The server refuses to back up to a **public** repo, because the backup holds accounts (hashed passwords), notes and tasks.
+- If the backup can't be loaded when the server starts (wrong token, expired token, repo renamed), the server **stops with an error** instead of starting empty, so it never overwrites a good backup with an empty database. The error is in the Render log. When a token expires, make a new one and replace `BDAI_BACKUP_TOKEN`.
+- A change made in the last few seconds before a sudden crash can be lost; normal sleeps and restarts upload first.
+- Optional: `BDAI_BACKUP_FILE` changes the file name inside the repo (default `bdai.sqlite3.gz`).
+
+### Locking the Hub (environment variables)
+
+All optional; with none set, anyone can register and the first account becomes admin.
+
+| Variable | Effect |
+|---|---|
+| `BDAI_ADMIN_USER`, `BDAI_ADMIN_PASSWORD` | The owner's admin account, created (or repaired) on every start |
+| `BDAI_ALLOW_REGISTRATION` | `0` closes sign-ups completely |
+| `BDAI_ACCESS_KEY` | Normal users must enter this key to register and to log in |
+| `BDAI_ADMIN_KEY` | Admin accounts must enter this key to log in |
+
+Keep the values out of the code and the start command: the repository is public, but Render hides environment variable values. The startup log says which locks are on without printing any value. Use long keys (12+ characters).
+
+**GitHub Codespaces:** create a codespace on the branch, then run `cd bdai-hub` and `python3 server.py --demo`, and open the forwarded port 8000.
+
+## The 12 apps
+
+| App | What you learn |
+|---|---|
+| **ML Lab** | Train 10 algorithms on 8 datasets. See decision boundaries, confusion matrices, loss curves, feature importances and tree rules; save models and predict |
+| **Neural Playground** | Build a network layer by layer and watch the boundary form epoch by epoch |
+| **Cluster Lab** | k-means with the elbow curve, silhouette score and convergence |
+| **DSL Studio** | Write BDAI Script with syntax highlighting, auto-closing brackets and auto-indent; see tokens and the syntax tree; save scripts. Output plays back in real time, with `-- delay` waits and `clr_scrn`. An Input box answers `?` and `input()` |
+| **Data Explorer** | Upload a CSV for an automatic profile, histograms, a correlation heatmap and insights; train on your own data |
+| **Text AI** | Naive Bayes sentiment with per-word evidence, per-sentence analysis and term frequencies |
+| **Academy** | 12 lessons with progress tracking. BDAI Script examples open in DSL Studio; Python examples run in your browser with a ▶ Run Python button |
+| **Notes** | Markdown notes with search, tags and pins |
+| **Tasks** | Kanban board with drag and drop and optimistic updates |
+| **API Explorer** | Every endpoint listed from the live router; send requests and see raw JSON |
+| **System Monitor** | Live requests, status codes, busiest routes, memory, CPU and database rows |
+| **Profile** | Display name, password change, active sessions, sign out everywhere |
+
+Press **Ctrl/⌘ + K** anywhere to open the command palette.
+
+## The Academy (learning path)
+
+| # | Lesson | Topics |
+|---|---|---|
+| 1 | Welcome | architecture tour, request lifecycle |
+| 2 | Python functions | closures, decorators, `*args/**kwargs`, generators, introspection |
+| 3 | HTTP and a web framework | routing, middleware, static files, SQLite |
+| 4 | Login and security | PBKDF2, sessions, cookies, rate limits, CSRF, XSS, IDOR |
+| 5 | Frontend | ES modules, DOM building, fetch, routing, canvas, CSS grid |
+| 6 | ML foundations | train/test, overfitting, metrics, cross-validation |
+| 7 | Linear models | gradient descent by hand, logistic regression, softmax |
+| 8 | Trees, kNN, Bayes | Gini, random forests, choosing an algorithm |
+| 9 | Neural networks | backpropagation, initialisation, momentum, PyTorch mapping |
+| 10 | Unsupervised | k-means++, silhouette, PCA by power iteration |
+| 11 | Building a language | lexer, recursive-descent parser, interpreter, sandbox |
+| 12 | Text AI and roadmap | TF-IDF, EDA, NumPy → pandas → scikit-learn → PyTorch |
+
+Lessons are Markdown files in `lessons/`. Add `13-anything.md` and it appears in the Academy.
+
+### Running the Python examples
+
+Fence a Python example as ```` ```python run ```` and the Academy gives it a **▶ Run Python** button. The code runs in the learner's browser, never on the server, because running code that anyone sends would let them take over the machine. It uses [Pyodide](https://pyodide.org), real Python 3 compiled to WebAssembly, with NumPy, pandas and scikit-learn. Python downloads from the jsDelivr CDN on the first run (about 10 MB), and the browser caches it after that.
+
+- The examples of one lesson share their variables, like the cells of a notebook. Running an example first runs the ones above it that have not run yet.
+- Python runs in a Web Worker (`static/js/python-worker.js`), so a slow example never freezes the page. **Stop** ends the worker, and the next run starts Python again.
+- Only the worker file is allowed to load the CDN and WebAssembly (`WORKER_CSP` in `bdai/web/security.py`). Every page keeps the strict policy.
+- Mark only examples that run on their own. Excerpts of the Hub's code (methods using `self`, routes using `app`) stay plain ```` ```python ````. PyTorch, FastAPI and `hashlib.pbkdf2_hmac` are not available in Pyodide, so those examples stay plain too.
+
+## BDAI Script
+
+```bdai
+let parts = dataset("iris") |> shuffle(7) |> split(0.75)
+let model = train("tree", parts[0], {max_depth: 3})
+print("accuracy:", pct(evaluate(model, parts[1]).accuracy))
+explain(model)
+```
+
+Run it in DSL Studio, or from the terminal:
+
+```bash
+python3 -m bdai.dsl examples/04-house-prices.bdai   # run a file
+python3 -m bdai.dsl -e 'print(2 ** 10)'             # one-liner
+python3 -m bdai.dsl                                 # interactive REPL
+python3 -m bdai.dsl --tokens examples/01-hello.bdai # lexer output
+python3 -m bdai.dsl --ast examples/01-hello.bdai    # syntax tree
+python3 -m bdai.dsl --fast examples/06-groups-and-modules.bdai  # skip the waits
+```
+
+### Timers, groups and modules
+
+```bdai
+print("Get ready")
+-- after time(5000) clr_scrn
+# Clears the screen after 5000 milliseconds (5 seconds), then does the next work
+-- delay time(2000)
+# Waits 2000 milliseconds (2 seconds), then runs the lines after it
+-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 10
+# Displays . then waits 1/3 of a second, . then 1/3 s, . then 1/3 s, clears, and starts again: 10 times
+
+group Point {                      # like a class
+  let x = 0
+  define __constructor__(x) {
+    self.x = x
+  }
+  define show() { print("x =", self.x) }
+}
+Point(3).show()
+
+module tools : start
+  define twice(n) { return n * 2 }
+end
+print(tools.twice(4))              # name.member
+use tools                          # or bring every member in
+print(twice(5))
+```
+
+| Statement | What it does |
+|---|---|
+| `-- delay time(ms)` | Waits `ms` milliseconds, then carries on (at most 10 minutes; 1 hour in total per run) |
+| `-- after time(ms) ...` | Waits, then does one statement or a `{ block }` |
+| `clr_scrn` | Clears the output screen; the brackets are optional |
+| `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once. A `clr_scrn` as the very last parameter, after `loop() while ...`, clears the screen once, when the whole animation is over: `-- blink "." after time(300), "." after time(300), loop() while times <= 5, clr_scrn` |
+| `group Name { ... }` | Fields (`let`), methods (`define`), `__constructor__` runs on `Name(...)`, `self` is the object |
+| `module name : start ... end` | Runs its code once and keeps what it defines under `name`; `use name` copies it all in |
+
+Scripts run on the server, which never sleeps: a wait is recorded in the output, and DSL Studio plays the output back with the real pauses (Stop ends it early). `clock()` counts the waits. In the terminal, waits really pause and `clr_scrn` clears the terminal. `group`, `module`, `use`, `start`, `end`, `after`, `delay`, `blink`, `loop` and `time` are only special in these positions, so they still work as variable names.
+
+### Variables, data structures and input (Python-style)
+
+```bdai
+# Normal variable
+variable = "my variable"
+# Constant variable (non-editable)
+const var = 3
+
+# Template strings: like Python's f"", written t""
+print(t"{variable} and {var * 2}, two decimals: {3.14159:.2f}")
+
+my_list = [1, 2, 3, 4, 5, true, false, 6.5, "Hello", "Hi", "BDAIScript", 97, "Coding is fun!!!"]
+my_list.send("Ho-ho-ho!")   # adds "Ho-ho-ho!" at the end
+my_list.delete("Hi")        # removes the first "Hi"
+.insert(3, 25)              # a line starting with "." works on the same list: 25 goes to index 3
+---                         # ends that: the next "." line can't continue it
+print(my_list[3], my_list[-1], my_list[1:4])
+
+my_set = {1, 2, 3, 4, 5, 6}
+print(my_set + {7}, my_set ! {2, 9}, my_set - {1}, {1, 2} <= my_set, {1, 2} < {1, 2})
+
+person = {name: "Bhavyam", age: 12}       # a dict, like Python's
+print(person.keys(), person.get("city", "unknown"))
+
+my_matrix(3 * 3) = row1: [1, 2, 3] row2: [4, 5, 6] row3: [7, 8, 9]
+print(my_matrix @ my_matrix.T)
+print([x * x for x in range(5) if x % 2 == 0])
+```
+
+```bdai
+my_input = ? "Enter a number: " input_type = int
+print(t"You entered {my_input}")
+```
+
+| Write | What it does |
+|---|---|
+| `x = value` | Changes `x`, or makes it if it doesn't exist yet (like Python). A variable made inside an `if`/`for`/`while` block is still there after it. `let x = value` still makes one that lives only in its block |
+| `const NAME = value` | A variable that can never be given a new value: `NAME = 1`, `NAME += 1` and `let NAME` are errors |
+| `"say \"hi\""` | A backslash escapes the next character, as in Python: `print("\"")` prints `"`. Also `\'`, `\\` (one backslash), `\n` (new line) and `\t` (tab), in `t""` strings too |
+| `t"text {expr}"` | A template string. `{x:.2f}`, `{x:>8}` and the other Python format specs work; `{{` and `}}` are plain braces |
+| `[a, b, c]` | A list. `l[0]`, `l[-1]`, `l[1:3]`, `l[::-1]`, `x in l`, `len(l)`, `[expr for x in l if cond]` |
+| `{a, b, c}` | A set: each value once, in the order first added. `+` union, `!` what both share, `-` difference, `<=` subset, `<` proper subset (and `>=`, `>`). `{}` is an empty dict; `set()` is an empty set |
+| `{key: value}` | A dict (an object). `d.key`, `d["key"]`, `d.keys()`, `d.values()`, `d.items()`, `d.get(k, default)`, `d.pop(k)`, `d.update(other)` |
+| `m(R * C) = row1: [...] row2: [...]` | A matrix of R rows and C columns; the rows can go on separate lines. `m[i][j]`, `m.shape`, `m.T`, `m + m`, `m * 2`, `m @ m` (matrix product), `m @ [1, 2]`, `m.det()`, `m.inverse()`, `m.trace()`, `m.row(i)`, `m.col(j)`, `m.flatten()`. Also `matrix(rows)`, `identity(n)`, `zeros(r, c)` |
+| `? "prompt" input_type = int` | Asks for a value. `input_type` can be `str` (the default), `int`, `float`, `number` or `bool` (yes/no). `input("prompt")` is the same as `? "prompt"` |
+| `.method(...)` at the start of a line | Carries on from the line above. `send`, `delete`, `insert`, `sort`, `reverse`, `extend` and `clear` give back the same list (sets: `send`, `delete`), so the next line works on it. `---` on its own line ends the chain |
+
+**List methods:** `send(x)` (or `append`), `delete(x)` (or `remove`), `insert(index, x)`, `pop(index?)`, `index(x)`, `count(x)`, `sort(key_fn?, descending?)`, `reverse()`, `extend(other)`, `copy()`, `clear()`. As in Python, `insert` takes the index first, then the value.
+**Text methods:** `upper`, `lower`, `title`, `capitalize`, `swapcase`, `strip`, `lstrip`, `rstrip`, `split`, `join`, `replace`, `startswith`, `endswith`, `find`, `count`, `zfill`, `center`, `ljust`, `rjust`, `isdigit`, `isalpha`, `isalnum`, `isspace`, `islower`, `isupper`.
+**Set methods:** `send(x)` (or `add`), `delete(x)` (or `remove`), `discard(x)`, `union`, `intersection`, `difference`, `issubset`, `issuperset`, `copy`, `clear`. A set has no order, so it has no `insert` and no `[index]`.
+**Python-style built-ins:** `input`, `int`, `float`, `str`, `bool`, `list`, `set`, `dict`, `matrix`, `identity`, `zeros`, `sorted`, `reversed`, `any`, `all`, `chr`, `ord`, `divmod`, `bin`, `oct`, `hex`, `isinstance`, plus the older `len`, `range`, `sum`, `min`, `max`, `abs`, `round`, `zip`, `enumerate`, `map`, `filter`. `help()` lists them all, and `help(x.method)` explains one.
+
+In DSL Studio, the answers for `?` and `input()` go in the **Input** box under the output, one per line, because the script runs on the server and can't stop to wait for you. In a terminal (`python3 -m bdai.dsl`), it asks for real. The editor closes brackets and quotes for you, and Enter keeps the indentation (one level more after `{`, `(`, `[` or `start`). As you type, the editor checks your script without running it: a **red wavy line** marks a syntax error (and the error from your last Run), and a **yellow wavy line** marks a name that is never made anywhere in the script, usually a typo (`pritn` → "Did you mean 'print'?") once you use it (a name alone on its line isn't flagged, since it's usually `name = ...` half typed). The line you are typing on is left alone until you move to another line (Enter, a click, the arrow keys) or press Run, so a half-typed line doesn't light up. The list under the editor says what's wrong; click a row to jump there. The browser's own spelling and grammar checks (Microsoft Editor in Edge, Chrome, Grammarly) are turned off in the code editor.
+
+### Functions, one-line if and catching errors
+
+```bdai
+# Defining functions
+define function(param1, param2) {
+    return t"{param1}, {param2}"
+}
+function("Hello", "UFGHSJ-JHDJDJJ")
+
+# Short anonymous functions: (params) ==> expression
+operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
+*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
+*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None
+
+# Error handling
+num1 = ? "Enter a number: " input_type = float
+num2 = ? "Enter another number: " input_type = float
+print(num1 / num2) *{{if ZeroDivisionError print("Can't divide by zero")}}*
+
+# Custom errors
+a = "Hello"
+b = ", Hi"
+print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
+```
+
+| Write | What it does |
+|---|---|
+| `define name(a, b) { ... }` | Makes a function. Works inside a `group` too. `define(a, b) { ... }` without a name is a function value with several lines; for one expression use `(a, b) ==> ...`. (The old `fn` keyword is gone: writing it gives an error that says to use `define`.) |
+| `(a, b) ==> expr`, `n ==> expr`, `() ==> expr` | A short function that gives back `expr` (`=>` also works after the brackets) |
+| `x if condition else y` | A one-line if, as in Python. Chain them: `a if c1 else b if c2 else c` |
+| `expr *{{if ZeroDivisionError handler}}*` | Runs `expr`; if it fails with that error, runs `handler` instead, and the handler's value is the result. An error handler is always written inside `*{{ }}*`, straight after the part it guards, so it can sit on one branch of a one-line if. More clauses: `*{{if IndexError h1 if KeyError h2}}*`. A line that starts with `*{{` carries on the line above |
+| `*{{if Error handler}}*` | `Error` catches any error |
+| `*{{if Error(condition) handler}}*` | If the condition is true, the handler runs **instead of** the expression, e.g. `a ** b *{{if Error(a == 0 and b < 0) print("Invalid operation")}}*` |
+| `*{{if Error(value) handler}}*` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
+| `err` | Inside a handler: the error's message, e.g. `print(t"Oops: {err}")` |
+
+**Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError` (index out of range), `KeyError` (missing dict key), `NameError` (unknown variable), `AttributeError` (unknown method or field), `ValueError` (e.g. `int("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer left for `?`), `AssertionError`, `ImportError` (no saved script by that name), and `Error` for all of them. An error that isn't caught shows its type, e.g. `ZeroDivisionError: line 3, col 12: Division by zero`. The sandbox's limits (too many steps, too deep, too much output) can't be caught. `None`, `True` and `False` work as `null`, `true` and `false`.
+
+### Importing functions from your saved scripts
+
+Save a script in DSL Studio (**Save**, then it appears under **My scripts**), and any other script of yours can use what it defines:
+
+```bdai
+# saved as "maths"
+define sq(n) { return n * n }
+cube = n ==> n * sq(n)
+```
+
+```bdai
+import maths                 # the whole script as a module
+print(maths.sq(4), maths.cube(2))
+
+from maths import sq, cube   # just these names
+from maths import *          # everything it defines (names starting with _ stay private)
+import maths as m            # under another name: m.sq(3)
+import "My maths" as mm      # a saved name with spaces, in quotes, needs "as"
+```
+
+| Write | What it does |
+|---|---|
+| `import name` | Runs your saved script `name` once and keeps what it made under `name`, like a `module` |
+| `import name as other` | The same, under the name `other` |
+| `import "Saved name" as other` | For a saved name that isn't a single word |
+| `from name import a, b` | Brings `a` and `b` in directly |
+| `from name import *` | Brings in everything the script made |
+
+The name is matched loosely: case, spaces, dashes and underscores don't matter, so `import my_maths` finds a script saved as "My Maths". A script is run only once per Run, however often it is imported; its `print`s show up the first time. An imported script starts with only the built-ins, so it can't see the variables of the script that imports it, and two scripts can't import each other. You can only import your own saved scripts. If something fails inside an imported script, the error points at your `import` line or the call that led there and says where it happened, e.g. `Division by zero (in "maths", line 6)`. As you type, the checker warns about an import that doesn't match a saved script. In the terminal (`python3 -m bdai.dsl`), `import maths` loads `maths.bdai` from the script's folder. `import`, `from` and `as` are only special at the start of an import line, so they still work as variable names.
+
+## Project layout
+
+```text
+bdai-hub/
+├── server.py              entry point
+├── bdai/
+│   ├── web/               framework.py (routing, middleware), security.py, db.py,
+│   │                      wsgi.py, backup.py (GitHub backup)
+│   ├── api/               HTTP endpoints: auth, ml, dsl, data, notes/tasks, system
+│   ├── ml/                linalg, linear, neighbors, naive_bayes, tree, neural,
+│   │                      unsupervised, preprocessing, metrics, model_selection, text
+│   └── dsl/               lexer, parser, ast, interpreter, builtins, datatypes (sets,
+│                          matrices, methods), ml_builtins
+├── static/                index.html, css/, js/core/, js/apps/ (one module per app)
+├── lessons/               the Academy (Markdown)
+├── examples/              .bdai scripts
+└── tests/                 unittest suites (ML, DSL, HTTP end-to-end)
+```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+There are 220 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+
+## Security notes
+
+This is a learning project, but it follows real practices: salted PBKDF2-SHA256 password hashing (240k iterations), hashed session tokens in HttpOnly SameSite cookies, login and registration rate limits, JSON-only API writes (CSRF), a strict Content-Security-Policy, parameterised SQL, per-user authorisation checks, and a sandboxed DSL with step, time, depth and output limits. Lesson 4 explains each one.
+
+Before exposing it to the internet, run it behind an HTTPS reverse proxy with `--secure-cookies`. Rate limits are kept in memory, so they reset on restart.

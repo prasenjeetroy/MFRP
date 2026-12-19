@@ -1,0 +1,38 @@
+# 06-groups-and-modules.bdai -- groups (like classes), modules, and timed screens
+# Run:  python3 -m bdai.dsl examples/06-groups-and-modules.bdai
+
+# group: like a class.  module: code kept together under one name.
+group Account {
+  let owner = "nobody"
+  let balance = 0
+  define __constructor__(owner, balance) {
+    self.owner = owner
+    self.balance = balance
+  }
+  define deposit(amount) {
+    self.balance += amount
+    return self
+  }
+  define describe() {
+    return format("{} has {}", self.owner, self.balance)
+  }
+}
+
+let account = Account("Ada", 100)
+account.deposit(50).deposit(25)
+print(account.describe())
+print(account, type(account))
+
+module stats : start
+  let version = "1.0"
+  define spread(xs) {
+    return max(xs) - min(xs)
+  }
+end
+
+print("spread:", stats.spread([3, 9, 4]), "version", stats.version)
+use stats
+print([[1, 5], [2, 8]] |> map(spread))
+
+-- after time(1500) clr_scrn
+print("Cleared after 1.5 seconds.")

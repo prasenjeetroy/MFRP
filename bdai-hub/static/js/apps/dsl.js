@@ -1,0 +1,525 @@
+/**
+ * apps/dsl.js -- DSL Studio: an IDE for BDAI Script.
+ *
+ * The editor is the classic "transparent textarea over a highlighted <pre>"
+ * trick: you type into a real <textarea> (so undo, selection, IME and
+ * accessibility all just work) whose text is invisible, while a <pre> behind
+ * it shows the same text with syntax colours.  We keep their scroll in sync.
+ *
+ * Typing (, [, { or a quote adds its closing partner, typing the closer
+ * steps over it, and Enter keeps the indentation (one level more after an
+ * opening bracket or `start`).  Edits go through insertText() so Ctrl+Z
+ * still undoes them.
+ *
+ * As you type, /api/dsl/check parses the script (without running it) and a
+ * third, invisible layer under the text draws wavy lines: red under syntax
+ * errors (and the error from the last Run), yellow under unknown names.  The
+ * list under the editor says what is wrong; clicking a row jumps to it.  The
+ * browser's own spelling and grammar checks are turned off for the code.
+ * The line you are typing on is left alone: its problems, and syntax errors
+ * (a half-typed line is rarely valid), show once you move to another line
+ * (Enter, a click, the arrow keys) or press Run.
+ *
+ * Scripts run on the server, which sends back the whole output at once.
+ * Answers for `?` and input() go with the script, from the Input box.
+ * `-- blink` text arrives as "text" items marked inline, which join the line before.
+ * `-- delay time(ms)` and `clr_scrn` arrive as "wait" and "clear" items, and
+ * play() shows the output in real time: it pauses for each wait and empties
+ * the screen for each clear.  Stop, or running again, ends the playback.
+ */
+
+import { api } from "../core/api.js";
+import { h, mount as fill, fmt, toast, busy, table, confirmDialog, modal, field } from "../core/dom.js";
+import { icon } from "../core/icons.js";
+import { highlight } from "../core/highlight.js";
+import { BarChart, LineChart, ScatterChart, legend } from "../core/charts.js";
+
+const DRAFT_KEY = "dsl:draft";
+const STDIN_KEY = "dsl:stdin";
+const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
+const CLOSERS = ")]}";
+
+export async function mount(root) {
+  const [{ examples }, { builtins }] = await Promise.all([api.get("/api/dsl/examples"), api.get("/api/dsl/builtins")]);
+  const pending = sessionStorage.getItem("dsl:pending");
+  sessionStorage.removeItem("dsl:pending");
+  let source = pending || localStorage.getItem(DRAFT_KEY) || examples[0].source;
+  let currentName = null;
+
+  // ---------------------------------------------------------------- editor
+  // Code, not prose: no spelling, grammar or writing suggestions from the
+  // browser (Edge's Microsoft Editor, Chrome) or from Grammarly.
+  const textarea = h("textarea", { spellcheck: false, autocapitalize: "off", autocomplete: "off", autocorrect: "off",
+    writingsuggestions: "false", "data-gramm": "false", "data-gramm_editor": "false", "data-enable-grammarly": "false",
+    "aria-label": "BDAI Script source code" });
+  const pre = h("pre", { "aria-hidden": "true" });
+  const lintLayer = h("pre", { class: "lint", "aria-hidden": "true" });
+  const gutter = h("div", { class: "gutter" });
+  const layers = h("div", { class: "layers" }, pre, lintLayer, textarea);
+  const editor = h("div", { class: "editor" }, gutter, layers);
+  const problemsBar = h("div", { class: "problems", "aria-live": "polite" });
+  let problems = [];        // from /api/dsl/check: {severity, kind, message, line, col, length}
+  let runProblem = null;    // the error from the last Run, until the code changes
+  let typingLine = null;    // the line being typed on: its problems wait until you leave it
+
+  function sync() {
+    source = textarea.value;
+    pre.innerHTML = highlight(source, "bdai") + "\n";
+    const visible = problems.filter((p) => typingLine === null
+      || (p.line !== typingLine && p.severity !== "error"));     // a syntax error waits too
+    const held = problems.length - visible.length;
+    const shown = runProblem ? [runProblem, ...visible] : visible;
+    const marks = markRanges(source, shown);
+    lintLayer.innerHTML = lintHtml(source, marks);
+    const byLine = new Map();
+    for (const m of marks) if (!byLine.has(m.line) || m.severity === "error") byLine.set(m.line, m);
+    const n = source.split("\n").length;
+    fill(gutter, Array.from({ length: n }, (_, i) => {
+      const m = byLine.get(i + 1);
+      return h("div", { class: m ? (m.severity === "error" ? "err" : "warn") : "", title: m ? `${m.kind}: ${m.message}` : null }, i + 1);
+    }));
+    showProblems(marks, held);
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.max(textarea.scrollHeight, layers.clientHeight)}px`;
+    textarea.style.width = "auto";
+    textarea.style.width = `${Math.max(textarea.scrollWidth, layers.clientWidth)}px`;
+    localStorage.setItem(DRAFT_KEY, source);
+  }
+  textarea.value = source;
+  textarea.addEventListener("input", () => { typingLine = caretLine(); edited(); sync(); });
+  // Leaving the line you typed on (Enter, a click, the arrow keys, another
+  // field) shows what the check found there.
+  const caretLine = () => textarea.value.slice(0, textarea.selectionStart).split("\n").length;
+  function maybeLeftLine() {
+    if (typingLine !== null && (document.activeElement !== textarea || caretLine() !== typingLine)) {
+      typingLine = null;
+      sync();
+    }
+  }
+  textarea.addEventListener("keyup", maybeLeftLine);
+  textarea.addEventListener("click", maybeLeftLine);
+  textarea.addEventListener("blur", maybeLeftLine);
+
+  // The code changed: old squiggles no longer line up, so drop them and
+  // check again once typing pauses.  Answers that arrive late are ignored.
+  let checkTimer = null, checkSeq = 0, checking = false;
+  function edited() {
+    runProblem = null;
+    problems = [];
+    checking = true;
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(checkNow, 450);
+  }
+  async function checkNow() {
+    const seq = ++checkSeq;
+    try {
+      const r = await api.post("/api/dsl/check", { source: textarea.value });
+      if (seq !== checkSeq || textarea.value !== source) return;
+      problems = r.problems || [];
+    } catch { /* a failed check just leaves no squiggles */ }
+    if (seq !== checkSeq) return;
+    checking = false;
+    sync();
+  }
+
+  function showProblems(marks, held = 0) {
+    if (!marks.length) {
+      fill(problemsBar, checking ? h("span", { class: "faint" }, "Checking…")
+        : held ? h("span", { class: "faint" }, `✎ Line ${typingLine} is checked when you move to another line`)
+        : h("span", { class: "ok" }, "✓ No problems found"));
+      return;
+    }
+    fill(problemsBar, marks.slice(0, 8).map((m) => h("button", {
+      class: `problem ${m.severity}`, title: "Go to this line",
+      onClick: () => { textarea.focus(); textarea.setSelectionRange(m.start, m.end); },
+    }, h("b", {}, m.severity === "error" ? "✗ " : "⚠ "), `Line ${m.line}, col ${m.col} · ${m.kind}: ${m.message}`)),
+    marks.length > 8 ? h("span", { class: "faint small" }, `…and ${marks.length - 8} more`) : null);
+  }
+  layers.addEventListener("scroll", () => { gutter.scrollTop = layers.scrollTop; });
+  // Replace text a..b with `text` and put the cursor `caret` characters into it.
+  // execCommand keeps the browser's undo history; setRangeText is the fallback.
+  function insertText(text, a, b, caret = text.length) {
+    textarea.focus();
+    textarea.setSelectionRange(a, b);
+    if (!document.execCommand?.("insertText", false, text)) textarea.setRangeText(text, a, b, "end");
+    textarea.setSelectionRange(a + caret, a + caret);
+    edited();
+    sync();
+  }
+
+  textarea.addEventListener("keydown", (e) => {
+    const { selectionStart: a, selectionEnd: b, value } = textarea;
+    const lineStart = value.lastIndexOf("\n", a - 1) + 1;
+    const before = value.slice(lineStart, a);          // this line, up to the cursor
+    const indent = before.match(/^\s*/)[0];
+    const prev = value[a - 1] ?? "", next = value[a] ?? "";
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      if (e.key === "Enter") { e.preventDefault(); runBtn.click(); }
+      return;
+    }
+    if (e.key === "Tab") { // insert two spaces instead of leaving the editor
+      e.preventDefault();
+      insertText("  ", a, b);
+    } else if (e.key === "Enter") {
+      // keep the indentation; one level more after ( [ { or "module name : start"
+      e.preventDefault();
+      const opens = "([{".includes(prev) && prev !== "";
+      const extra = opens || /(^|\s)start\s*$/.test(before) ? "  " : "";
+      if (opens && next === PAIRS[prev] && a === b) {        // {|}  ->  {\n  |\n}
+        insertText(`\n${indent}  \n${indent}`, a, b, indent.length + 3);
+      } else {
+        insertText(`\n${indent}${extra}`, a, b);
+      }
+    } else if (CLOSERS.includes(e.key) && a === b && next === e.key) {
+      e.preventDefault();                                     // step over the closer
+      textarea.setSelectionRange(a + 1, a + 1);
+    } else if (e.key === "}" && a === b && /^\s+$/.test(before)) {
+      e.preventDefault();                                     // "}" on an empty line: dedent
+      insertText(`${indent.slice(0, -2)}}`, lineStart, a);
+    } else if (PAIRS[e.key]) {
+      const open = e.key, close = PAIRS[e.key];
+      const quote = open === close;
+      if (a !== b) {                                          // wrap the selection
+        e.preventDefault();
+        insertText(open + value.slice(a, b) + close, a, b, b - a + 1);
+        textarea.setSelectionRange(a + 1, b + 1);
+        return;
+      }
+      if (quote && next === open) {                           // step over a closing quote
+        e.preventDefault();
+        textarea.setSelectionRange(a + 1, a + 1);
+        return;
+      }
+      const inString = openQuote(before) !== null;
+      const inComment = !inString && before.includes("#");
+      const roomAfter = next === "" || /[\s)\]},;:]/.test(next);
+      // don't pair the ' in don't, but do pair the " in t"..." (a template string)
+      const quoteOk = !quote || !/[\w"'\\]/.test(prev) || /(^|\W)[tfrb]$/.test(before);
+      if (inString || inComment || !roomAfter || !quoteOk) return;  // type it normally
+      e.preventDefault();
+      insertText(open + close, a, b, 1);
+    } else if (e.key === "Backspace" && a === b && prev && PAIRS[prev] === next) {
+      e.preventDefault();                                     // delete an empty pair: (|)
+      insertText("", a - 1, a + 1, 0);
+    }
+  });
+
+  // ---------------------------------------------------------------- console
+  const consoleBody = h("div", { class: "console-body" });
+  const consoleMeta = h("div", { class: "console-meta" }, "Ctrl+Enter to run");
+  const stdinBox = h("textarea", { class: "input mono stdin", rows: 2, spellcheck: false,
+    placeholder: "Input: answers for ? and input(), one per line",
+    "aria-label": "Input: answers for ? and input(), one per line" });
+  stdinBox.value = localStorage.getItem(STDIN_KEY) || "";
+  stdinBox.addEventListener("input", () => localStorage.setItem(STDIN_KEY, stdinBox.value));
+  const tabsHost = h("div", { class: "tabs" });
+  let mode = "output";
+
+  let playback = 0;   // the output being played back; bumping it ends that playback
+  const runBtn = h("button", { class: "btn primary", onClick: () => busy(runBtn, run) }, icon("play"), "Run");
+  const stopBtn = h("button", { class: "btn", hidden: true, title: "Stop the waits and the rest of the output",
+    onClick: () => { stopPlayback(); fill(consoleMeta, h("span", {}, "■ stopped")); } }, icon("x"), "Stop");
+  const inspectBtn = h("button", { class: "btn", onClick: () => busy(inspectBtn, inspect), title: "Show tokens & syntax tree" }, icon("layers"), "Inspect");
+  const saveBtn = h("button", { class: "btn", onClick: save }, icon("save"), "Save");
+  const exampleSel = h("select", { class: "select", style: { width: "auto" }, onChange: () => {
+    const ex = examples.find((x) => x.id === exampleSel.value);
+    if (ex) {
+      textarea.value = ex.source;
+      edited();
+      currentName = null;
+      if (ex.stdin !== undefined) {   // an example that asks questions brings its answers
+        stdinBox.value = ex.stdin;
+        localStorage.setItem(STDIN_KEY, ex.stdin);
+      }
+      sync();
+      run();
+    }
+    exampleSel.value = "";
+  } }, h("option", { value: "" }, "Load example…"), examples.map((ex) => h("option", { value: ex.id }, ex.title)));
+
+  const scriptsHost = h("div", { class: "list" });
+
+  root.append(
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "DSL Studio"),
+      h("p", { class: "sub" }, "BDAI Script is a tiny language made for data pipelines. Your code is tokenised, parsed into a tree and interpreted by Python in a sandbox (step, time and recursion limits)."))),
+    h("div", { class: "studio" },
+      h("div", { class: "side" },
+        h("section", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "My scripts")), scriptsHost),
+        h("section", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "Built-ins"), h("span", { class: "hint" }, builtins.length)),
+          builtinPanel(builtins)),
+        h("section", { class: "card small muted" }, h("div", { class: "card-head" }, h("h3", {}, "Cheat sheet")),
+          h("pre", { class: "code", style: { fontSize: "0.72rem" }, html: highlight(CHEAT, "bdai") }))),
+      h("section", { class: "card flush editor-wrap" },
+        h("div", { class: "editor-toolbar" }, runBtn, stopBtn, inspectBtn, saveBtn, h("div", { class: "grow" }), exampleSel),
+        editor, problemsBar),
+      h("section", { class: "card flush console" },
+        h("div", { style: { padding: "0 12px" } }, tabsHost),
+        consoleBody, stdinBox, consoleMeta)));
+
+  function setTabs() {
+    fill(tabsHost, [["output", "Output"], ["tokens", "Tokens"], ["ast", "Syntax tree"]].map(([id, label]) =>
+      h("button", { class: mode === id ? "active" : "", onClick: () => { mode = id; setTabs(); if (id === "output") run(); else inspect(); } }, label)));
+  }
+
+  // ---------------------------------------------------------------- actions
+  async function run() {
+    if (typingLine !== null) { typingLine = null; sync(); }   // Run shows every problem
+    mode = "output";
+    setTabs();
+    const id = stopPlayback();
+    try {
+      const r = await api.post("/api/dsl/run", { source, stdin: stdinBox.value });
+      if (id !== playback) return;
+      runProblem = r.error ? { severity: "error", length: 0, ...r.error } : null;
+      sync();
+      play(r, id);    // not awaited: Run stays usable while the output plays
+    } catch (err) {
+      if (id === playback) fill(consoleBody, h("div", { class: "console-line err" }, err.message));
+    }
+  }
+
+  function stopPlayback() {
+    stopBtn.hidden = true;
+    return ++playback;
+  }
+
+  async function play(r, id) {
+    fill(consoleBody);
+    stopBtn.hidden = !r.output.some((item) => item.type === "wait");
+    for (const item of r.output) {
+      if (item.type === "clear") fill(consoleBody);
+      else if (item.type === "wait") {
+        if (!(await countdown(item.ms, id))) return;
+      } else if (item.inline && consoleBody.lastElementChild?.dataset.open) {
+        consoleBody.lastElementChild.append(item.text);   // -- blink: same line
+        consoleBody.scrollTop = consoleBody.scrollHeight;
+      } else {
+        const node = renderItem(item);
+        if (item.inline) node.dataset.open = "1";
+        consoleBody.append(node);
+        consoleBody.scrollTop = consoleBody.scrollHeight;
+      }
+    }
+    stopBtn.hidden = true;
+    if (r.error) consoleBody.append(h("div", { class: "console-line err" }, r.error.pretty));
+    if (!r.error && !r.output.some((item) => item.type !== "wait" && item.type !== "clear")) {
+      consoleBody.append(h("div", { class: "faint small" }, "(no output — use print(...))"));
+    }
+    const waited = r.output.reduce((total, item) => total + (item.type === "wait" ? item.ms : 0), 0);
+    fill(consoleMeta, h("span", {}, r.ok ? "✓ finished" : "✗ error"), h("span", {}, `${r.steps.toLocaleString()} steps`), h("span", {}, `${r.ms} ms`),
+      waited ? h("span", {}, `⏳ ${fmtSeconds(waited)} of waits`) : null,
+      r.result && r.ok ? h("span", { class: "mono" }, `→ ${r.result.slice(0, 60)}`) : null);
+  }
+
+  // Wait `ms`, showing a countdown.  Resolves false if the playback was stopped.
+  function countdown(ms, id) {
+    const end = performance.now() + ms;
+    return new Promise((resolve) => {
+      const tick = () => {
+        if (id !== playback) return resolve(false);
+        const left = end - performance.now();
+        if (left <= 0) return resolve(true);
+        fill(consoleMeta, h("span", {}, `⏳ waiting ${fmtSeconds(left)}…`));
+        setTimeout(tick, Math.min(100, left));
+      };
+      tick();
+    });
+  }
+
+  async function inspect() {
+    if (mode === "output") mode = "tokens";
+    stopPlayback();
+    setTabs();
+    const r = await api.post("/api/dsl/inspect", { source });
+    if (!r.ok) return fill(consoleBody, h("div", { class: "console-line err" }, r.error.pretty));
+    if (mode === "tokens") {
+      fill(consoleBody, h("p", { class: "small muted" }, `The lexer turned your ${source.length} characters into ${r.tokens.length} tokens:`),
+        h("div", { class: "tokens" }, r.tokens.map((t) => h("span", { class: "token-chip", title: `line ${t.line}, col ${t.col}` },
+          h("small", {}, t.type), t.type === "NEWLINE" ? "⏎" : t.type === "EOF" ? "∎" : JSON.stringify(t.value)))));
+    } else {
+      fill(consoleBody, h("p", { class: "small muted" }, "The parser built this Abstract Syntax Tree. The interpreter walks it top to bottom:"),
+        h("pre", { class: "code", style: { fontSize: "0.75rem" } }, r.ast));
+    }
+  }
+
+  async function save() {
+    const name = await modal((close) => {
+      const input = h("input", { class: "input", value: currentName || "", placeholder: "my_pipeline" });
+      return h("form", { onSubmit: (e) => { e.preventDefault(); close(input.value.trim()); } },
+        h("h2", {}, "Save script"), field("Name", input),
+        h("div", { class: "actions" }, h("button", { type: "button", class: "btn ghost", onClick: () => close(null) }, "Cancel"),
+          h("button", { class: "btn primary" }, "Save")));
+    });
+    if (!name) return;
+    try {
+      await api.post("/api/dsl/scripts", { name, source });
+      currentName = name;
+      toast(`Saved “${name}”`, "success");
+      loadScripts();
+    } catch (err) { toast(err.message, "error"); }
+  }
+
+  async function loadScripts() {
+    const { scripts } = await api.get("/api/dsl/scripts");
+    fill(scriptsHost, scripts.length ? scripts.map((sc) => h("div", { class: `list-item ${sc.name === currentName ? "active" : ""}`,
+      onClick: () => { textarea.value = sc.source; edited(); currentName = sc.name; sync(); loadScripts(); } },
+      icon("code", 16), h("div", { class: "grow" }, h("div", { class: "small" }, sc.name), h("div", { class: "meta" }, fmt.ago(sc.updated_at))),
+      h("button", { class: "btn ghost sm", title: "Delete", onClick: async (e) => {
+        e.stopPropagation();
+        if (await confirmDialog("Delete script?", `“${sc.name}” will be removed.`)) { await api.del(`/api/dsl/scripts/${sc.id}`); loadScripts(); }
+      } }, icon("trash"))))
+      : h("div", { class: "faint small" }, "Saved scripts appear here."));
+  }
+
+  setTabs();
+  sync();
+  edited();     // check the script that is already in the editor
+  loadScripts();
+  run();
+  return () => { playback += 1; };   // leaving the page ends any playback
+}
+
+// The quote character of a string still open at the end of `line`, or null.
+function openQuote(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === "#") {
+      return null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    }
+  }
+  return quote;
+}
+
+// ------------------------------------------------------------------ squiggles
+// Turn problems (1-based line/col) into character ranges of the source.  A
+// problem with no length covers the word or symbol at its column, or the last
+// character before it when it points past the end of a line ("missing ')'").
+function markRanges(src, list) {
+  const starts = [0];
+  for (let i = 0; i < src.length; i++) if (src[i] === "\n") starts.push(i + 1);
+  const marks = [];
+  for (const p of list) {
+    if (!p || !p.line) continue;
+    const lineIdx = Math.min(p.line, starts.length) - 1;
+    const lineEnd = lineIdx + 1 < starts.length ? starts[lineIdx + 1] - 1 : src.length;
+    let start = Math.min(starts[lineIdx] + Math.max(p.col, 1) - 1, lineEnd);
+    let length = p.length || (src.slice(start).match(/^(?:[A-Za-z_]\w*|\d[\w.]*|[^\s])/)?.[0].length ?? 0);
+    if (!length || start >= lineEnd) {
+      let j = Math.min(start, src.length) - 1;
+      while (j >= 0 && /\s/.test(src[j])) j--;
+      if (j < 0) continue;
+      start = j;
+      length = 1;
+    }
+    const line = src.slice(0, start).split("\n").length;
+    marks.push({ ...p, line, start, end: start + length });
+  }
+  marks.sort((x, y) => x.start - y.start || (x.severity === "error" ? -1 : 1));
+  return marks.filter((m, i) => i === 0 || m.start >= marks[i - 1].end);   // no overlaps
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+}
+
+// The same text as the editor, invisible, with the marked ranges underlined.
+function lintHtml(src, marks) {
+  let out = "", at = 0;
+  for (const m of marks) {
+    out += escapeHtml(src.slice(at, m.start));
+    out += `<span class="squiggle ${m.severity === "error" ? "err" : "warn"}">${escapeHtml(src.slice(m.start, m.end))}</span>`;
+    at = m.end;
+  }
+  return out + escapeHtml(src.slice(at)) + "\n";
+}
+
+function fmtSeconds(ms) {
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+}
+
+// ------------------------------------------------------------------ output items
+function renderItem(item) {
+  if (item.type === "text") return h("div", { class: "console-line" }, item.text);
+  if (item.type === "code") return h("pre", { class: "code", style: { fontSize: "0.75rem" } }, item.text);
+  if (item.type === "table") return h("div", {}, item.title ? h("div", { class: "chart-title" }, item.title) : null, table(item.columns, item.rows));
+  if (item.type === "chart") {
+    const spec = item.spec;
+    const el = h("div");
+    const wrap = h("div", {}, spec.title ? h("div", { class: "chart-title" }, spec.title) : null, el);
+    requestAnimationFrame(() => {
+      if (spec.kind === "line") new LineChart(el, { series: spec.series, height: 200 });
+      else if (spec.kind === "bar") new BarChart(el, { labels: spec.labels, values: spec.values, height: 210 });
+      else if (spec.kind === "scatter") {
+        el.style.maxWidth = "420px";
+        new ScatterChart(el, { points: spec.points.map((p, i) => [p[0], p[1], spec.groups[i] ?? 0]), groupNames: spec.group_names, xLabel: spec.x_label, yLabel: spec.y_label });
+        const groups = spec.group_names || [...new Set(spec.groups)].sort((a, b) => a - b).map((g) => `group ${g}`);
+        if (groups.length > 1) wrap.append(legend(groups));
+      }
+    });
+    return wrap;
+  }
+  return h("div", { class: "console-line" }, JSON.stringify(item));
+}
+
+function builtinPanel(builtins) {
+  const search = h("input", { class: "input", placeholder: "Search functions…", style: { marginBottom: "8px" } });
+  const list = h("div", { class: "builtin-list" });
+  const render = () => {
+    const q = search.value.toLowerCase();
+    fill(list, builtins.filter((b) => !q || b.name.includes(q) || b.doc.toLowerCase().includes(q)).map((b) =>
+      h("details", {}, h("summary", {}, b.name, " ", h("span", { class: "faint" }, b.category)), h("p", {}, b.doc))));
+  };
+  search.addEventListener("input", render);
+  render();
+  return h("div", {}, search, list);
+}
+
+const CHEAT = `x = 10              # variable
+x += 1              # update
+const LIMIT = 3     # can't be changed
+let y = 1           # only in this { block }
+print(t"x is {x}, half {x / 2:.1f}")
+age = ? "Age: " input_type = int
+define add(a, b) {      # function
+  return a + b
+}
+define hi(name) {   # a function
+  return t"Hi, {name}"
+}
+sq = n ==> n * n    # short function
+op = (a, b) ==> a + b
+big = "yes" if x > 5 else "no"
+print(1 / x) *{{if ZeroDivisionError print(err)}}*
+r = 1 / x *{{if Error print("oops")}}*
+if x > 5 { } elif x { } else { }
+for i in range(3) { print(i) }
+while x > 0 { x -= 1 }
+d = {k: 5}          # dict: d.k, d.keys()
+l = [1, 2, 3]       # list: l[0], l[-1], l[1:3]
+l.send(4)           # add at the end
+.insert(0, 25)      # same list: 25 at index 0
+---                 # ends the "." chain
+s = {1, 2, 3}       # set: + ! - <= <
+[n * n for n in l if n > 1]
+m(2 * 2) = row1: [1, 2] row2: [3, 4]
+m @ m               # matrix product; m.T, m.det()
+l |> map(sq)        # pipe = map(l, sq)
+-- delay time(2000)  # wait 2 s
+-- after time(5000) clr_scrn
+-- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 5
+group Point {       # like a class
+  let x = 0
+  define __constructor__(x) { self.x = x }
+}
+module tools : start
+  define twice(n) { return n * 2 }
+end                 # tools.twice(4), use tools
+import maths        # a script you saved as "maths"
+from maths import sq, op   # or: from maths import *
+import "My maths" as mm    # a saved name with spaces`;

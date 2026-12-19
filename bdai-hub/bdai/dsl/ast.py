@@ -1,0 +1,337 @@
+"""
+bdai.dsl.ast -- The Abstract Syntax Tree.
+
+The parser turns a flat list of tokens into a TREE that reflects the
+structure of the program.  For example  `1 + 2 * 3`  becomes:
+
+            Binary(+)
+           /         \\
+     Number(1)     Binary(*)
+                  /         \\
+            Number(2)    Number(3)
+
+Notice that precedence (* before +) is now encoded in the SHAPE of the
+tree, so the interpreter never has to think about it.
+
+Each node is a small dataclass.  `line`/`col` are kept for error messages.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Node:
+    line: int = field(default=0, kw_only=True, repr=False, compare=False)
+    col: int = field(default=0, kw_only=True, repr=False, compare=False)
+
+
+# ---------------------------------------------------------------------------
+# Expressions -- things that produce a value
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Number(Node):
+    value: float
+
+
+@dataclass
+class String(Node):
+    value: str
+
+
+@dataclass
+class Bool(Node):
+    value: bool
+
+
+@dataclass
+class Null(Node):
+    pass
+
+
+@dataclass
+class Name(Node):
+    id: str
+
+
+@dataclass
+class ListLit(Node):
+    items: list
+
+
+@dataclass
+class DictLit(Node):
+    pairs: list          # [(key_string, value_expr), ...]
+
+
+@dataclass
+class SetLit(Node):
+    """{1, 2, 3} -- a set: no duplicates, no order.  ({} alone is an empty dict.)"""
+    items: list
+
+
+@dataclass
+class ListComp(Node):
+    """[expr for var in iterable if cond] -- build a list, as in Python."""
+    expr: Node
+    var: str
+    iterable: Node
+    cond: Node | None
+
+
+@dataclass
+class Template(Node):
+    """t"Hi {name}, you are {age:.1f}" -- text with values filled in.
+
+    parts holds plain strings and (expression, format_spec) pairs."""
+    parts: list
+
+
+@dataclass
+class Slice(Node):
+    """The a:b:c inside x[a:b:c].  Any of the three may be missing (None)."""
+    start: Node | None
+    stop: Node | None
+    step: Node | None
+
+
+@dataclass
+class Input(Node):
+    """? "Your age: " input_type = int -- ask the user for a value."""
+    prompt: Node | None
+    kind: str            # str, int, float, number or bool
+
+
+@dataclass
+class FnLit(Node):
+    params: list
+    body: list           # list of statements
+    name: str = "<lambda>"
+
+
+@dataclass
+class Unary(Node):
+    op: str              # "-" or "not"
+    operand: Node
+
+
+@dataclass
+class Binary(Node):
+    op: str              # + - * / % ** @ ! == != < > <= >= in
+    left: Node
+    right: Node
+
+
+@dataclass
+class Logical(Node):
+    op: str              # "and" / "or"  (short-circuit!)
+    left: Node
+    right: Node
+
+
+@dataclass
+class Conditional(Node):
+    """then if cond else other -- Python's one-line if."""
+    cond: Node
+    then: Node
+    other: Node
+
+
+@dataclass
+class Guard(Node):
+    """expr if ZeroDivisionError handler  /  expr *{{if Error print("...")}}*
+
+    clauses: [(error_name, Error(...) argument or None, handler), ...]"""
+    expr: Node
+    clauses: list
+
+
+@dataclass
+class Call(Node):
+    callee: Node
+    args: list
+
+
+@dataclass
+class Index(Node):
+    obj: Node
+    index: Node
+
+
+@dataclass
+class Member(Node):
+    obj: Node
+    name: str
+
+
+@dataclass
+class Assign(Node):
+    target: Node         # Name, Index or Member
+    op: str              # "=", "+=", "-=", "*=", "/="
+    value: Node
+
+
+# ---------------------------------------------------------------------------
+# Statements -- things that DO something
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Let(Node):
+    name: str
+    value: Node
+
+
+@dataclass
+class Const(Node):
+    """const NAME = value -- a variable that can never be given a new value."""
+    name: str
+    value: Node
+
+
+@dataclass
+class MatrixDecl(Node):
+    """m(2 * 3) = row1: [1, 2, 3] row2: [4, 5, 6]"""
+    name: str
+    rows: Node           # the expected number of rows ...
+    cols: Node           # ... and columns, checked when the line runs
+    data: list           # [ListLit, ...], one per row
+
+
+@dataclass
+class ChainEnd(Node):
+    """--- on its own line: the next line can't continue this one with '.'."""
+
+
+@dataclass
+class FnDecl(Node):
+    name: str
+    params: list
+    body: list
+
+
+@dataclass
+class Return(Node):
+    value: Node | None
+
+
+@dataclass
+class If(Node):
+    branches: list       # [(condition, body), ...]  -- if + elifs
+    else_body: list | None
+
+
+@dataclass
+class While(Node):
+    cond: Node
+    body: list
+
+
+@dataclass
+class For(Node):
+    var: str
+    iterable: Node
+    body: list
+
+
+@dataclass
+class Break(Node):
+    pass
+
+
+@dataclass
+class Continue(Node):
+    pass
+
+
+@dataclass
+class ExprStmt(Node):
+    expr: Node
+
+
+@dataclass
+class Delay(Node):
+    """-- delay time(ms): wait, then carry on with the next line."""
+    ms: Node
+
+
+@dataclass
+class Blink(Node):
+    """-- blink part, part, ..., loop() while cond
+
+    parts: (value_node, ms_node_or_None), or None for clr_scrn.  Each value is
+    shown on the same line, then the wait; `times` is the round number."""
+    parts: list
+    loop: object        # the loop() while condition, or None to run once
+    clear_at_end: bool = False   # a clr_scrn after loop(): clear once the animation is over
+
+
+@dataclass
+class After(Node):
+    """-- after time(ms) <statement or { block }>: wait, then do it."""
+    ms: Node
+    body: list
+    is_block: bool      # a { block } gets its own scope, a single statement does not
+
+
+@dataclass
+class GroupDecl(Node):
+    """group Name { let field = value   define __constructor__(...) { }   define method() { } }"""
+    name: str
+    fields: list         # [(field_name, default_expr or None), ...]
+    methods: list        # [FnDecl, ...]
+
+
+@dataclass
+class ModuleDecl(Node):
+    """module name : start ... end"""
+    name: str
+    body: list
+
+
+@dataclass
+class Use(Node):
+    """use name -- copy a module's members into the current scope."""
+    name: str
+
+
+@dataclass
+class Import(Node):
+    """import tools [as t]  |  from tools import a, b  |  from tools import *
+
+    module: the saved script's name as written (a name or "a text");
+    alias: the name it gets (None: the module's own name);
+    names: None to bind the whole module, else the names to copy in (["*"] for all)."""
+    module: str
+    alias: str | None
+    names: list | None
+
+
+@dataclass
+class Program(Node):
+    body: list
+
+
+def dump(node, indent: int = 0) -> str:
+    """Pretty-print a tree -- try `bdai.dsl.parse(src)` then `dump(...)`."""
+    pad = "  " * indent
+    if isinstance(node, list):
+        return "\n".join(dump(n, indent) for n in node)
+    if isinstance(node, tuple):
+        return "\n".join(dump(n, indent) for n in node)
+    if not isinstance(node, Node):
+        return f"{pad}{node!r}"
+    simple = {k: v for k, v in vars(node).items()
+              if k not in ("line", "col") and not isinstance(v, (Node, list, tuple))}
+    children = {k: v for k, v in vars(node).items()
+                if k not in ("line", "col") and isinstance(v, (Node, list, tuple))}
+    head = f"{pad}{type(node).__name__}" + (
+        "(" + ", ".join(f"{k}={v!r}" for k, v in simple.items()) + ")" if simple else "")
+    parts = [head]
+    for key, child in children.items():
+        if child is None or child == []:
+            continue
+        parts.append(f"{pad}  .{key}:")
+        parts.append(dump(child, indent + 2))
+    return "\n".join(parts)

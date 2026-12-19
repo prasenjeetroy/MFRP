@@ -1,0 +1,887 @@
+"""
+tests/test_dsl.py -- Lexer, parser, interpreter and sandbox tests for BDAI Script.
+"""
+
+import glob
+import os
+import unittest
+
+from bdai.dsl import EXAMPLES, run
+from bdai.dsl.lexer import tokenize
+from bdai.dsl.parser import parse
+
+
+def output(source):
+    """Run `source` and return its printed text lines (fails the test on error)."""
+    result = run(source)
+    if not result["ok"]:
+        raise AssertionError(result["error"]["pretty"])
+    return [o["text"] for o in result["output"] if o["type"] == "text"]
+
+
+def error_of(source):
+    result = run(source)
+    assert not result["ok"], f"expected an error from: {source!r}"
+    return result["error"]
+
+
+class LexerTests(unittest.TestCase):
+    def types(self, src):
+        return [(t.type, t.value) for t in tokenize(src) if t.type not in ("NEWLINE", "EOF")]
+
+    def test_basic_tokens(self):
+        self.assertEqual(self.types('let x = 3.5 # comment'),
+                         [("KEYWORD", "let"), ("IDENT", "x"), ("OP", "="), ("NUMBER", 3.5)])
+
+    def test_longest_operator_wins(self):
+        ops = [v for t, v in self.types("a |> b ** c => d += e") if t == "OP"]
+        self.assertEqual(ops, ["|>", "**", "=>", "+="])
+
+    def test_string_escapes(self):
+        self.assertEqual(self.types(r'"a\nb"'), [("STRING", "a\nb")])
+
+    def test_newlines_inside_brackets_are_ignored(self):
+        newlines = [t for t in tokenize("f(1,\n2,\n3)\n") if t.type == "NEWLINE"]
+        self.assertEqual(len(newlines), 1)
+
+    def test_positions(self):
+        tok = tokenize("let a = 1\n  let b = 2")[5]
+        self.assertEqual((tok.value, tok.line, tok.col), ("let", 2, 3))
+
+
+class ParserTests(unittest.TestCase):
+    def test_precedence(self):
+        self.assertEqual(output("print(1 + 2 * 3, (1 + 2) * 3, 2 ** 3 ** 2, 1 - 2 - 3, -2 ** 2)"),
+                         ["7 9 512 -4 -4"])
+
+    def test_pipe_desugars_to_call(self):
+        prog = parse("x |> f(1)")
+        call = prog.body[0].expr
+        self.assertEqual(type(call).__name__, "Call")
+        self.assertEqual(len(call.args), 2)
+
+    def test_syntax_error_has_position(self):
+        err = error_of("let x = (1 + 2\nprint(x)")
+        self.assertEqual(err["kind"], "SyntaxError")
+        self.assertIsNotNone(err["line"])
+
+    def test_else_if_and_elif(self):
+        src = """
+define grade(n) {
+  if n >= 90 { return "A" } elif n >= 80 { return "B" } else if n >= 70 { return "C" } else { return "F" }
+}
+print(grade(95), grade(85), grade(75), grade(10))
+"""
+        self.assertEqual(output(src), ["A B C F"])
+
+
+class InterpreterTests(unittest.TestCase):
+    def test_closures(self):
+        src = """
+define counter() {
+  let n = 0
+  return define() { n += 1; return n }
+}
+let c = counter()
+c()
+c()
+print(c())
+"""
+        self.assertEqual(output(src), ["3"])
+
+    def test_recursion(self):
+        self.assertEqual(output("define f(n) { if n < 2 { return n }\n return f(n-1) + f(n-2) }\nprint(f(15))"),
+                         ["610"])
+
+    def test_higher_order_builtins(self):
+        src = 'print(range(10) |> filter((n) ==> n % 2 == 0) |> map((n) ==> n * n) |> sum())'
+        self.assertEqual(output(src), ["120"])
+
+    def test_loops_break_continue(self):
+        src = """
+let out = []
+for i in range(10) {
+  if i == 2 { continue }
+  if i == 5 { break }
+  push(out, i)
+}
+let j = 0
+while true { j += 1; if j >= 3 { break } }
+print(out, j)
+"""
+        self.assertEqual(output(src), ["[0, 1, 3, 4] 3"])
+
+    def test_dicts_and_members(self):
+        self.assertEqual(output('let d = {a: 1, "b c": 2}\nd.z = 3\nprint(d.a + d["b c"] + d.z, keys(d))'),
+                         ['6 ["a", "b c", "z"]'])
+
+    def test_strings(self):
+        self.assertEqual(output('print(upper("hi") + "!", format("{} + {}", 1, 2), split("a,b", ","))'),
+                         ['HI! 1 + 2 ["a", "b"]'])
+
+    def test_scoping_rules(self):
+        err = error_of("define f() { let a = 1\n let a = 2 }\nf()")
+        self.assertIn("already declared", err["message"])
+
+    def test_did_you_mean(self):
+        err = error_of("let length = 3\nprint(lenght)")
+        self.assertIn("length", err["message"])
+
+    def test_runtime_errors(self):
+        for src, fragment in (("print(1 / 0)", "zero"), ("print([1, 2][5])", "range"),
+                              ('print(1 - "a")', "unsupported"), ("len(1, 2)", "argument")):
+            with self.subTest(src=src):
+                err = error_of(src)
+                self.assertIn(fragment, err["message"].lower())
+
+
+class SandboxTests(unittest.TestCase):
+    def test_infinite_loop_is_stopped(self):
+        result = run("while true { }", max_steps=50_000)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["kind"], "LimitError")
+
+    def test_runaway_recursion_is_stopped(self):
+        err = error_of("define f(n) { return f(n + 1) }\nf(0)")
+        self.assertIn("recursion", err["message"].lower())
+
+    def test_output_flood_is_stopped(self):
+        err = error_of("for i in range(100000) { print(i) }")
+        self.assertEqual(err["kind"], "LimitError")
+
+    def test_memory_bomb_is_refused(self):
+        err = error_of('let s = "x" * 100000000')
+        self.assertIn("too large", err["message"].lower())
+
+    def test_no_python_escape(self):
+        # There is no attribute access to Python internals: members only work on dicts.
+        err = error_of('print("".__class__)')
+        self.assertTrue(err["message"])
+
+
+def items(source):
+    """Run `source` and return its output as compact tuples: ("text", ...), ("wait", ms), ("clear",)."""
+    result = run(source)
+    if not result["ok"]:
+        raise AssertionError(result["error"]["pretty"])
+    out = []
+    for o in result["output"]:
+        if o["type"] == "text":
+            out.append(("text", o["text"]))
+        elif o["type"] == "wait":
+            out.append(("wait", o["ms"]))
+        else:
+            out.append((o["type"],))
+    return out
+
+
+class TimingTests(unittest.TestCase):
+    def test_the_examples_as_written(self):
+        src = """print("first")
+-- after time(5000) clr_scrn
+# Clears screen after 5000 milliseconds (5 seconds), and then does the next work
+print("second")
+-- delay time(20000)
+# Delays for 20000 milliseconds (20 seconds), and then does the after lines
+print("third")
+"""
+        self.assertEqual(items(src), [("text", "first"), ("wait", 5000), ("clear",), ("text", "second"),
+                                      ("wait", 20000), ("text", "third")])
+
+    def test_after_takes_a_statement_or_a_block(self):
+        src = """let x = 1
+-- after time(10) x += 1
+-- after time(20) {
+  let y = 10
+  print(x + y)
+}
+print(x)"""
+        self.assertEqual(items(src), [("wait", 10), ("wait", 20), ("text", "12"), ("text", "2")])
+
+    def test_waits_inside_loops_and_functions(self):
+        src = """define beep(n) {
+  -- delay time(n * 100)
+  return n
+}
+for i in range(1, 4) {
+  -- after time(5) if i == 3 { break }
+  print(beep(i))
+}"""
+        self.assertEqual(items(src), [("wait", 5), ("wait", 100), ("text", "1"),
+                                      ("wait", 5), ("wait", 200), ("text", "2"), ("wait", 5)])
+
+    def test_clr_scrn_with_or_without_brackets(self):
+        self.assertEqual(items("clr_scrn\nclr_scrn()\nif true { clr_scrn }"), [("clear",)] * 3)
+
+    def test_waits_do_not_block_the_server_but_clock_counts_them(self):
+        result = run("let t = clock()\n-- delay time(600000)\nprint(clock() - t >= 600000)")
+        self.assertTrue(result["ok"])
+        self.assertLess(result["ms"], 2000)
+        self.assertEqual(result["output"][-1]["text"], "true")
+
+    def test_timing_errors(self):
+        cases = {
+            "-- delay time(-1)": "can't be negative",
+            "-- delay time(600001)": "10 minutes",
+            '-- delay time("soon")': "number of milliseconds",
+            "-- after time(100)": "say what to do",
+            "-- delay 100": "expected time(milliseconds)",
+            "-- wait time(5)": "after '--' write",
+            "for i in range(7) { -- delay time(600000) }": "more than an hour",
+        }
+        for src, fragment in cases.items():
+            with self.subTest(src=src):
+                err = error_of(src)
+                self.assertIn(fragment, err["message"].lower())
+                self.assertEqual(err["line"], 1)
+
+    def test_double_minus_is_still_subtraction_inside_expressions(self):
+        self.assertEqual(output("print(5 --3)\nlet x = 2 --2\nprint(x)\nprint(max(1,\n--4))"), ["8", "4", "4"])
+
+
+class GroupTests(unittest.TestCase):
+    def test_constructor_fields_and_methods(self):
+        src = """group Point {
+  let x = 0
+  let y = 0
+  define __constructor__(x, y) {
+    self.x = x
+    self.y = y
+  }
+  define length() { return (self.x ** 2 + self.y ** 2) ** 0.5 }
+  define moved(dx) { return Point(self.x + dx, self.y) }
+}
+let p = Point(3, 4)
+print(p.length(), p.moved(1).x, p.x)
+p.y = 0
+print(p.length(), p, type(p), type(Point))"""
+        self.assertEqual(output(src), ["5 4 3", '3 <Point x=3, y=0> Point group'])
+
+    def test_defaults_are_fresh_for_every_object(self):
+        src = """group Bag {
+  let items = []
+  define add(x) { push(self.items, x) }
+}
+let a = Bag()
+let b = Bag()
+a.add(1)
+print(len(a.items), len(b.items))"""
+        self.assertEqual(output(src), ["1 0"])
+
+    def test_the_example_shape(self):
+        src = """group GroupName {
+    define __constructor__(prm) {
+        self.prm = prm
+    }
+}
+print(GroupName(7).prm)"""
+        self.assertEqual(output(src), ["7"])
+
+    def test_group_errors(self):
+        cases = {
+            "group G { }\nG(1)": "no __constructor__",
+            "group G { define __constructor__(a) { } }\nG()": "takes 1 arguments",
+            "group G { let a = 1 }\nprint(G().b)": "has no field 'b'",
+            "group G { print(1) }": "inside a group",
+            "group G { let a = 1\nlet a = 2 }": "already has a member",
+        }
+        for src, fragment in cases.items():
+            with self.subTest(src=src):
+                self.assertIn(fragment, error_of(src)["message"].lower())
+
+
+class ModuleTests(unittest.TestCase):
+    def test_members_assignment_and_use(self):
+        src = """module tools : start
+  let factor = 2
+  define scale(n) { return n * factor }
+end
+print(tools.scale(5), tools.factor, tools)
+tools.factor = 10
+print(tools.scale(5))
+use tools
+print(scale(1), factor)"""
+        self.assertEqual(output(src), ["10 2 <module tools>", "50", "10 10"])
+
+    def test_the_example_shape(self):
+        src = "module module_name : start\n# Write your code\nlet hi = \"hello\"\nend\nprint(module_name.hi)"
+        self.assertEqual(output(src), ["hello"])
+
+    def test_module_errors(self):
+        cases = {
+            "module m : start\nlet a = 1": "needs an 'end' line",
+            "module m : begin\nend": "expected 'start'",
+            "let x = 1\nuse x": "not a module",
+            "use nothing": "undefined module",
+            "module m : start\nreturn 1\nend": "directly inside a module",
+            "module m : start\nend\nprint(m.zzz)": "has no field",
+        }
+        for src, fragment in cases.items():
+            with self.subTest(src=src):
+                self.assertIn(fragment, error_of(src)["message"].lower())
+
+
+class ContextualKeywordTests(unittest.TestCase):
+    def test_new_words_still_work_as_names(self):
+        src = """let start = 1
+let end = 2
+let group = 3
+let module = {a: 4}
+let use = 5
+let after = 6
+let delay = 7
+let time = 8
+print(start + end + group + module.a + use + after + delay + time)
+group = group + 1
+print(group)"""
+        self.assertEqual(output(src), ["36", "4"])
+
+
+class MLBuiltinTests(unittest.TestCase):
+    def test_train_and_evaluate(self):
+        src = """
+let parts = dataset("iris") |> shuffle(1) |> split(0.7)
+let m = train("knn", parts[0], {k: 5, scale: true})
+let r = evaluate(m, parts[1])
+assert(r.accuracy > 0.85, "knn should learn iris")
+print(predict(m, {sepal_length: 5.0, sepal_width: 3.5, petal_length: 1.4, petal_width: 0.2}))
+"""
+        self.assertEqual(output(src)[-1], "setosa")
+
+    def test_dataset_access(self):
+        src = 'let d = dataset("iris")\nprint(len(d), len(d.features), d[0].target, len(d["petal_length"]))'
+        self.assertEqual(output(src), ["150 4 setosa 150"])
+
+    def test_example_files_run(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        files = sorted(glob.glob(os.path.join(root, "examples", "*.bdai")))
+        self.assertTrue(files)
+        for path in files:
+            with self.subTest(file=os.path.basename(path)), open(path, encoding="utf-8") as f:
+                result = run(f.read(), max_seconds=60)
+                self.assertTrue(result["ok"], result.get("error"))
+
+    def test_every_example_runs(self):
+        for name, example in EXAMPLES.items():
+            with self.subTest(example=name):
+                result = run(example["source"], example.get("stdin"))
+                self.assertTrue(result["ok"], result.get("error"))
+
+
+
+def run_with(source, stdin):
+    from bdai.dsl import run as _run
+    return _run(source, stdin)
+
+
+class VariableTests(unittest.TestCase):
+    def test_plain_assignment_declares(self):
+        self.assertEqual(output('variable = "my variable"\nprint(variable)'), ["my variable"])
+
+    def test_assignment_changes_the_outer_variable(self):
+        self.assertEqual(output("x = 1\ndefine bump() { x = x + 1 }\nbump()\nbump()\nprint(x)"), ["3"])
+
+    def test_new_variable_in_a_block_outlives_the_block(self):
+        self.assertEqual(output("if true { found = 5 }\nprint(found)"), ["5"])
+        self.assertEqual(output("for i in range(3) { last = i }\nprint(last)"), ["2"])
+
+    def test_let_still_stays_in_its_block(self):
+        self.assertIn("Undefined variable", error_of("if true { let inner = 1 }\nprint(inner)")["message"])
+
+    def test_new_variable_in_a_function_is_local(self):
+        self.assertIn("Undefined variable", error_of("define f() { local = 1 }\nf()\nprint(local)")["message"])
+
+    def test_assignment_can_shadow_a_builtin(self):
+        self.assertEqual(output("count = 0\ncount += 2\nprint(count)"), ["2"])
+
+    def test_const(self):
+        self.assertEqual(output("const var = 3\nprint(var * 2)"), ["6"])
+        for change in ("var = 4", "var += 1", "let var = 5", "const var = 6"):
+            err = error_of(f"const var = 3\n{change}")
+            self.assertIn("constant", err["message"])
+            self.assertEqual(err["line"], 2)
+
+    def test_const_is_still_a_normal_name_elsewhere(self):
+        self.assertEqual(output("const = 7\nprint(const)"), ["7"])
+
+
+class TemplateStringTests(unittest.TestCase):
+    def test_values_are_filled_in(self):
+        self.assertEqual(output('name = "Ada"\nprint(t"Hi {name}, 2 + 3 = {2 + 3}!")'),
+                         ["Hi Ada, 2 + 3 = 5!"])
+
+    def test_format_specs_and_braces(self):
+        self.assertEqual(output('x = 3.14159\nprint(t"{x:.2f}|{7:>3}|{{x}}|{[1, 2][-1]}|{true}")'),
+                         ["3.14|  7|{x}|2|true"])
+
+    def test_errors_point_at_the_string(self):
+        self.assertIn("In t-string {1 +}", error_of('print(t"{1 +}")')["message"])
+        self.assertIn("Empty {}", error_of('print(t"{}")')["message"])
+        self.assertIn("Missing '}'", error_of('print(t"{x")')["message"])
+
+    def test_t_alone_is_still_a_name(self):
+        self.assertEqual(output("t = 4\nprint(t * 2)"), ["8"])
+
+
+class InputTests(unittest.TestCase):
+    def test_answers_come_in_order_and_are_echoed(self):
+        r = run_with('n = ? "Enter a number: " input_type = int\n'
+                     'name = ? "Name: "\nprint(t"{name} entered {n * 2}")', "21\nBhavyam")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Enter a number: 21", "Name: Bhavyam", "Bhavyam entered 42"])
+
+    def test_input_types(self):
+        r = run_with("print(? input_type = float, ? input_type = bool, ? input_type = number,"
+                     " ? input_type = number, input())", "2.5\nyes\n7\n7.5\nplain")
+        self.assertEqual(r["output"][-1]["text"], "2.5 true 7 7.5 plain")
+
+    def test_bad_answer(self):
+        r = run_with('n = ? "Age: " input_type = int', "twelve")
+        self.assertIn("Expected a whole number", r["error"]["message"])
+
+    def test_no_answer_left(self):
+        self.assertIn("Input box", error_of('x = ? "Name: "')["message"])
+
+    def test_unknown_input_type(self):
+        self.assertIn("input_type can be", error_of("x = ? input_type = date")["message"])
+
+
+class ListMethodTests(unittest.TestCase):
+    def test_send_delete_insert(self):
+        self.assertEqual(output('l = [1, "Hi", 2]\nl.send("Ho")\nl.delete("Hi")\nl.insert(1, 25)\nprint(l)'),
+                         ['[1, 25, 2, "Ho"]'])
+
+    def test_a_dot_line_carries_on_and_three_dashes_end_it(self):
+        self.assertEqual(output("l = [1, 2]\nl.send(3) # add\n.insert(0, 0)\n---\nprint(l)"),
+                         ["[0, 1, 2, 3]"])
+        self.assertIn("Nothing before '.'", error_of("l = [1]\nl.send(2)\n---\n.send(3)")["message"])
+
+    def test_python_methods(self):
+        self.assertEqual(output("l = [3, 1, 2, 1]\nprint(l.count(1), l.index(2), l.pop(), l.copy().sort(), l)\n"
+                                "l.append(9).reverse()\nprint(l)\nl.extend([4]).remove(9)\nprint(l, l.length)"),
+                         ["2 2 1 [1, 2, 3] [3, 1, 2]", "[9, 2, 1, 3]", "[2, 1, 3, 4] 4"])
+
+    def test_changing_methods_give_back_the_same_list(self):
+        self.assertEqual(output("a = [1]\nb = a.send(2)\nb.send(3)\nprint(a)"), ["[1, 2, 3]"])
+
+    def test_slices_and_negative_indexes(self):
+        self.assertEqual(output('l = [0, 1, 2, 3, 4]\nprint(l[1:3], l[:2], l[3:], l[::2], l[::-1], l[-1], "hello"[1:4])'),
+                         ["[1, 2] [0, 1] [3, 4] [0, 2, 4] [4, 3, 2, 1, 0] 4 ell"])
+
+    def test_comprehension(self):
+        self.assertEqual(output("print([x * x for x in range(6) if x % 2 == 0], [c for c in \"ab\"])"),
+                         ['[0, 4, 16] ["a", "b"]'])
+
+    def test_helpful_errors(self):
+        self.assertIn("is not in the list", error_of("[1].delete(5)")["message"])
+        self.assertIn("has no method 'sned'. Did you mean 'send'?", error_of("[1].sned(5)")["message"])
+
+
+class SetTests(unittest.TestCase):
+    def test_literal_removes_duplicates(self):
+        self.assertEqual(output('s = {1, 2, 2, "a", true}\nprint(s, len(s), 2 in s, type(s), {})'),
+                         ['{1, 2, "a", true} 4 true set {}'])
+
+    def test_operators(self):
+        self.assertEqual(output("a = {1, 2, 3}\nb = {3, 4}\nprint(a + b, a ! b, a - b, {1} <= a, a < a, a <= a, a > {1})"),
+                         ["{1, 2, 3, 4} {3} {1, 2} true false true true"])
+
+    def test_methods(self):
+        self.assertEqual(output("s = {1}\ns.send(2)\n.send(2)\n.delete(1)\nprint(s, set([3, 3]), set(), sorted({3, 1, 2}))"),
+                         ["{2} {3} set() [1, 2, 3]"])
+        self.assertIn("no order", error_of("{1}.insert(2, 0)")["message"])
+        self.assertIn("no order", error_of("s = {1}\nprint(s[0])")["message"])
+        self.assertIn("can hold", error_of("s = {[1]}")["message"])
+
+    def test_bang_needs_sets(self):
+        self.assertIn("For 'not'", error_of("print([1] ! [1])")["message"])
+
+
+class DictMethodTests(unittest.TestCase):
+    def test_methods(self):
+        self.assertEqual(output('d = {a: 1}\nd.update({b: 2})\nprint(d.keys(), d.values(), d.items(), d.get("z", 0), '
+                                'd.pop("a"), d, dict([["k", 1]]))'),
+                         ['["a", "b"] [1, 2] [["a", 1], ["b", 2]] 0 1 {b: 2} {k: 1}'])
+
+    def test_a_key_wins_over_a_method(self):
+        self.assertEqual(output("d = {keys: 5}\nprint(d.keys)"), ["5"])
+
+
+class MatrixTests(unittest.TestCase):
+    SRC = "my_matrix(3 * 3) = row1: [1, 2, 3] row2: [4, 5, 6] row3: [7, 8, 9]\n"
+
+    def test_declaration_and_printing(self):
+        self.assertEqual(output(self.SRC + "print(my_matrix)\nprint(my_matrix.shape, my_matrix[1][2], type(my_matrix))"),
+                         ["[[1, 2, 3],\n [4, 5, 6],\n [7, 8, 9]]", "[3, 3] 6 matrix"])
+
+    def test_rows_on_separate_lines(self):
+        self.assertEqual(output("m(2 * 2) =\n  row1: [1, 2]\n  row2: [3, 4]\nprint(m.T.tolist())"),
+                         ["[[1, 3], [2, 4]]"])
+
+    def test_maths(self):
+        self.assertEqual(output("a(2 * 2) = row1: [1, 2] row2: [3, 4]\n"
+                                "print((a @ a).tolist(), (a + a).tolist(), (a * 2).tolist(), a @ [1, 1], "
+                                "a.det(), (a @ a.inverse()).tolist(), a.trace(), a.sum(), a.col(0))"),
+                         ["[[7, 10], [15, 22]] [[2, 4], [6, 8]] [[2, 4], [6, 8]] [3, 7] -2 [[1, 0], [0, 1]] 5 10 [1, 3]"])
+
+    def test_changing_a_cell(self):
+        self.assertEqual(output("m = identity(2)\nm[0][1] = 5\nm[1] = [7, 8]\nprint(m.tolist())"),
+                         ["[[1, 5], [7, 8]]"])
+
+    def test_size_is_checked(self):
+        self.assertIn("needs 3 rows", error_of("m(3 * 2) = row1: [1, 2] row2: [3, 4]")["message"])
+        self.assertIn("row2 has 3 values", error_of("m(2 * 2) = row1: [1, 2] row2: [3, 4, 5]")["message"])
+        self.assertIn("Expected row2", error_of("m(2 * 2) = row1: [1, 2] row3: [3, 4]")["message"])
+        self.assertIn("rows * columns", error_of("m(4) = row1: [1, 2]")["message"])
+        self.assertIn("shapes must match", error_of("print(identity(2) + identity(3))")["message"])
+        self.assertIn("only numbers", error_of('m(1 * 1) = row1: ["a"]')["message"])
+
+    def test_a_call_is_still_a_call(self):
+        self.assertEqual(output("define f(x) { return x }\nprint(f(2 * 3))"), ["6"])
+
+
+class PythonBuiltinTests(unittest.TestCase):
+    def test_conversions(self):
+        self.assertEqual(output('print(float("2.5"), list("ab"), list({1, 2}), sorted([3, 1], null, true), reversed([1, 2]))'),
+                         ['2.5 ["a", "b"] [1, 2] [3, 1] [2, 1]'])
+
+    def test_more(self):
+        self.assertEqual(output('print(any([0, 1]), all([1, 0]), chr(65), ord("A"), divmod(17, 5), bin(5), hex(255), '
+                                'isinstance([], "list"), "-".join(["a", "b"]), "hi".upper(), "  x ".strip(), "7".zfill(3))'),
+                         ['true false A 65 [3, 2] 0b101 0xff true a-b HI x 007'])
+
+    def test_help_lists_methods(self):
+        from bdai.dsl.builtins import catalog
+        names = {c["name"] for c in catalog()}
+        self.assertTrue({"list.send", "set.union", "matrix.det", "text.upper", "input", "sorted"} <= names)
+
+
+class UserExampleTests(unittest.TestCase):
+    def test_the_example_from_the_request(self):
+        src = '''
+variable = "my variable"
+const var = 3
+my_list = [1, 2, 3, 4, 5, true, false, 6.5, "Hello", "Hi", "BDAIScript", 97, "Coding is fun!!!"]
+my_set = {1, 2, 3, 4, 5, 6}
+my_list.send("Ho-ho-ho!") # adds value "Ho-ho-ho" at the end
+my_list.delete("Hi") # Removes "Hi"
+.insert(3, 25)
+---
+my_matrix(3 * 3) = row1: [1, 2, 3] row2: [4, 5, 6] row3: [7, 8, 9]
+my_input = ? "Enter a number: " input_type = int
+print(t"You entered {my_input}")
+print(my_list[3], my_list[-1], len(my_set), my_matrix[2][0])
+'''
+        r = run_with(src, "42")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Enter a number: 42", "You entered 42", "25 Ho-ho-ho! 6 7"])
+
+
+class BlinkTests(unittest.TestCase):
+    def test_the_example_from_the_request(self):
+        src = ('-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), '
+               'clr_scrn, loop() while times <= 10\nprint("done")')
+        r = run(src)
+        self.assertTrue(r["ok"], r["error"])
+        third = 1000 / 3
+        one_round = [("text", ".", True), ("wait", third), ("text", ".", True), ("wait", third),
+                     ("text", ".", True), ("wait", third), ("clear",)]
+        got = [(o["type"], o["text"], o["inline"]) if o["type"] == "text" and o.get("inline")
+               else (o["type"], o["ms"]) if o["type"] == "wait" else (o["type"],) if o["type"] == "clear"
+               else (o["type"], o["text"]) for o in r["output"]]
+        self.assertEqual(got, one_round * 10 + [("text", "done")])
+
+    def test_times_is_the_round_number_and_stays_inside(self):
+        r = run('-- blink t"{times}", "-", loop() while times <= 3')
+        self.assertEqual("".join(o["text"] for o in r["output"]), "1-2-3-")
+        self.assertTrue(all(o.get("inline") for o in r["output"]))
+        self.assertEqual(error_of('-- blink "x", loop() while times < 2\nprint(times)')["kind"], "NameError")
+
+    def test_runs_once_without_loop(self):
+        self.assertEqual(items('-- blink "a" after time(10), "b"'), [("text", "a"), ("wait", 10), ("text", "b")])
+
+    def test_mistakes_are_explained(self):
+        self.assertIn("Say what to show", error_of("-- blink")["message"])
+        self.assertIn("Expected 'while'", error_of('-- blink ".", loop()')["message"])
+        self.assertIn("only clr_scrn can come", error_of('-- blink loop() while true, "."')["message"])
+        self.assertIn("time(milliseconds)", error_of('-- blink "." after 300')["message"])
+        self.assertIn("'blink ...'", error_of("-- flash")["message"])
+
+    def test_a_final_clr_scrn_clears_once_after_the_animation(self):
+        src = 'print("Loading")\n--blink "." after time(100), ".." after time(100), loop() while times <= 2, clr_scrn\nprint("Ready")'
+        self.assertEqual(items(src), [("text", "Loading"), ("text", "."), ("wait", 100), ("text", ".."), ("wait", 100),
+                                      ("text", "."), ("wait", 100), ("text", ".."), ("wait", 100), ("clear",),
+                                      ("text", "Ready")])
+        # a clr_scrn part before loop() still clears every round
+        each = items('-- blink "." after time(1), clr_scrn, loop() while times <= 3, clr_scrn')
+        self.assertEqual(each.count(("clear",)), 4)
+
+    def test_an_endless_blink_hits_a_limit(self):
+        self.assertEqual(error_of('-- blink "." after time(1000), clr_scrn, loop() while true')["kind"], "LimitError")
+
+
+class LintTests(unittest.TestCase):
+    def test_a_name_alone_is_not_flagged_until_it_is_used(self):
+        from bdai.dsl.lint import check
+        self.assertEqual(check("x = 1\ntotal"), [])                 # `total = ...` being typed
+        probs = check("x = 1\ntotl\nprint(totl + x)")
+        self.assertEqual([(p["line"], p["col"]) for p in probs], [(3, 7)])
+
+    def test_syntax_errors_and_unknown_names(self):
+        from bdai.dsl.lint import check
+        self.assertEqual(check('print("a"')[0]["kind"], "SyntaxError")
+        probs = check('pritn("hi")\nx = 1\nprint(x, y)')
+        self.assertEqual([(p["line"], p["col"], p["length"]) for p in probs], [(1, 1, 5), (3, 10, 1)])
+        self.assertIn("Did you mean 'print'?", probs[0]["message"])
+
+    def test_names_made_anywhere_are_known(self):
+        from bdai.dsl.lint import check
+        src = """define f(a) { return a + later }
+later = 2
+sq = n ==> n * n
+for i in range(3) { print(i, sq(i), [k for k in [1]]) }
+group P { let x = 0
+  define show() { print(self.x) } }
+const C = 1
+m(1 * 1) = row1: [1]
+-- blink t"{times}", loop() while times <= 2
+r = 1 / 0 *{{if Error print(err)}}*
+print(f(1), P, C, m, None, True, pi)"""
+        self.assertEqual(check(src), [])
+
+    def test_examples_are_all_listed_in_order(self):
+        # Each example needs its own key: a repeated key silently replaces the
+        # earlier example while keeping its place in the list.
+        import re
+        from pathlib import Path
+        keys = re.findall(r'^    "(\w+)": \{$', Path("bdai/dsl/__init__.py").read_text(), re.M)
+        self.assertEqual(len(keys), len(set(keys)), keys)
+        numbers = [int(e["title"].split(".")[0]) for e in EXAMPLES.values()]
+        self.assertEqual(numbers, list(range(1, len(EXAMPLES) + 1)))
+
+    def test_every_example_is_clean(self):
+        from bdai.dsl.lint import check
+        for key, example in EXAMPLES.items():
+            self.assertEqual(check(example["source"]), [], key)
+
+
+class FunctionTests(unittest.TestCase):
+    def test_fn_is_gone_and_define_does_everything(self):
+        self.assertEqual(output("define add(a, b) { return a + b }\nprint(add(1, 2))"), ["3"])
+        self.assertEqual(output("sq = define(n) {\n  return n * n\n}\nprint(sq(4), sq)"), ["16 <function <lambda>(n)>"])
+        for old in ("fn add(a, b) { return a + b }", "x = fn(n) => n * 2", "y = fn(n) { return n }",
+                    "group P {\n  fn show() { print(1) }\n}"):
+            err = error_of(old)
+            self.assertEqual(err["kind"], "SyntaxError", old)
+            self.assertIn("define instead of fn", err["message"])
+        self.assertIn("(a, b) ==> a + b", error_of("f = define(x) => x")["message"])
+        # fn is an ordinary name now
+        self.assertEqual(output("fn = (x) ==> x * 10\nprint(fn(2))"), ["20"])
+
+    def test_define_is_a_function(self):
+        src = 'define function(param1, param2) {\n  return t"{param1}, {param2}"\n}\nprint(function("Hello", "UFGHSJ-JHDJDJJ"))'
+        self.assertEqual(output(src), ["Hello, UFGHSJ-JHDJDJJ"])
+
+    def test_define_inside_a_group(self):
+        src = 'group Box {\n  let n = 2\n  define twice() { return self.n * 2 }\n}\nprint(Box().twice())'
+        self.assertEqual(output(src), ["4"])
+
+    def test_short_functions(self):
+        self.assertEqual(output("sq = n ==> n * n\nadd = (a, b) ==> a + b\nprint(sq(4), add(2, 3))"), ["16 5"])
+        self.assertEqual(output("none = () ==> 7\nprint(none(), [1, 2] |> map(x ==> x + 1))"), ["7 [2, 3]"])
+
+    def test_one_line_if(self):
+        self.assertEqual(output('x = 7\nprint("big" if x > 5 else "small")'), ["big"])
+        self.assertEqual(output('print("a" if false else "b" if false else "c")'), ["c"])
+
+    def test_one_line_if_needs_else(self):
+        self.assertIn("Expected 'else'", error_of("x = 1 if true")["message"])
+
+    def test_python_constants(self):
+        self.assertEqual(output("print(None == null, True, False)"), ["true true false"])
+
+    def test_the_operate_example(self):
+        src = ('operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b\n'
+               '*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b '
+               '*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None\n'
+               'print(operate(2, 3, "+"), operate(2, 3, "-"), operate(2, 3, "*"), operate(6, 3, "/"), operate(2, 3, "^"))\n'
+               'operate(1, 0, "/")\noperate(0, -1, "^")\nprint(operate(1, 2, "?"))')
+        self.assertEqual(output(src), ["5 -1 6 2 8", "Cannot divide by zero", "Invalid operation", "null"])
+
+
+class EscapeTests(unittest.TestCase):
+    def test_backslash_escapes(self):
+        self.assertEqual(output(r'print("\"")'), ['"'])
+        self.assertEqual(output(r"print('it\'s', " + r'"a\\b")'), ["it's a\\b"])
+        self.assertEqual(output(r'print("x\ty\nz")'), ["x\ty\nz"])
+        self.assertEqual(output('name = "Bo"\n' + r'print(t"\"{name}\" said \\hi\\")'), ['"Bo" said \\hi\\'])
+
+
+class ErrorHandlingTests(unittest.TestCase):
+    def test_catch_zero_division_from_input(self):
+        src = ('num1 = ? "Enter a number" input_type = float\nnum2 = ? "Enter another number" input_type = float\n'
+               'print(num1 / num2) *{{if ZeroDivisionError print("Can\'t divide by zero")}}*')
+        r = run_with(src, "5\n0")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual(r["output"][-1]["text"], "Can't divide by zero")
+        r = run_with(src, "5\n2")
+        self.assertEqual(r["output"][-1]["text"], "2.5")
+
+    def test_only_the_named_error_is_caught(self):
+        self.assertEqual(error_of('[1][5] *{{if ZeroDivisionError print("no")}}*')["kind"], "IndexError")
+        self.assertEqual(output('[1][5] *{{if ZeroDivisionError print("z") if IndexError print("i")}}*'), ["i"])
+
+    def test_error_catches_everything_and_err_holds_the_message(self):
+        self.assertEqual(output('d = {a: 1}\nd["b"] *{{if Error print(t"caught: {err}")}}*'),
+                         ["caught: " + error_of('d = {a: 1}\nd["b"]')["message"]])
+        self.assertEqual(output("missing *{{if NameError print(err)}}*"), ["Undefined variable 'missing'."])
+
+    def test_value_comes_from_the_handler(self):
+        self.assertEqual(output('x = 1 / 0 *{{if ZeroDivisionError 0}}*\nprint(x)'), ["0"])
+
+    def test_inline_guard_and_continuation_line(self):
+        self.assertEqual(output('r = 1 / 0 *{{if Error print("oops")}}*\nprint(r)'), ["oops", "null"])
+        src = 'define g(x) {\n  return 10 / x\n  *{{if ZeroDivisionError print("zero")}}*\n}\nprint(g(0), g(5))'
+        self.assertEqual(output(src), ["zero", "null 2"])
+
+    def test_error_with_a_condition(self):
+        src = 'a = 0\nb = -1\nr = a ** b *{{if Error(a == 0 and b < 0) print("Invalid operation")}}*'
+        self.assertEqual(output(src), ["Invalid operation"])
+        self.assertEqual(output("x = 5 *{{if Error(false) print(\"no\")}}*\nprint(x)"), ["5"])
+
+    def test_custom_error_matches_printed_text(self):
+        src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}{b}") *{{if Error("Hello, Hi") print("Matched")}}*\nprint("after")'
+        self.assertEqual(output(src), ["Matched", "after"])
+        # The request's own example prints "Hello, , Hi", so "Hello,, Hi" doesn't match:
+        src = 'a = "Hello"\nb = ", Hi"\nprint(t"{a}, {b}") *{{if Error("Hello,, Hi") print("Double commas")}}*'
+        self.assertEqual(output(src), ["Hello, , Hi"])
+
+    def test_custom_error_matches_a_value(self):
+        self.assertEqual(output('x = 2 + 2 *{{if Error(4) print("four")}}*'), ["four"])
+        self.assertEqual(output('x = 2 + 3 *{{if Error(4) print("four")}}*\nprint(x)'), ["5"])
+
+    def test_limits_cannot_be_caught(self):
+        self.assertEqual(error_of('define f(n) { return f(n + 1) }\nf(0) *{{if Error print("caught")}}*')["kind"],
+                         "LimitError")
+
+    def test_uncaught_errors_show_their_type(self):
+        err = error_of("print(1 / 0)")
+        self.assertEqual(err["kind"], "ZeroDivisionError")
+        self.assertTrue(err["pretty"].startswith("ZeroDivisionError: line 1"))
+        self.assertEqual(error_of("0 ** -1")["kind"], "ZeroDivisionError")
+        self.assertEqual(error_of("(-8) ** 0.5")["kind"], "ValueError")
+
+    def test_only_error_takes_a_value(self):
+        self.assertIn("Error", error_of('1 *{{if ValueError("x") print(1)}}*')["message"])
+
+    def test_handler_is_required(self):
+        error_of("1 / 0 *{{if ZeroDivisionError}}*")
+
+    def test_handlers_only_go_inside_the_braces(self):
+        err = error_of('print(1 / 0) if ZeroDivisionError print("no")')
+        self.assertEqual(err["kind"], "SyntaxError")
+        self.assertIn("inside *{{ }}*", err["message"])
+
+
+class ImportTests(unittest.TestCase):
+    SAVED = {
+        "maths": "define sq(n) { return n * n }\ncube = n ==> n * sq(n)\n_secret = 1\n"
+                 "define bad(x) { return x / 0 }\nprint(\"maths loaded\")\n",
+        "My Tools": "import maths\ndefine twice(n) { return 2 * maths.sq(n) }\n",
+        "a": "import b\n", "b": "import a\n",
+        "broken": "define f( {\n",
+        "peek": "define f() { return secret_of_main }\n",
+    }
+
+    def go(self, source):
+        from bdai.dsl import Interpreter, importer_for
+        interp = Interpreter()
+        interp.importer = importer_for(self.SAVED)
+        return interp.run(source)
+
+    def out(self, source):
+        r = self.go(source)
+        self.assertTrue(r["ok"], r["error"] and r["error"]["pretty"])
+        return [o["text"] for o in r["output"] if o["type"] == "text"]
+
+    def err(self, source):
+        r = self.go(source)
+        self.assertFalse(r["ok"])
+        return r["error"]
+
+    def test_import_a_saved_script_as_a_module(self):
+        self.assertEqual(self.out("import maths\nprint(maths.sq(4), maths.cube(2))\n"
+                                  "import maths as m\nprint(m.sq(3))"),
+                         ["maths loaded", "16 8", "9"])           # it runs once
+
+    def test_from_import_names_and_star(self):
+        self.assertEqual(self.out("from maths import sq, cube\nprint(sq(5), cube(3))"),
+                         ["maths loaded", "25 27"])
+        self.assertEqual(self.out("from maths import *\nprint(cube(2))\n"
+                                  'print(_secret) *{{if NameError print("private")}}*'),
+                         ["maths loaded", "8", "private"])
+
+    def test_saved_names_match_loosely_and_in_quotes(self):
+        self.assertEqual(self.out("import my_tools\nprint(my_tools.twice(3))")[-1], "18")
+        self.assertEqual(self.out('import "my-tools" as t\nprint(t.twice(1))')[-1], "2")
+        self.assertEqual(self.out('import "My Tools" as t\nprint(t.twice(2))')[-1], "8")
+        self.assertEqual(self.out('from "My Tools" import twice\nprint(twice(2))')[-1], "8")
+        e = self.err('import "My Tools"')
+        self.assertEqual(e["kind"], "SyntaxError")
+        self.assertIn('as tools', e["message"])
+
+    def test_import_mistakes_are_import_errors(self):
+        e = self.err("x = 1\nimport nope")
+        self.assertEqual((e["kind"], e["line"]), ("ImportError", 2))
+        self.assertIn('no saved script called "nope"', e["message"])
+        self.assertIn("has no 'sqr'", self.err("from maths import sqr")["message"])
+        self.assertIn("Import cycle: a -> b -> a", self.err("import a")["message"])
+        self.assertIn('"broken" has a mistake on line 1', self.err("import broken")["message"])
+        self.assertIn("import works with your saved scripts", error_of("import maths")["message"])
+        self.assertEqual(self.out("print(1) *{{if Error print(2)}}*\n"
+                                  'from maths import bad\nprint(bad(1)) *{{if ZeroDivisionError print("caught")}}*'),
+                         ["1", "maths loaded", "caught"])
+
+    def test_errors_inside_an_imported_script_point_here(self):
+        e = self.err("from maths import bad\n\nprint(bad(1))")
+        self.assertEqual((e["kind"], e["line"]), ("ZeroDivisionError", 3))
+        self.assertIn('(in "maths", line 4)', e["message"])
+
+    def test_an_imported_script_cannot_see_the_importers_variables(self):
+        e = self.err("secret_of_main = 42\nfrom peek import f\nprint(f())")
+        self.assertEqual(e["kind"], "NameError")
+
+    def test_import_from_and_as_are_still_names(self):
+        self.assertEqual(output("import = 1\nfrom = 2\nas = 3\nprint(import + from + as)"), ["6"])
+
+    def test_checker_knows_imported_names(self):
+        from bdai.dsl import importer_for
+        from bdai.dsl.lint import check
+        imp = importer_for(self.SAVED)
+        self.assertEqual(check("import maths\nfrom maths import sq\nprint(maths.cube(sq(2)))", imp), [])
+        self.assertEqual(check("from maths import *\nprint(cube(2))", imp), [])
+        probs = check("from maths import *\nprint(n, _secret)", imp)
+        self.assertEqual([p["message"][:18] for p in probs], ["Unknown name 'n'.", "Unknown name '_sec"])
+        self.assertEqual(check("from maths import *\nprint(anything)"), [])      # can't know: no warning
+        self.assertEqual([p["kind"] for p in check("import nope", imp)], ["ImportError"])
+
+    def test_terminal_imports_files_next_to_the_script(self):
+        import io, tempfile
+        from contextlib import redirect_stdout
+        from bdai.dsl.__main__ import main
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "My Maths.bdai"), "w", encoding="utf-8") as f:
+                f.write("define sq(n) { return n * n }")
+            main_file = os.path.join(folder, "main.bdai")
+            with open(main_file, "w", encoding="utf-8") as f:
+                f.write("from my_maths import sq\nprint(sq(9))")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = main(["--fast", main_file])
+        self.assertEqual((code, buf.getvalue().strip()), (0, "81"))
+
+
+if __name__ == "__main__":
+    unittest.main()

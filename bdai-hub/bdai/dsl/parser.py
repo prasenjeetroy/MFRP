@@ -1,0 +1,890 @@
+"""
+bdai.dsl.parser -- Step 2: turn tokens into a syntax tree.
+
+This is a RECURSIVE-DESCENT parser: one Python method per grammar rule,
+each calling the rules below it.  Operator precedence falls out naturally
+from the call order -- lower rules bind tighter.
+
+Grammar (EBNF-ish, lowest precedence first):
+
+    program    := statement* EOF
+    statement  := let | const | matrix | fn_decl | return | if | while | for
+                | "break" | "continue" | timing | group | module | use
+                | "clr_scrn" | "---" | expression
+    let        := "let" IDENT "=" expression
+    const      := "const" IDENT "=" expression
+    fn_decl    := "define" IDENT "(" params? ")" block     (fn is gone: define is the only way)
+    matrix     := IDENT "(" expr "*" expr ")" "=" ( "row1" ":" list ) ( "rowN" ":" list )*
+    if         := "if" expr block ("elif" expr block)* ("else" block)?
+    while      := "while" expr block
+    for        := "for" IDENT "in" expr block
+    block      := "{" statement* "}"
+
+    timing     := "--" "delay" "time" "(" expr ")"
+                | "--" "after" "time" "(" expr ")" ( block | statement )
+                | "--" "blink" part ("," part)* ("," "loop" "(" ")" "while" expr ("," "clr_scrn")?)?
+    part       := "clr_scrn" | expr ("after" "time" "(" expr ")")?
+    group      := "group" IDENT "{" ( "let" IDENT ("=" expr)? | fn_decl )* "}"
+    module     := "module" IDENT ":" "start" statement* "end"
+    use        := "use" IDENT
+    import     := "import" (IDENT | STRING "as" IDENT) ("as" IDENT)?
+                | "from" (IDENT | STRING) "import" ("*" | IDENT ("," IDENT)*)
+
+`group`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `const`, `define`,
+`input_type`, `row1`, `row2`, ... and `clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
+positions, so older scripts that use them as variable names still work.
+
+    expression := assignment
+    assignment := conditional (("=" | "+=" | "-=" | "*=" | "/=") assignment)?
+    conditional:= pipe guard* ( "if" or "else" conditional )?        a if c else b
+    guard      := "*{{" ("if" catch)+ "}}*"     a / b *{{if ZeroDivisionError print("...")}}*
+    catch      := ERROR_NAME ("(" expr ")")? pipe        Error(x) only: a custom check
+    pipe       := or ("|>" or)*             a |> f(b)   ==>   f(a, b)
+    or         := and ("or" and)*
+    and        := not ("and" not)*
+    not        := "not" not | comparison
+    comparison := sum (("==" | "!=" | "<" | ">" | "<=" | ">=" | "in") sum)*
+    sum        := product (("+" | "-" | "!") product)*     ! is set intersection
+    product    := unary (("*" | "/" | "%" | "@") unary)*   @ is matrix product
+    unary      := "-" unary | power
+    power      := postfix ("**" unary)?     right-associative: 2**3**2 = 2**9
+    postfix    := primary ( "(" args ")" | "[" index "]" | "." IDENT )*
+    index      := expr | expr? ":" expr? (":" expr?)?       a slice, as in Python
+    primary    := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | IDENT
+                | "(" expr ")" | list | list_comp | dict | set | define_lit | input | arrow
+    arrow      := ( "(" params? ")" | IDENT ) ("==>" | "=>") conditional
+    list_comp  := "[" expr "for" IDENT "in" expr ("if" expr)? "]"
+    set        := "{" expr ("," expr)* "}"          ({} alone is an empty dict)
+    input      := "?" sum? ("input_type" "=" IDENT)?
+    define_lit := "define" "(" params? ")" block     a nameless function with a block body
+"""
+
+from __future__ import annotations
+
+from . import ast as A
+from .errors import ERROR_TYPES, DSLSyntaxError
+from .lexer import Token, tokenize
+
+COMPARISON_OPS = ("==", "!=", "<", ">", "<=", ">=")
+ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=")
+INPUT_TYPES = ("str", "int", "float", "number", "bool")
+
+
+class Parser:
+    def __init__(self, tokens: list[Token]):
+        self.tokens = tokens
+        self.i = 0
+
+    # -- token helpers --------------------------------------------------------
+    @property
+    def tok(self) -> Token:
+        return self.tokens[self.i]
+
+    def check(self, type_: str, value=None) -> bool:
+        t = self.tok
+        return t.type == type_ and (value is None or t.value == value)
+
+    def check_op(self, *ops) -> bool:
+        return self.tok.type == "OP" and self.tok.value in ops
+
+    def check_kw(self, *words) -> bool:
+        return self.tok.type == "KEYWORD" and self.tok.value in words
+
+    def advance(self) -> Token:
+        t = self.tok
+        if t.type != "EOF":
+            self.i += 1
+        return t
+
+    def expect_op(self, op: str, context: str = "") -> Token:
+        if not self.check_op(op):
+            self.error(f"Expected '{op}'{context}, found {self.describe(self.tok)}")
+        return self.advance()
+
+    def expect_ident(self, context: str = "") -> str:
+        if not self.check("IDENT"):
+            self.error(f"Expected a name{context}, found {self.describe(self.tok)}")
+        return self.advance().value
+
+    def skip_newlines(self):
+        while self.check("NEWLINE") or self.check_op(";"):
+            self.advance()
+
+    @staticmethod
+    def describe(t: Token) -> str:
+        if t.type == "EOF":
+            return "end of file"
+        if t.type == "NEWLINE":
+            return "end of line"
+        return f"'{t.value}'"
+
+    def error(self, msg: str, tok: Token | None = None):
+        tok = tok or self.tok
+        raise DSLSyntaxError(msg, tok.line, tok.col)
+
+    def node(self, cls, tok: Token, *args):
+        return cls(*args, line=tok.line, col=tok.col)
+
+    # -- program & statements ---------------------------------------------------
+    def parse_program(self) -> A.Program:
+        body = []
+        self.skip_newlines()
+        while not self.check("EOF"):
+            body.append(self.statement())
+            self.end_statement()
+        return A.Program(body, line=1, col=1)
+
+    def end_statement(self):
+        if self.check("NEWLINE") or self.check_op(";"):
+            self.skip_newlines()
+        elif self.i > 0 and self.tokens[self.i - 1].type == "OP" and \
+                self.tokens[self.i - 1].value == "}":
+            pass    # `if x { ... } print(y)` -- a block's '}' may end a statement
+        elif not (self.check("EOF") or self.check_op("}")):
+            self.error(f"Expected end of statement, found {self.describe(self.tok)}. "
+                       "Put each statement on its own line or separate them with ';'")
+
+    def peek_tok(self, offset: int = 1) -> Token:
+        return self.tokens[min(self.i + offset, len(self.tokens) - 1)]
+
+    def at_end_of_statement(self, offset: int = 0) -> bool:
+        t = self.peek_tok(offset)
+        return t.type in ("NEWLINE", "EOF") or (t.type == "OP" and t.value in (";", "}"))
+
+    def statement(self):
+        t = self.tok
+        if self.check_op("--"):
+            return self.timing_stmt()
+        if self.check_op("---"):
+            self.advance()
+            return self.node(A.ChainEnd, t)
+        if t.type == "IDENT":
+            nxt, after_next = self.peek_tok(1), self.peek_tok(2)
+            if t.value == "const" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == "=":
+                self.advance()
+                name = self.advance().value
+                self.advance()
+                return self.node(A.Const, t, name, self.expression())
+            if nxt.type == "OP" and nxt.value == "(" and self.looks_like_matrix():
+                return self.matrix_stmt()
+            if t.value == "define" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == "(":
+                return self.fn_stmt()           # define name(...) { ... }
+            if self.old_fn():
+                self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
+            if t.value == "group" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == "{":
+                return self.group_stmt()
+            if t.value == "module" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == ":":
+                return self.module_stmt()
+            if t.value == "import" and nxt.type in ("IDENT", "STRING"):
+                return self.import_stmt()
+            if t.value == "from" and nxt.type in ("IDENT", "STRING") \
+                    and after_next.type == "IDENT" and after_next.value == "import":
+                return self.from_import_stmt()
+            if t.value == "use" and nxt.type == "IDENT" and self.at_end_of_statement(2):
+                self.advance()
+                return self.node(A.Use, t, self.advance().value)
+            if t.value == "clr_scrn" and self.at_end_of_statement(1):
+                # `clr_scrn` on its own means clr_scrn(): no brackets needed
+                self.advance()
+                call = self.node(A.Call, t, self.node(A.Name, t, "clr_scrn"), [])
+                return self.node(A.ExprStmt, t, call)
+        if t.type == "KEYWORD":
+            handler = {
+                "let": self.let_stmt, "return": self.return_stmt,
+                "if": self.if_stmt, "while": self.while_stmt, "for": self.for_stmt,
+            }.get(t.value)
+            if handler:
+                return handler()
+            if t.value == "break":
+                self.advance()
+                return self.node(A.Break, t)
+            if t.value == "continue":
+                self.advance()
+                return self.node(A.Continue, t)
+            if t.value in ("else", "elif"):
+                self.error(f"'{t.value}' without a matching 'if'")
+        return self.node(A.ExprStmt, t, self.expression())
+
+    def block(self, what: str) -> list:
+        self.expect_op("{", f" to start the {what} body")
+        body = []
+        self.skip_newlines()
+        while not self.check_op("}"):
+            if self.check("EOF"):
+                self.error(f"Missing '}}' to close the {what} body")
+            body.append(self.statement())
+            self.end_statement()
+        self.advance()
+        return body
+
+    # -- timing, groups and modules -------------------------------------------
+    def timing_stmt(self):
+        t = self.advance()                       # the "--"
+        if not any(self.check("IDENT", w) for w in ("after", "delay", "blink")):
+            self.error("After '--' write 'after time(ms) ...', 'delay time(ms)' or 'blink ...'")
+        word = self.advance().value
+        if word == "blink":
+            return self.blink(t)
+        ms = self.time_call(word)
+        if word == "delay":
+            return self.node(A.Delay, t, ms)
+        if self.at_end_of_statement():
+            self.error("Say what to do after the wait, e.g. -- after time(5000) clr_scrn")
+        if self.check_op("{"):
+            return self.node(A.After, t, ms, self.block("after"), True)
+        return self.node(A.After, t, ms, [self.statement()], False)
+
+    def time_call(self, word):
+        """time(ms), after the word that needs it."""
+        if not self.check("IDENT", "time"):
+            self.error(f"Expected time(milliseconds) after '{word}', e.g. -- {word} time(2000)")
+        self.advance()
+        self.expect_op("(", " after 'time'")
+        ms = self.expression()
+        self.expect_op(")", " to close time(...)")
+        return ms
+
+    def blink(self, t):
+        """-- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 10, clr_scrn
+
+        A clr_scrn after loop() clears once, when the whole animation is over."""
+        parts, loop, clear_at_end = [], None, False
+        while True:
+            if self.check("IDENT", "loop") and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
+                self.advance()
+                self.advance()
+                self.expect_op(")", " after loop(")
+                if not self.check_kw("while"):
+                    self.error("Expected 'while' after loop(), e.g. loop() while times <= 10")
+                self.advance()
+                loop = self.expression()
+                if self.check_op(","):
+                    self.advance()
+                    if not self.check("IDENT", "clr_scrn"):
+                        self.error("After loop() while ... only clr_scrn can come (to clear the screen at the end)")
+                    self.advance()
+                    if self.check_op("("):
+                        self.advance()
+                        self.expect_op(")", " after clr_scrn(")
+                    clear_at_end = True
+                break
+            if self.check("IDENT", "clr_scrn"):
+                self.advance()
+                if self.check_op("("):
+                    self.advance()
+                    self.expect_op(")", " after clr_scrn(")
+                parts.append(None)
+            else:
+                if self.at_end_of_statement():
+                    self.error('Say what to show, e.g. -- blink "." after time(300), clr_scrn')
+                value = self.expression()
+                ms = None
+                if self.check("IDENT", "after"):
+                    self.advance()
+                    ms = self.time_call("after")
+                parts.append((value, ms))
+            if not self.check_op(","):
+                break
+            self.advance()
+        return self.node(A.Blink, t, parts, loop, clear_at_end)
+
+    def import_stmt(self):
+        """import tools  |  import tools as t  |  import "My Tools" as t"""
+        t = self.advance()
+        name_tok = self.advance()
+        alias = None
+        if self.check("IDENT", "as"):
+            self.advance()
+            alias = self.expect_ident(" after 'as'")
+        elif name_tok.type == "STRING":
+            self.error(f'Give it a name to use: import "{name_tok.value}" as tools')
+        if not self.at_end_of_statement():
+            self.error("Expected the end of the line after the import, e.g. import tools as t")
+        return self.node(A.Import, t, name_tok.value, alias, None)
+
+    def from_import_stmt(self):
+        """from tools import greet, add  |  from tools import *"""
+        t = self.advance()
+        module = self.advance().value
+        self.advance()                           # "import"
+        if self.check_op("*"):
+            self.advance()
+            return self.node(A.Import, t, module, None, ["*"])
+        names = [self.expect_ident(" after 'import' (a name, or * for everything)")]
+        while self.check_op(","):
+            self.advance()
+            names.append(self.expect_ident(" after ','"))
+        return self.node(A.Import, t, module, None, names)
+
+    def group_stmt(self):
+        t = self.advance()                       # "group"
+        name = self.advance().value
+        self.expect_op("{", f" after the group name '{name}'")
+        fields, methods, seen = [], [], set()
+        self.skip_newlines()
+        while not self.check_op("}"):
+            if self.check("EOF"):
+                self.error(f"Group '{name}' is missing its closing '}}'", t)
+            member = self.tok
+            if self.old_fn():
+                self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
+            if self.check("IDENT", "define") and self.peek_tok().type == "IDENT":
+                method = self.fn_stmt()
+                member_name = method.name
+                methods.append(method)
+            elif self.check_kw("let"):
+                self.advance()
+                member_name = self.expect_ident(" after 'let'")
+                value = None
+                if self.check_op("="):
+                    self.advance()
+                    value = self.expression()
+                fields.append((member_name, value))
+            else:
+                self.error("Inside a group, write 'let field = value' or "
+                           f"'define name() {{ ... }}', not {self.describe(member)}")
+            if member_name in seen:
+                self.error(f"Group '{name}' already has a member called '{member_name}'", member)
+            seen.add(member_name)
+            self.end_statement()
+            self.skip_newlines()
+        self.advance()
+        return self.node(A.GroupDecl, t, name, fields, methods)
+
+    def module_stmt(self):
+        t = self.advance()                       # "module"
+        name = self.advance().value
+        self.expect_op(":", " after the module name (module name : start)")
+        if not self.check("IDENT", "start"):
+            self.error("Expected 'start' (module name : start)")
+        self.advance()
+        body = []
+        self.end_statement()
+        while not (self.check("IDENT", "end") and self.at_end_of_statement(1)):
+            if self.check("EOF"):
+                self.error(f"Module '{name}' needs an 'end' line", t)
+            body.append(self.statement())
+            self.end_statement()
+        self.advance()                           # "end"
+        return self.node(A.ModuleDecl, t, name, body)
+
+    def looks_like_matrix(self) -> bool:
+        """Is this `name(rows * cols) = row1: ...`?  (Not a call like f(x).)"""
+        depth, j = 0, self.i + 1
+        while j < len(self.tokens):
+            t = self.tokens[j]
+            if t.type in ("NEWLINE", "EOF"):
+                return False
+            if t.type == "OP" and t.value in "([{":
+                depth += 1
+            elif t.type == "OP" and t.value in ")]}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        rest = self.tokens[j + 1:j + 5]
+        if len(rest) < 3 or rest[0].type != "OP" or rest[0].value != "=":
+            return False
+        rest = [r for r in rest[1:] if r.type != "NEWLINE"]
+        return (len(rest) >= 2 and rest[0].type == "IDENT" and rest[0].value.startswith("row")
+                and rest[1].type == "OP" and rest[1].value == ":")
+
+    def matrix_stmt(self):
+        t = self.tok
+        name = self.advance().value
+        self.advance()                           # "("
+        size = self.expression()
+        self.expect_op(")", " after the matrix size")
+        if not (isinstance(size, A.Binary) and size.op == "*"):
+            self.error(f"Write the size as rows * columns, e.g. {name}(3 * 3)", t)
+        self.expect_op("=")
+        rows = []
+        while True:
+            save = self.i
+            self.skip_newlines()
+            label = f"row{len(rows) + 1}"
+            if not (self.check("IDENT") and self.tok.value.startswith("row")
+                    and self.peek_tok().type == "OP" and self.peek_tok().value == ":"):
+                self.i = save                    # not a row: give the newline back
+                break
+            if self.tok.value != label:
+                self.error(f"Expected {label}: here, found {self.tok.value}:")
+            self.advance()
+            self.advance()                       # ":"
+            if not self.check_op("["):
+                self.error(f"Write {label}'s values in brackets, e.g. {label}: [1, 2, 3]")
+            rows.append(self.list_literal())
+            if self.check_op(","):
+                self.advance()
+        if not rows:
+            self.error(f"Give the rows after '=', e.g. {name}(2 * 2) = row1: [1, 2] row2: [3, 4]", t)
+        return self.node(A.MatrixDecl, t, name, size.left, size.right, rows)
+
+    def let_stmt(self):
+        t = self.advance()
+        name = self.expect_ident(" after 'let'")
+        self.expect_op("=", f" after 'let {name}'")
+        return self.node(A.Let, t, name, self.expression())
+
+    def params(self) -> list[str]:
+        self.expect_op("(", " to start the parameter list")
+        params = []
+        while not self.check_op(")"):
+            name = self.expect_ident(" for a parameter")
+            if name in params:
+                self.error(f"Duplicate parameter '{name}'")
+            params.append(name)
+            if not self.check_op(")"):
+                self.expect_op(",", " between parameters")
+        self.advance()
+        return params
+
+    def fn_stmt(self):
+        t = self.advance()                       # "define"
+        name = self.expect_ident(f" after '{t.value}'")
+        params = self.params()
+        return self.node(A.FnDecl, t, name, params, self.block(f"function '{name}'"))
+
+    def return_stmt(self):
+        t = self.advance()
+        if self.check("NEWLINE") or self.check_op("}", ";") or self.check("EOF"):
+            return self.node(A.Return, t, None)
+        return self.node(A.Return, t, self.expression())
+
+    def if_stmt(self):
+        t = self.advance()
+        branches = [(self.expression(), self.block("if"))]
+        else_body = None
+        while True:
+            save = self.i
+            self.skip_newlines()
+            if self.check_kw("elif"):
+                self.advance()
+                branches.append((self.expression(), self.block("elif")))
+            elif self.check_kw("else"):
+                self.advance()
+                if self.check_kw("if"):     # allow "else if" as a synonym for elif
+                    else_body = [self.if_stmt()]
+                else:
+                    else_body = self.block("else")
+                break
+            else:
+                self.i = save               # not ours: give the newline back
+                break
+        return self.node(A.If, t, branches, else_body)
+
+    def while_stmt(self):
+        t = self.advance()
+        return self.node(A.While, t, self.expression(), self.block("while"))
+
+    def for_stmt(self):
+        t = self.advance()
+        var = self.expect_ident(" after 'for'")
+        if not self.check_kw("in"):
+            self.error("Expected 'in' in for loop, e.g.  for x in range(10) { ... }")
+        self.advance()
+        return self.node(A.For, t, var, self.expression(), self.block("for"))
+
+    # -- expressions ----------------------------------------------------------
+    def expression(self):
+        return self.assignment()
+
+    def assignment(self):
+        left = self.conditional()
+        if self.check_op(*ASSIGN_OPS):
+            t = self.advance()
+            if not isinstance(left, (A.Name, A.Index, A.Member)):
+                self.error("Can only assign to a variable, list item or dict field", t)
+            value = self.assignment()
+            return self.node(A.Assign, t, left, t.value, value)
+        return left
+
+    def conditional(self):
+        expr = self.pipe()
+        while self.check_op("*{{"):              # a / b *{{if ZeroDivisionError ...}}*
+            t = self.advance()
+            clauses = self.catch_clauses()
+            if not clauses:
+                self.error("Inside *{{ }}* write which error to catch, e.g. "
+                           "*{{if ZeroDivisionError print(\"Can't divide by zero\")}}*")
+            self.expect_op("}}*", " to close the error handler")
+            expr = self.node(A.Guard, t, expr, clauses)
+        if not self.check_kw("if"):
+            return expr
+        t = self.tok
+        name = self.peek_tok()
+        if name.type == "IDENT" and name.value in ERROR_TYPES:
+            self.error(f"An error handler goes inside *{{{{ }}}}*, e.g. "
+                       f"x / y *{{{{if {name.value} print(\"Something went wrong\")}}}}*")
+        self.advance()                           # x if cond else y
+        cond = self.logic_or()
+        if not self.check_kw("else"):
+            self.error("Expected 'else': a one-line if is: value if condition else other_value")
+        self.advance()
+        return self.node(A.Conditional, t, cond, expr, self.conditional())
+
+    def catch_clauses(self) -> list:
+        """("if" ERROR_NAME ("(" expr ")")? handler)* -- only clauses naming an error type."""
+        clauses = []
+        while self.check_kw("if") and self.peek_tok().type == "IDENT" \
+                and self.peek_tok().value in ERROR_TYPES:
+            self.advance()
+            t = self.advance()
+            arg = None
+            if self.check_op("("):
+                if t.value != "Error":
+                    self.error(f"Only Error(...) takes a value; write {t.value} on its own")
+                self.advance()
+                arg = self.expression()
+                self.expect_op(")", " to close Error(...)")
+            if self.at_end_of_statement() or self.check_op("}}*", "if"):
+                self.error(f"Say what to do when {t.value} happens, e.g. "
+                           f"if {t.value} print(\"Something went wrong\")")
+            clauses.append((t.value, arg, self.pipe()))
+        return clauses
+
+    def after_parens(self, j: int):
+        """The token after the ( ... ) that starts at token j, or None."""
+        depth = 0
+        while j < len(self.tokens):
+            t = self.tokens[j]
+            if t.type == "EOF":
+                return None
+            if t.type == "OP" and t.value in "([{":
+                depth += 1
+            elif t.type == "OP" and t.value in ")]}":
+                depth -= 1
+                if depth == 0:
+                    return self.tokens[j + 1]
+            j += 1
+        return None
+
+    def arrow_after_parens(self) -> bool:
+        """Is this ( ... ) the parameters of  (a, b) ==> a + b ?"""
+        nxt = self.after_parens(self.i)
+        return nxt is not None and nxt.type == "OP" and nxt.value in ("==>", "=>")
+
+    def old_fn(self) -> bool:
+        """Is this the old `fn name(...) {` or `fn(x) => ...` / `fn(x) { ... }`?
+        (fn is an ordinary name now, so `fn(2)` is still a call.)"""
+        if not self.check("IDENT", "fn"):
+            return False
+        nxt = self.peek_tok()
+        if nxt.type == "IDENT":
+            return True
+        if nxt.type == "OP" and nxt.value == "(":
+            after = self.after_parens(self.i + 1)
+            return after is not None and after.type == "OP" and after.value in ("{", "=>", "==>")
+        return False
+
+    def arrow(self, params, t):
+        self.advance()                           # "==>" or "=>"
+        body = self.conditional()
+        return self.node(A.FnLit, t, params, [A.Return(body, line=t.line, col=t.col)])
+
+    def pipe(self):
+        left = self.logic_or()
+        while self.check_op("|>"):
+            t = self.advance()
+            right = self.logic_or()
+            # Desugar:  x |> f(a, b)  ->  f(x, a, b)      x |> f  ->  f(x)
+            if isinstance(right, A.Call):
+                left = A.Call(right.callee, [left] + right.args, line=t.line, col=t.col)
+            else:
+                left = A.Call(right, [left], line=t.line, col=t.col)
+        return left
+
+    def logic_or(self):
+        left = self.logic_and()
+        while self.check_kw("or"):
+            t = self.advance()
+            left = self.node(A.Logical, t, "or", left, self.logic_and())
+        return left
+
+    def logic_and(self):
+        left = self.logic_not()
+        while self.check_kw("and"):
+            t = self.advance()
+            left = self.node(A.Logical, t, "and", left, self.logic_not())
+        return left
+
+    def logic_not(self):
+        if self.check_kw("not"):
+            t = self.advance()
+            return self.node(A.Unary, t, "not", self.logic_not())
+        return self.comparison()
+
+    def comparison(self):
+        left = self.sum()
+        while self.check_op(*COMPARISON_OPS) or self.check_kw("in"):
+            t = self.advance()
+            op = "in" if t.value == "in" else t.value
+            left = self.node(A.Binary, t, op, left, self.sum())
+        return left
+
+    def sum(self):
+        left = self.product()
+        while self.check_op("+", "-", "!"):
+            t = self.advance()
+            left = self.node(A.Binary, t, t.value, left, self.product())
+        return left
+
+    def product(self):
+        left = self.unary()
+        while self.check_op("*", "/", "%", "@"):
+            t = self.advance()
+            left = self.node(A.Binary, t, t.value, left, self.unary())
+        return left
+
+    def unary(self):
+        if self.check_op("-"):
+            t = self.advance()
+            return self.node(A.Unary, t, "-", self.unary())
+        if self.check_op("+"):
+            self.advance()
+            return self.unary()
+        return self.power()
+
+    def power(self):
+        base = self.postfix()
+        if self.check_op("**"):
+            t = self.advance()
+            return self.node(A.Binary, t, "**", base, self.unary())
+        return base
+
+    def postfix(self):
+        expr = self.primary()
+        while True:
+            if self.check_op("("):
+                t = self.advance()
+                args = []
+                while not self.check_op(")"):
+                    args.append(self.expression())
+                    if not self.check_op(")"):
+                        self.expect_op(",", " between arguments")
+                self.advance()
+                expr = self.node(A.Call, t, expr, args)
+            elif self.check_op("["):
+                t = self.advance()
+                index = None if self.check_op(":") else self.expression()
+                if self.check_op(":"):           # a slice: x[start:stop:step]
+                    self.advance()
+                    stop = step = None
+                    if not self.check_op(":", "]"):
+                        stop = self.expression()
+                    if self.check_op(":"):
+                        self.advance()
+                        if not self.check_op("]"):
+                            step = self.expression()
+                    index = self.node(A.Slice, t, index, stop, step)
+                self.expect_op("]", " to close the index")
+                expr = self.node(A.Index, t, expr, index)
+            elif self.check_op("."):
+                t = self.advance()
+                expr = self.node(A.Member, t, expr, self.expect_ident(" after '.'"))
+            else:
+                return expr
+
+    def primary(self):
+        t = self.tok
+        if t.type == "NUMBER":
+            self.advance()
+            return self.node(A.Number, t, t.value)
+        if t.type == "STRING":
+            self.advance()
+            return self.node(A.String, t, t.value)
+        if t.type == "TEMPLATE":
+            self.advance()
+            return self.template(t)
+        if self.check_op("?"):
+            return self.input_expr()
+        if self.check_op("."):
+            self.error("Nothing before '.': a line that starts with '.' carries on from the "
+                       "line above it, and '---' ends that")
+        if self.check_op("!"):
+            self.error("Write 'not x' for 'not'. '!' goes between two sets: a ! b is what they share")
+        if t.type == "IDENT":
+            if t.value == "define" and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
+                return self.define_literal()       # define(x) { ... }: a nameless function
+            if self.old_fn():
+                self.error("BDAI Script uses define instead of fn: write (x) ==> x * 2, "
+                           "or define(x) { ... } for a function with several lines")
+            self.advance()
+            if self.check_op("==>"):             # x ==> x * 2
+                return self.arrow([t.value], t)
+            return self.node(A.Name, t, t.value)
+        if t.type == "KEYWORD":
+            if t.value in ("true", "false"):
+                self.advance()
+                return self.node(A.Bool, t, t.value == "true")
+            if t.value == "null":
+                self.advance()
+                return self.node(A.Null, t)
+        if self.check_op("(") and self.arrow_after_parens():
+            return self.arrow(self.params(), t)    # (a, b) ==> a + b
+        if self.check_op("("):
+            self.advance()
+            expr = self.expression()
+            self.expect_op(")", " to close the parenthesis")
+            return expr
+        if self.check_op("["):
+            return self.list_literal()
+        if self.check_op("{"):
+            return self.brace_literal()
+        self.error(f"Unexpected {self.describe(t)}; expected a value")
+
+    def list_literal(self):
+        t = self.advance()
+        items = []
+        if not self.check_op("]"):
+            first = self.expression()
+            if self.check_kw("for"):             # [x * 2 for x in nums if x > 1]
+                self.advance()
+                var = self.expect_ident(" after 'for'")
+                if not self.check_kw("in"):
+                    self.error("Expected 'in', e.g. [x * 2 for x in nums]")
+                self.advance()
+                iterable = self.logic_or()
+                cond = None
+                if self.check_kw("if"):
+                    self.advance()
+                    cond = self.logic_or()
+                self.expect_op("]", " to close the list")
+                return self.node(A.ListComp, t, first, var, iterable, cond)
+            items.append(first)
+            if not self.check_op("]"):
+                self.expect_op(",", " between list items")
+        while not self.check_op("]"):
+            items.append(self.expression())
+            if not self.check_op("]"):
+                self.expect_op(",", " between list items")
+        self.advance()
+        return self.node(A.ListLit, t, items)
+
+    def brace_literal(self):
+        """{a: 1} is a dict, {1, 2} is a set, {} is an empty dict."""
+        t = self.advance()
+        self.skip_newlines()
+        is_dict = self.check_op("}") or (
+            self.tok.type in ("IDENT", "STRING", "KEYWORD", "NUMBER")
+            and self.peek_tok().type == "OP" and self.peek_tok().value == ":")
+        if is_dict:
+            return self.dict_literal(t)
+        items = []
+        while not self.check_op("}"):
+            items.append(self.expression())
+            self.skip_newlines()
+            if not self.check_op("}"):
+                self.expect_op(",", " between set items")
+                self.skip_newlines()
+        self.advance()
+        return self.node(A.SetLit, t, items)
+
+    def dict_literal(self, t):
+        pairs = []
+        self.skip_newlines()
+        while not self.check_op("}"):
+            key_tok = self.tok
+            if key_tok.type in ("IDENT", "STRING", "KEYWORD"):
+                key = str(self.advance().value)
+            elif key_tok.type == "NUMBER":
+                key = str(self.advance().value)
+            else:
+                self.error(f"Dict keys must be names or strings, found {self.describe(key_tok)}")
+            self.expect_op(":", f" after dict key '{key}'")
+            pairs.append((key, self.expression()))
+            self.skip_newlines()
+            if not self.check_op("}"):
+                self.expect_op(",", " between dict entries")
+                self.skip_newlines()
+        self.advance()
+        return self.node(A.DictLit, t, pairs)
+
+    def template(self, t):
+        """Split t"Hi {name:>8}!" into ["Hi ", (Name name, ">8"), "!"]."""
+        text, parts, buf, i = t.value, [], [], 0
+        while i < len(text):
+            ch = text[i]
+            if ch in "{}" and text[i + 1:i + 2] == ch:          # {{ and }} are plain braces
+                buf.append(ch)
+                i += 2
+                continue
+            if ch == "}":
+                self.error("A single '}' in a t-string: write '}}' for a plain brace", t)
+            if ch != "{":
+                buf.append(ch)
+                i += 1
+                continue
+            depth, quote, colon, j = 0, None, None, i + 1
+            while j < len(text):
+                c = text[j]
+                if quote:
+                    quote = None if c == quote else quote
+                elif c in "\"'":
+                    quote = c
+                elif c in "([{":
+                    depth += 1
+                elif c in ")]}":
+                    if c == "}" and depth == 0:
+                        break
+                    depth -= 1
+                elif c == ":" and depth == 0 and colon is None:
+                    colon = j
+                j += 1
+            else:
+                self.error("Missing '}' in a t-string", t)
+            source = text[i + 1:colon if colon is not None else j]
+            spec = text[colon + 1:j] if colon is not None else ""
+            if not source.strip():
+                self.error("Empty {} in a t-string: put a value inside, like {name}, "
+                           "or write {{ for a plain brace", t)
+            try:
+                sub = Parser(tokenize(source))
+                expr = sub.expression()
+                sub.skip_newlines()
+                if not sub.check("EOF"):
+                    sub.error(f"Unexpected {sub.describe(sub.tok)}")
+            except DSLSyntaxError as exc:
+                raise DSLSyntaxError(f"In t-string {{{source.strip()}}}: {exc.message}",
+                                     t.line, t.col) from None
+            if buf:
+                parts.append("".join(buf))
+                buf = []
+            parts.append((expr, spec))
+            i = j + 1
+        if buf:
+            parts.append("".join(buf))
+        return self.node(A.Template, t, parts)
+
+    def input_expr(self):
+        t = self.advance()                       # "?"
+        prompt = None
+        if not (self.at_end_of_statement() or self.check("IDENT", "input_type")
+                or self.check_op(")", "]", ",")):
+            prompt = self.sum()
+        kind = "str"
+        if self.check("IDENT", "input_type"):
+            self.advance()
+            self.expect_op("=", " after input_type")
+            kind = self.expect_ident(" after 'input_type ='")
+            if kind not in INPUT_TYPES:
+                self.error(f"input_type can be {', '.join(INPUT_TYPES)}; not '{kind}'")
+        return self.node(A.Input, t, prompt, kind)
+
+    def define_literal(self):
+        """define(a, b) { ... } -- a function without a name, as a value."""
+        t = self.advance()
+        params = self.params()
+        if self.check_op("=>", "==>"):
+            self.error("For a one-expression function write (a, b) ==> a + b; "
+                       "define(a, b) takes a { block }")
+        return self.node(A.FnLit, t, params, self.block("function"))
+
+
+def parse(source: str) -> A.Program:
+    """Source text -> syntax tree.  Raises DSLSyntaxError on bad input."""
+    return Parser(tokenize(source)).parse_program()
