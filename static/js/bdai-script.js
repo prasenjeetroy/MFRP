@@ -320,18 +320,15 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     return { kind: "expr", expr: target, line: t.line };
   }
 
-  // -- after time(5000) <statement>     -- delay time(2000)
+  // -- after time(5000) <statement>     -- delay time(2000)     -- blink ...
   function timing() {
     const t = next();
-    if (!is("name") || !["after", "delay"].includes(peek().value)) {
-      fail("After '--' write 'after time(ms) ...' or 'delay time(ms)'");
+    if (!is("name") || !["after", "delay", "blink"].includes(peek().value)) {
+      fail("After '--' write 'after time(ms) ...', 'delay time(ms)' or 'blink ...'");
     }
     const word = next().value;
-    if (!is("name", "time")) fail(`Expected time(milliseconds) after '${word}'`);
-    next();
-    expect("symbol", "(", "'(' after 'time'");
-    const ms = expression();
-    expect("symbol", ")", "')' to close time(...)");
+    if (word === "blink") return blink(t);
+    const ms = timeCall(word);
     if (word === "delay") {
       endOfStatement();
       return { kind: "delay", ms, line: t.line };
@@ -339,6 +336,50 @@ export function parse(source, { expressionOnly = false, line = 1 } = {}) {
     if (is("newline") || is("eof")) fail("Say what to do after the wait, e.g. -- after time(5000) clr_scrn");
     const action = statement();
     return { kind: "after", ms, action, line: t.line };
+  }
+
+  // time(ms), after the word that needs it
+  function timeCall(word) {
+    if (!is("name", "time")) fail(`Expected time(milliseconds) after '${word}'`);
+    next();
+    expect("symbol", "(", "'(' after 'time'");
+    const ms = expression();
+    expect("symbol", ")", "')' to close time(...)");
+    return ms;
+  }
+
+  // -- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 10
+  // Each part shows its text on the same line (then waits), clr_scrn clears,
+  // and loop() while ... runs the parts again; `times` is the round number.
+  function blink(t) {
+    const parts = [];
+    let loop = null;
+    for (;;) {
+      if (is("name", "loop") && peek(1).type === "symbol" && peek(1).value === "(") {
+        next(); next();
+        expect("symbol", ")", "')' after loop(");
+        if (!isKeyword("while")) fail("Expected 'while' after loop(), e.g. loop() while times <= 10");
+        next();
+        loop = expression();
+        if (isSymbol(",")) fail("loop() while ... must be the last part of a blink");
+        break;
+      }
+      if (isKeyword("clr_scrn")) {
+        next();
+        if (isSymbol("(")) { next(); expect("symbol", ")"); }
+        parts.push({ clear: true });
+      } else {
+        if (is("newline") || is("eof")) fail("Say what to show, e.g. -- blink \".\" after time(300), clr_scrn");
+        const value = expression();
+        const ms = is("name", "after") ? (next(), timeCall("after")) : null;
+        parts.push({ value, ms });
+      }
+      if (!isSymbol(",")) break;
+      next();
+    }
+    if (!parts.length) fail("A blink needs at least one thing to show", t);
+    endOfStatement();
+    return { kind: "blink", parts, loop, line: t.line };
   }
 
   function ifStatement() {
@@ -865,19 +906,32 @@ function equal(a, b) {
 /**
  * Run a BDAI Script program.
  * host: { print(text), clear(), sleep(ms) -> Promise, stopped() -> bool, onWait(ms)?, maxSteps?,
- *         input(prompt) -> Promise<string | null>? }
+ *         input(prompt) -> Promise<string | null>?, append(text)? }
+ * append adds text to the current line (for -- blink); without it each piece goes on its own line.
  * `? "prompt"` and input() ask host.input; null (or no host.input) means there is no answer.
  */
 export async function runBdai(source, host) {
   const program = parse(source);
   const globals = new Scope();
-  const state = { steps: 0, depth: 0, line: 0 };
+  const state = { steps: 0, depth: 0, line: 0, midLine: false };
   const maxSteps = host.maxSteps ?? Infinity;
   const printChecks = [];   // values that  *{{if Error("text") ...}}*  guards are watching print() for
 
   const error = (message, line = state.line, options) => new BdaiError(message, line, options);
   const limit = (message) => new BdaiError(message, state.line, { limit: true });
   const need = (cond, message) => { if (!cond) throw error(message); };
+
+  // Output. A blink leaves its line open; the next whole line starts on a new one.
+  const writeLine = (text) => {
+    if (state.midLine) { host.append("\n"); state.midLine = false; }
+    host.print(text);
+  };
+  const writeInline = (text) => {
+    if (!host.append) { host.print(text); return; }
+    host.append(text);
+    state.midLine = true;
+  };
+  const clearScreen = () => { host.clear(); state.midLine = false; };
   const isNum = (v) => typeof v === "number";
   const num = (v, what) => {
     need(isNum(v) && Number.isFinite(v), `${what} must be a number, not ${typeName(v)}`);
@@ -893,7 +947,7 @@ export async function runBdai(source, host) {
           if (typeof value !== "boolean" && show(value) === text) throw new CustomMatch(check, value);
         }
       }
-      host.print(text);
+      writeLine(text);
       return null;
     },
     input: async (prompt = "") => readInput(show(prompt), "str"),
@@ -1094,7 +1148,23 @@ export async function runBdai(source, host) {
         for (const [name, value] of mod.members) scope.vars.set(name, value);
         return null;
       }
-      case "clear": host.clear(); return null;
+      case "clear": clearScreen(); return null;
+      case "blink": {
+        const local = new Scope(scope);         // `times` is the round number, 1, 2, 3, ...
+        for (let times = 1; ; times += 1) {
+          local.vars.set("times", times);
+          if (times > 1) {
+            if (!truthy(await evaluate(node.loop, local))) return null;
+            await tick(node.line);
+          }
+          for (const part of node.parts) {
+            if (part.clear) { clearScreen(); continue; }
+            writeInline(show(await evaluate(part.value, local)));
+            if (part.ms) await wait(await evaluate(part.ms, local), node.line);
+          }
+          if (!node.loop) return null;
+        }
+      }
       case "delay": await wait(await evaluate(node.ms, scope), node.line); return null;
       case "after": {
         await wait(await evaluate(node.ms, scope), node.line);
@@ -1334,7 +1404,7 @@ export async function runBdai(source, host) {
       throw error("The script asks for input, but there is no answer", state.line, { type: "EOFError" });
     }
     const text = String(answer);
-    host.print(prompt + text);                  // show the question with its answer
+    writeLine(prompt + text);                   // show the question with its answer
     const value = text.trim();
     switch (type) {
       case "int":

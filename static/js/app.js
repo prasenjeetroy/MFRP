@@ -1251,6 +1251,14 @@ for step in range(0, 11) {
 }
 -- after time(1000) clr_scrn
 print("Done loading.")`,
+  "Blinking dots": `# -- blink shows each part on the same line, waiting after each one.
+print("Thinking")
+-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 10
+# . then 1/3 s, . then 1/3 s, . then 1/3 s, clear the screen: 10 times
+
+# times is the round number, so it can count too
+-- blink t"{times} " after time(200), loop() while times <= 5
+print("Done!")`,
   "Functions & errors": `# define, short functions (==>), one-line if, and catching errors.
 define greet(param1, param2) {
     return t"{param1}, {param2}"
@@ -1276,6 +1284,9 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*`,
 };
 
 const BDAI_GUIDE = [
+  { title: "-- blink part, part, ..., loop() while ...", isNew: true,
+    text: "Shows each part on the same line; \"text\" after time(ms) waits after showing it, and clr_scrn clears the screen. loop() while condition runs the parts again while it's true; times is the round number (1, 2, 3, ...), so while times <= 10 means 10 rounds.",
+    code: "-- blink \".\" after time(1000/3), \".\" after time(1000/3), \".\" after time (1000/3), clr_scrn, loop() while times <= 10\n# . then 1/3 s, . then 1/3 s, . then 1/3 s, clear: 10 times" },
   { title: "define name(a, b) { ... }", isNew: true, text: "Makes a function, the same as fn. Works inside a group too.",
     code: "define greet(first, second) {\n    return t\"{first}, {second}\"\n}\nprint(greet(\"Hello\", \"Mathopea\"))" },
   { title: "(a, b) ==> expression", isNew: true, text: "A short function that gives back one expression. One parameter needs no brackets: n ==> n * n.",
@@ -1543,8 +1554,17 @@ function codeEditor(textarea, key, onRun) {
 function outputScreen(pre) {
   return {
     write(text, kind = "") {
+      const last = pre.lastChild;               // after same-line text, start a new line
+      if (last && !last.textContent.endsWith("\n") && !last.classList?.contains("ask")) pre.append("\n");
       pre.append(kind ? el("span", { class: kind, text: `${text}\n` }) : document.createTextNode(`${text}\n`));
       while (pre.childNodes.length > 5000) pre.firstChild.remove();
+      pre.scrollTop = pre.scrollHeight;
+    },
+    // Text that stays on the current line (BDAI's -- blink).
+    append(text) {
+      const last = pre.lastChild;
+      if (last && last.nodeType === Node.TEXT_NODE) last.appendData(text);
+      else pre.append(document.createTextNode(text));
       pre.scrollTop = pre.scrollHeight;
     },
     clear() { pre.replaceChildren(); },
@@ -1635,6 +1655,7 @@ async function runBdaiProgram() {
   try {
     const result = await runBdai(editor.value, {
       print: (text) => out.write(text),
+      append: (text) => out.append(text),
       clear: () => out.clear(),
       stopped: () => bdaiRun.stop,
       sleep: (ms) => new Promise((resolve) => {

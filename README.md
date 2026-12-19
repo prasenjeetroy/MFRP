@@ -115,6 +115,9 @@ print("Hello,", name)
 -- delay time(20000)
 # Waits 20000 milliseconds (20 seconds), then runs the lines after it
 
+-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 10
+# Displays . then waits 1/3 of a second, . then 1/3 s, . then 1/3 s, clears, and starts again: 10 times
+
 group Point {
     let x = 0
     fn __constructor__(x) {
@@ -138,6 +141,7 @@ print(double(5))
 | `-- after time(ms) ...` | Waits `ms` milliseconds, then does one statement or a `{ block }`, then carries on |
 | `-- delay time(ms)` | Waits `ms` milliseconds before the next line (at most 10 minutes; Stop ends it early) |
 | `clr_scrn` | Clears the screen |
+| `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once |
 | `group Name { ... }` | Like a class: `let` fields, `fn` functions, `__constructor__` runs on `Name(...)`, and `self` is the object |
 | `module name : start ... end` | Runs its code once and keeps what it defines under `name` |
 | Basics | `let`, `fn`, `return`, `if / elif / else`, `while`, `for x in ...`, `break`, `continue`, lists, dicts, `and / or / not` |

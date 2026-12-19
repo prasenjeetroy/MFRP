@@ -9,9 +9,16 @@ async function run(source, options = {}) {
   const screen = [];
   const log = [];          // everything that happened, in order
   let clock = 0;
+  let open = false;         // is the last screen line still open (after a blink)?
   const result = await runBdai(source, {
-    print: (text) => { screen.push(text); log.push(text); },
-    clear: () => { screen.length = 0; log.push("<clear>"); },
+    print: (text) => { screen.push(text); log.push(text); open = false; },
+    append: (text) => {
+      log.push(text);
+      if (text === "\n") open = false;
+      else if (open) screen[screen.length - 1] += text;
+      else { screen.push(text); open = true; }
+    },
+    clear: () => { screen.length = 0; log.push("<clear>"); open = false; },
     sleep: async (ms) => { clock += ms; log.push(`<wait ${ms}>`); },
     stopped: options.stopped || (() => false),
     maxSteps: options.maxSteps ?? 100_000,
@@ -330,4 +337,37 @@ test("t-strings, input types and escapes", async () => {
 
 test("insert takes the index first, as in Python", async () => {
   assert.deepEqual(await screenOf("l = [1, 2, 3]\nl.insert(1, 25)\nl.insert(0, 0)\nl.insert(-1, 9)\nprint(l)"), ["[0, 1, 25, 2, 9, 3]"]);
+});
+
+test("blink shows parts on one line, waits, clears and loops", async () => {
+  const { log, clock, screen } = await run(`-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 10
+print("done")`);
+  const round = [".", "<wait 333.3333333333333>", ".", "<wait 333.3333333333333>", ".", "<wait 333.3333333333333>", "<clear>"];
+  assert.deepEqual(log, [...Array(10).fill(round).flat(), "done"]);
+  assert.equal(Math.round(clock), 10_000);
+  assert.deepEqual(screen, ["done"]);
+});
+
+test("blink: times is the round number, and the line stays open until a print", async () => {
+  const { screen } = await run('-- blink t"{times}", "-", loop() while times <= 3\nprint("next")');
+  assert.deepEqual(screen, ["1-2-3-", "next"]);
+  const once = await run('-- blink "a" after time(10), "b"\nprint("c")');
+  assert.deepEqual(once.screen, ["ab", "c"]);
+  assert.equal(once.clock, 10);
+  // times belongs to the blink, not the rest of the script
+  await fails('-- blink "x", loop() while times < 2\nprint(times)', /Unknown name 'times'/, 2, "NameError");
+});
+
+test("blink mistakes are explained", async () => {
+  await fails("-- blink", /Say what to show/, 1, "SyntaxError");
+  await fails('-- blink ".", loop()', /Expected 'while' after loop\(\)/, 1);
+  await fails('-- blink loop() while true, "."', /must be the last part/, 1);
+  await fails('-- blink "." after 300', /Expected time\(milliseconds\)/, 1);
+  await fails("-- flash", /'blink \.\.\.'/, 1);
+});
+
+test("an endless blink can be stopped", async () => {
+  let checks = 0;
+  const { result } = await run('-- blink "." after time(1), clr_scrn, loop() while true', { stopped: () => ++checks > 30 });
+  assert.equal(result.stopped, true);
 });
