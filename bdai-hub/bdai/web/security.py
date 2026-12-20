@@ -242,6 +242,12 @@ def security_headers_middleware(req: Request, nxt) -> Response:
     h.setdefault("X-Content-Type-Options", "nosniff")         # don't guess MIME types
     h.setdefault("X-Frame-Options", "DENY")                   # no clickjacking via iframes
     h.setdefault("Referrer-Policy", "same-origin")
+    # Cross-origin isolation: lets the page share memory with the Python
+    # worker, so input() can stop and wait for an answer (python-worker.js).
+    # Every page loads only our own files, and the worker loads Pyodide with
+    # CORS, so nothing else is affected.
+    h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    h.setdefault("Cross-Origin-Embedder-Policy", "require-corp")
     h.setdefault("Content-Security-Policy",                    # only run OUR scripts
                  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                  "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "

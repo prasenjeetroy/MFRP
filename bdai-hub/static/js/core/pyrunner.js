@@ -8,17 +8,24 @@
  * The blocks of one lesson share their variables, like notebook cells: running
  * the third example first runs the two above it, so what they define exists.
  * "Stop" ends the worker; the next run starts Python again from the top.
+ *
+ * input() asks in the output, like a terminal: the prompt appears with a
+ * caret, you type the answer and press Enter.  The worker is asleep until
+ * then; the answer goes through a SharedArrayBuffer (see python-worker.js).
  */
 
 import { h } from "./dom.js";
 
 const WORKER_URL = "/static/js/python-worker.js";
+const ANSWER_BYTES = 64 * 1024;
 
 export function wirePythonBlocks(article) {
   const blocks = [...article.querySelectorAll(".py-block")];
   if (!blocks.length) return () => {};
 
   let worker = null;
+  let answerFlag = null;     // shared with the worker: Int32 [state, length]
+  let answerBytes = null;
   let fresh = true;          // the next run must start a new, empty namespace
   let nextId = 1;
   let pending = null;        // { id, out, status, resolve } of the running block
@@ -38,6 +45,12 @@ export function wirePythonBlocks(article) {
     worker = new Worker(WORKER_URL, { type: "module" });
     fresh = true;
     ran.clear();
+    if (self.crossOriginIsolated && typeof SharedArrayBuffer === "function") {
+      const buffer = new SharedArrayBuffer(8 + ANSWER_BYTES);
+      answerFlag = new Int32Array(buffer, 0, 2);
+      answerBytes = new Uint8Array(buffer, 8);
+      worker.postMessage({ type: "stdin", buffer });
+    }
     worker.onmessage = ({ data }) => {
       if (!pending || (data.id !== undefined && data.id !== pending.id)) return;
       const { out } = pending;
@@ -45,6 +58,8 @@ export function wirePythonBlocks(article) {
         pending.status.textContent = data.text;
       } else if (data.type === "out") {
         line(out, data.text, "");
+      } else if (data.type === "input") {
+        ask(out, data.prompt);
       } else if (data.type === "err") {
         line(out, data.text, "py-err");
       } else if (data.type === "done") {
@@ -66,6 +81,37 @@ export function wirePythonBlocks(article) {
       stopWorker();
       finish(pending.out, false);
     };
+  }
+
+  // input() is waiting: show its prompt with a caret, as a terminal does.
+  function ask(out, prompt) {
+    out.hidden = false;
+    const field = h("input", { class: "py-input", type: "text", spellcheck: false, autocomplete: "off",
+      autocapitalize: "off", autocorrect: "off", enterkeyhint: "send", "data-gramm": "false",
+      "aria-label": prompt.trim() || "Your answer for input()" });
+    const row = h("span", { class: "py-ask" }, prompt, field);
+    out.append(row);
+    out.scrollTop = out.scrollHeight;
+    field.focus({ preventScroll: true });
+    const status = pending.status;
+    const before = status.textContent;
+    status.textContent = "⌨ input() is waiting: type your answer in the output and press Enter";
+    field.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault();
+      field.replaceWith(h("span", { class: "py-typed" }, field.value));
+      row.append("\n");
+      status.textContent = before;
+      answer(field.value);
+    });
+  }
+
+  function answer(text) {
+    const bytes = new TextEncoder().encode(text).subarray(0, ANSWER_BYTES);
+    answerBytes.set(bytes);
+    Atomics.store(answerFlag, 1, bytes.length);
+    Atomics.store(answerFlag, 0, 1);
+    Atomics.notify(answerFlag, 0);                 // wake the worker
   }
 
   function stopWorker() {
@@ -144,6 +190,8 @@ export function wirePythonBlocks(article) {
   }
 
   const onClick = (event) => {
+    const out = event.target.closest(".py-out");
+    if (out && !String(getSelection())) out.querySelector(".py-input")?.focus({ preventScroll: true });
     const btn = event.target.closest("[data-py-run]");
     if (!btn) return;
     const k = blocks.indexOf(btn.closest(".py-block"));

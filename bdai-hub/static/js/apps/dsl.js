@@ -328,7 +328,7 @@ export async function mount(root) {
       consoleBody.append(h("div", { class: "faint small" }, "(no output — use print(...))"));
     }
     const waited = r.output.reduce((total, item) => total + (item.type === "wait" ? item.ms : 0), 0);
-    fill(consoleMeta, h("span", {}, r.ok ? "✓ finished" : "✗ error"), h("span", {}, `${r.steps.toLocaleString()} steps`), h("span", {}, `${r.ms} ms`),
+    fill(consoleMeta, h("span", {}, r.terminated ? `■ stopped by -> terminate (line ${r.terminated.line})` : r.ok ? "✓ finished" : "✗ error"), h("span", {}, `${r.steps.toLocaleString()} steps`), h("span", {}, `${r.ms} ms`),
       waited ? h("span", {}, `⏳ ${fmtSeconds(waited)} of waits`) : null,
       r.result && r.ok ? h("span", { class: "mono" }, `→ ${r.result.slice(0, 60)}`) : null);
   }
@@ -536,6 +536,8 @@ print(t"x is {x}, half {x / 2:.1f}")
 age = ? "Age: " input_type = int
 n = ? "Name: " *{{if Error(len(n) < 2) print("Too short")}}*
                     # a check on a question asks again
+a = ? "Age: " input_type = int *{{if Error(a < 0) print("No") -> terminate}}*
+                    # -> terminate: stop the script instead
 define add(a, b) {      # function
   return a + b
 }

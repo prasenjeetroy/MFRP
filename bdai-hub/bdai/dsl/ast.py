@@ -149,6 +149,13 @@ class Guard(Node):
 
 
 @dataclass
+class Terminate(Node):
+    """handler -> terminate: inside *{{ }}*, run the handler (if any), then
+    stop the whole script instead of carrying on (or asking again)."""
+    handler: Node | None
+
+
+@dataclass
 class Call(Node):
     callee: Node
     args: list

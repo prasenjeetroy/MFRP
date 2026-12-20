@@ -155,6 +155,8 @@ def run_source(interp: Interpreter, source: str, show_result: bool = False,
         return False
     if result["ok"] and show_result and result["result"] is not None and not result["output"]:
         print(result["result"])
+    if result.get("terminated"):
+        print(f"(stopped by -> terminate on line {result['terminated']['line']})", file=sys.stderr)
     if not result["ok"]:
         print(result["error"]["pretty"], file=sys.stderr)
     return result["ok"]

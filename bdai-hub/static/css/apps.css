@@ -211,6 +211,9 @@
 }
 .py-out .py-err { color: #ff9a9a; }
 .py-out .py-meta { color: var(--text-3); }
+.py-out .py-input { all: unset; min-width: 12ch; font: inherit; color: #7ee7f5; caret-color: #7ee7f5; }
+.py-out .py-typed { color: #7ee7f5; }
+.py-out:has(.py-input) { cursor: text; }
 
 /* ================================================================ SYSTEM / API */
 .route-row { display: grid; grid-template-columns: 70px minmax(0, 300px) 1fr auto; gap: 12px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }

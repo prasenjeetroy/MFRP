@@ -126,7 +126,7 @@ Keep the values out of the code and the start command: the repository is public,
 | **Data Explorer** | Upload a CSV for an automatic profile, histograms, a correlation heatmap and insights; train on your own data |
 | **Data Brain** | Load any CSV and ask questions in plain English ("average salary by department", "who earns the most?", "what drives revenue?"). Two neural networks work out what each column means and what you're asking; ordinary code computes the exact answer, with a chart, a table and the matching pandas code. See [Data Brain](#data-brain) |
 | **Text AI** | Naive Bayes sentiment with per-word evidence, per-sentence analysis and term frequencies |
-| **Academy** | 13 lessons with progress tracking. BDAI Script examples open in DSL Studio; Python examples run in your browser with a ▶ Run Python button |
+| **Academy** | 13 lessons with progress tracking. BDAI Script examples open in DSL Studio; Python examples run in your browser with a ▶ Run Python button, and `input()` asks in the output |
 | **Notes** | Markdown notes with search, tags and pins |
 | **Tasks** | Kanban board with drag and drop and optimistic updates |
 | **API Explorer** | Every endpoint listed from the live router; send requests and see raw JSON |
@@ -157,6 +157,8 @@ Lessons are Markdown files in `lessons/`. Add `14-anything.md` and it appears in
 ### Running the Python examples
 
 Fence a Python example as ```` ```python run ```` and the Academy gives it a **▶ Run Python** button. The code runs in the learner's browser, never on the server, because running code that anyone sends would let them take over the machine. It uses [Pyodide](https://pyodide.org), real Python 3 compiled to WebAssembly, with NumPy, pandas and scikit-learn. Python downloads from the jsDelivr CDN on the first run (about 10 MB), and the browser caches it after that.
+
+`input()` works like a terminal: the prompt appears in the output with a caret, and Python really waits until you type an answer and press Enter. The worker sleeps on memory it shares with the page (`SharedArrayBuffer` and `Atomics.wait`), which browsers allow only on *cross-origin isolated* pages, so every response carries `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. A proxy in front of the Hub must pass these headers through.
 
 - The examples of one lesson share their variables, like the cells of a notebook. Running an example first runs the ones above it that have not run yet.
 - Python runs in a Web Worker (`static/js/python-worker.js`), so a slow example never freezes the page. **Stop** ends the worker, and the next run starts Python again.
@@ -337,6 +339,7 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
 | `*{{if Error(condition) handler}}*` | If the condition is true, the handler runs **instead of** the expression, e.g. `a ** b *{{if Error(a == 0 and b < 0) print("Invalid operation")}}*` |
 | `*{{if Error(value) handler}}*` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
 | `name = ? "Name: " *{{if Error(len(name) < 2) print("Too short")}}*` | **On a question, the checks look at the answer.** After you type it, each `Error(...)` runs with the variable holding your answer; if one fires (or the answer gives an error you named, such as `ValueError` for `input_type = int`), its handler runs and the question is asked again, until the answer passes. Works with `?` and `input()`, after `=`, `let` and `const` |
+| `... *{{if Error(age < 0) print("No") -> terminate}}*` | **`-> terminate`** at the end of a handler stops the whole script after the handler runs, instead of carrying on (or, on a question, asking again). Without a handler, `*{{if Error(x) -> terminate}}*` just stops. Each clause chooses: `*{{if ValueError print("Enter a number") if Error(age < 0) print("No") -> terminate}}*` asks again for a typo but stops on a negative age. The console shows "stopped by -> terminate", not an error |
 | `err` | Inside a handler: the error's message, e.g. `print(t"Oops: {err}")` |
 
 **Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError` (index out of range), `KeyError` (missing dict key), `NameError` (unknown variable), `AttributeError` (unknown method or field), `ValueError` (e.g. `int("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer left for `?`), `AssertionError`, `ImportError` (no saved script by that name), and `Error` for all of them. An error that isn't caught shows its type, e.g. `ZeroDivisionError: line 3, col 12: Division by zero`. The sandbox's limits (too many steps, too deep, too much output) can't be caught. `None`, `True` and `False` work as `null`, `true` and `false`.
@@ -398,7 +401,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 254 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
+There are 257 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
 
 ## Security notes
 

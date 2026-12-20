@@ -168,6 +168,14 @@ class SecurityTests(ServerTestCase):
         self.assertNotIn("jsdelivr", headers["Content-Security-Policy"])
         self.assertIn("script-src 'self';", headers["Content-Security-Policy"])
 
+    def test_pages_are_cross_origin_isolated_for_python_input(self):
+        # input() in the Academy's Python waits on memory shared with the worker,
+        # which browsers allow only on cross-origin isolated pages.
+        for path in ("/", "/static/js/python-worker.js"):
+            _, headers, _ = Client(self.base).get(path)
+            self.assertEqual(headers["Cross-Origin-Opener-Policy"], "same-origin", path)
+            self.assertEqual(headers["Cross-Origin-Embedder-Policy"], "require-corp", path)
+
     def test_errors_still_get_security_headers(self):
         _, headers, _ = Client(self.base).get("/api/notes")      # 401 from auth middleware
         self.assertEqual(headers["X-Frame-Options"], "DENY")

@@ -541,10 +541,21 @@ class Parser:
                 self.advance()
                 arg = self.expression()
                 self.expect_op(")", " to close Error(...)")
-            if self.at_end_of_statement() or self.check_op("}}*", "if"):
+            if self.check_op("->"):                  # if Error(x) -> terminate: just stop
+                handler = None
+            elif self.at_end_of_statement() or self.check_op("}}*", "if"):
                 self.error(f"Say what to do when {t.value} happens, e.g. "
                            f"if {t.value} print(\"Something went wrong\")")
-            clauses.append((t.value, arg, self.pipe()))
+            else:
+                handler = self.pipe()
+            if self.check_op("->"):                  # ... print("No") -> terminate
+                arrow = self.advance()
+                if not (self.tok.type == "IDENT" and self.tok.value == "terminate"):
+                    self.error("After -> write terminate, e.g. "
+                               "*{{if Error(x < 0) print(\"Negative\") -> terminate}}*")
+                self.advance()
+                handler = self.node(A.Terminate, arrow, handler)
+            clauses.append((t.value, arg, handler))
         return clauses
 
     def after_parens(self, j: int):

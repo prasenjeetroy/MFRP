@@ -190,6 +190,13 @@ class NeedInput(Exception):
         self.prompt = prompt
 
 
+class TerminateSignal(Exception):
+    """`-> terminate` in an error handler: the script stops here."""
+
+    def __init__(self, line):
+        self.line = line
+
+
 class ReturnSignal(Exception):
     def __init__(self, value):
         self.value = value
@@ -369,12 +376,16 @@ class Interpreter:
         error = None
         result = None
         waiting = None
+        terminated = None
         try:
             program = parse(source)
             for stmt in program.body:
                 result = self.execute(stmt, self.globals)
         except NeedInput as need:
             waiting = {"prompt": need.prompt}
+            result = None
+        except TerminateSignal as stop:
+            terminated = {"line": stop.line}    # stopped on purpose: not an error
             result = None
         except DSLError as exc:
             error = exc
@@ -389,6 +400,7 @@ class Interpreter:
             "output": self.output,
             "result": None if result is None else to_str(result, True),
             "input": waiting,               # {"prompt": ...}: waiting for an answer
+            "terminated": terminated,       # {"line": n}: a handler's -> terminate stopped it
             "error": None if error is None else {**error.to_dict(),
                                                  "pretty": error.format_with_source(source)},
             "steps": self.steps,
@@ -1019,7 +1031,8 @@ class Interpreter:
         after it is typed, with `name` holding it.  A check that fires (a
         true condition, an answer equal to Error(value), or an error such as
         ValueError from input_type = int) runs its handler, which usually
-        prints what was wrong, and the question is asked again.
+        prints what was wrong, and the question is asked again -- unless the
+        handler ends with `-> terminate`, which stops the script instead.
         """
         while True:
             self.tick(node)
@@ -1104,7 +1117,14 @@ class Interpreter:
         """Run an error handler.  Inside it, `err` is the error message."""
         scope = Environment(env, block=True)
         scope.define("err", message)
+        if isinstance(handler, A.Terminate):        # ... -> terminate: run it, then stop
+            if handler.handler is not None:
+                self.eval(handler.handler, scope)
+            raise TerminateSignal(handler.line)
         return self.eval(handler, scope)
+
+    def eval_Terminate(self, node, env):
+        raise TerminateSignal(node.line)
 
     def assign_name(self, node, env, name, value):
         """x = value: change x where it lives, or make a new variable."""

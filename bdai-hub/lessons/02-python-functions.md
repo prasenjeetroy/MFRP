@@ -232,6 +232,30 @@ def train_test_split(X, y, test_size: float = 0.2, random_state: int | None = 42
 
 That is the real signature from `bdai/ml/model_selection.py`. `int | None` means "an int, or None". Python ignores type hints when the code runs. They are documentation that your editor and tools such as `mypy` can check. FastAPI and Pydantic go further and *do* read them at runtime to validate requests.
 
+## 9. Asking with input()
+
+`input(prompt)` prints the prompt, waits for a line of text and gives it back as a string. When you press **▶ Run Python** below, the prompt appears in the output: type your answer there and press Enter. A function is the natural home for "ask until the answer is valid":
+
+```python run
+def ask_int(prompt, low, high):
+    """Ask until the answer is a whole number from low to high."""
+    while True:
+        text = input(prompt)
+        try:
+            n = int(text)
+        except ValueError:
+            print("Please type a whole number.")
+            continue
+        if low <= n <= high:
+            return n
+        print(f"Pick a number from {low} to {high}.")
+
+age = ask_int("Your age: ", 1, 120)
+print(f"Next year you will be {age + 1}.")
+```
+
+BDAI Script does the same in one line: `age = ? "Your age: " input_type = int *{{if ValueError print("Please type a whole number.")}}*` asks again until the answer is a number.
+
 ## Exercises
 
 1. Write a decorator `retry(times)` that calls a function again, up to `times` times, if it raises an exception.

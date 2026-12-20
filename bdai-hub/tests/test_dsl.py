@@ -505,6 +505,24 @@ class InputTests(unittest.TestCase):
         self.assertEqual([o["text"] for o in r["output"]],
                          ["Name: B", "Too short", "Name: Bo", "Age: x", "Enter an integer", "Age: 12", "Bo 12"])
 
+    def test_terminate_stops_the_script_instead_of_asking_again(self):
+        src = ('age = ? "Age: " input_type = int *{{if ValueError print("Enter an integer")\n'
+               '    if Error(age < 0) print("Negative, stopping") -> terminate}}*\nprint(t"Age {age}")')
+        r = run_with(src, "x\n-3\n5")
+        self.assertTrue(r["ok"], r["error"])                    # stopped on purpose, not an error
+        self.assertEqual(r["terminated"], {"line": 2})
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Age: x", "Enter an integer", "Age: -3", "Negative, stopping"])
+        self.assertIsNone(run_with(src, "7")["terminated"])
+
+    def test_terminate_works_on_any_check_and_without_a_handler(self):
+        r = run_with('x = 10 / 0 *{{if ZeroDivisionError print(t"Oops: {err}") -> terminate}}*\n'
+                     'print("never")', "")
+        self.assertEqual(([o["text"] for o in r["output"]], r["terminated"]), (["Oops: Division by zero"], {"line": 1}))
+        r = run_with('define f() {\n  return 1 / 0 *{{if Error -> terminate}}*\n}\nprint("a")\nf()\nprint("b")', "")
+        self.assertEqual(([o["text"] for o in r["output"]], r["ok"]), (["a"], True))
+        self.assertIn("After -> write terminate", error_of('x = 1 *{{if Error(true) print("a") -> stop}}*')["message"])
+
     def test_asking_is_not_an_error_a_handler_can_catch(self):
         interp = Interpreter()
         interp.ask = True
