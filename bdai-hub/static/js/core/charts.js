@@ -94,7 +94,7 @@ class Chart {
     this.pad.left = Math.max(this.basePadLeft, Math.ceil(widest + 14 + (yLabel ? 18 : 0)));
   }
 
-  axes(xScale, yScale, { xLabel, yLabel, xTicks, yTicks } = {}) {
+  axes(xScale, yScale, { xLabel, yLabel, xTicks, yTicks, xFormat = (t) => fmt.num(t, 2) } = {}) {
     const c = this.ctx, p = this.plot;
     c.font = FONT;
     c.lineWidth = 1;
@@ -116,7 +116,7 @@ class Chart {
       const x = xScale(t);
       if (x < p.x - 1 || x > p.x + p.w + 1) continue;
       c.fillStyle = TEXT_2;
-      c.fillText(fmt.num(t, 2), x, p.y + p.h + 7);
+      c.fillText(xFormat(t), x, p.y + p.h + 7);
     }
     c.strokeStyle = AXIS;
     c.beginPath(); c.moveTo(p.x, p.y + p.h); c.lineTo(p.x + p.w, p.y + p.h); c.stroke();
@@ -214,12 +214,19 @@ function esc(s) {
 
 // ------------------------------------------------------------------ line chart
 export class LineChart extends Chart {
-  /** series: { name: [y0, y1, ...] }  (x = index, or opts.x array) */
-  constructor(container, { series, x = null, xLabel, yLabel, height = 260, yMin = null, format = (v) => fmt.num(v, 4) }) {
+  /** series: { name: [y0, y1, ...] }  (x = index, or opts.x array).
+   *  xLabels: optional text for each index, e.g. ["2024-01", "2024-02", ...]. */
+  constructor(container, { series, x = null, xLabels = null, xLabel, yLabel, height = 260, yMin = null, format = (v) => fmt.num(v, 4) }) {
     super(container, { height });
     this.series = Object.entries(series).filter(([, v]) => v && v.length);
     this.x = x;
+    this.xLabels = xLabels;
     this.opts = { xLabel, yLabel, yMin, format };
+    if (xLabels) {
+      const n = xLabels.length, step = Math.max(1, Math.ceil(n / 6));
+      this.opts.xTicks = [...Array(n).keys()].filter((i) => i % step === 0);
+      this.opts.xFormat = (i) => xLabels[i] ?? "";
+    }
     this.resize();
   }
 
@@ -276,7 +283,8 @@ export class LineChart extends Chart {
     if (best !== this.hover) { this.hover = best; this.draw(); }
     const rows = this.series.map(([name, v], si) =>
       `<span style="color:${color(si)}">●</span> ${esc(name)}: <b>${esc(this.opts.format(v[best]))}</b>`).join("<br>");
-    this.showTip(this.xs(xs[best]), this.ys(this.series[0][1][best] ?? 0), `${esc(this.opts.xLabel || "x")} ${esc(fmt.num(xs[best]))}<br>${rows}`);
+    const head = this.xLabels ? esc(this.xLabels[best]) : `${esc(this.opts.xLabel || "x")} ${esc(fmt.num(xs[best]))}`;
+    this.showTip(this.xs(xs[best]), this.ys(this.series[0][1][best] ?? 0), `${head}<br>${rows}`);
   }
 }
 
@@ -313,7 +321,8 @@ export class BarChart extends Chart {
       c.font = FONT;
       c.textAlign = "center";
       c.textBaseline = "top";
-      const label = this.labels[i].length > 12 ? this.labels[i].slice(0, 11) + "…" : this.labels[i];
+      const fit = Math.max(3, Math.min(12, Math.floor(slot / 6.5)));   // ~6.5px per character
+      const label = this.labels[i].length > fit ? this.labels[i].slice(0, fit - 1) + "…" : this.labels[i];
       c.fillText(label, x + bw / 2, p.y + p.h + 7);
       return { x, w: bw, top, hgt };
     });

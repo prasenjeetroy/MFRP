@@ -123,7 +123,7 @@ export async function mount(root, ctx) {
     h("div", { class: "auth-hero" },
       h("div", { class: "badge accent", style: { marginBottom: "18px" } }, icon("sparkle"), "Big Data · AI · DSL"),
       h("h1", {}, "Learn ", h("span", { class: "grad" }, "machine learning"), h("br"), "by building the machine."),
-      h("p", { class: "lead" }, "BDAI Hub is a full-stack learning server: Python backend, HTML/CSS/JS frontend, a home-made programming language and twelve apps — all open for you to read and modify."),
+      h("p", { class: "lead" }, "BDAI Hub is a full-stack learning server: Python backend, HTML/CSS/JS frontend, a home-made programming language and thirteen apps — all open for you to read and modify."),
       h("div", { class: "auth-features" }, features.map(([ic, title, text]) =>
         h("div", { class: "auth-feature" }, icon(ic), h("div", {}, h("b", {}, title), text))))),
     formHost));

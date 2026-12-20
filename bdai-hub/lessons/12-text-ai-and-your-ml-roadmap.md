@@ -2,7 +2,7 @@
 
 > Bag-of-words, TF-IDF and Naive Bayes sentiment; exploring a CSV like a data scientist; then a concrete path from this Hub to NumPy, pandas, scikit-learn, PyTorch and LLMs.
 
-You have now seen every part of a working ML system. This last lesson covers text, real messy data, and **what to learn next and in what order**.
+You have now seen every part of a working ML system. This lesson covers text, real messy data, and **what to learn next and in what order**.
 
 ## 1. Machine learning on text
 

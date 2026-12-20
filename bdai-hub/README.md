@@ -1,6 +1,6 @@
 # BDAI Hub
 
-**Big Data + AI learning server.** A self-contained, hi-tech web platform you can read from top to bottom: a Python HTTP framework, a login system, a machine-learning library, a programming language (BDAI Script) and 12 apps, all written from scratch on the Python standard library and vanilla HTML/CSS/JS. It comes with a 12-lesson Academy that teaches you how every part works.
+**Big Data + AI learning server.** A self-contained, hi-tech web platform you can read from top to bottom: a Python HTTP framework, a login system, a machine-learning library, a programming language (BDAI Script), a Data Brain that answers plain-English questions about your tables, and 13 apps, all written from scratch on the Python standard library and vanilla HTML/CSS/JS. It comes with a 13-lesson Academy that teaches you how every part works.
 
 No `pip install`, no `npm install`, no build step.
 
@@ -115,7 +115,7 @@ Keep the values out of the code and the start command: the repository is public,
 
 **GitHub Codespaces:** create a codespace on the branch, then run `cd bdai-hub` and `python3 server.py --demo`, and open the forwarded port 8000.
 
-## The 12 apps
+## The 13 apps
 
 | App | What you learn |
 |---|---|
@@ -124,8 +124,9 @@ Keep the values out of the code and the start command: the repository is public,
 | **Cluster Lab** | k-means with the elbow curve, silhouette score and convergence |
 | **DSL Studio** | Write BDAI Script with syntax highlighting, auto-closing brackets and auto-indent; see tokens and the syntax tree; save scripts. Output plays back in real time, with `-- delay` waits and `clr_scrn`. An Input box answers `?` and `input()` |
 | **Data Explorer** | Upload a CSV for an automatic profile, histograms, a correlation heatmap and insights; train on your own data |
+| **Data Brain** | Load any CSV and ask questions in plain English ("average salary by department", "who earns the most?", "what drives revenue?"). Two neural networks work out what each column means and what you're asking; ordinary code computes the exact answer, with a chart, a table and the matching pandas code. See [Data Brain](#data-brain) |
 | **Text AI** | Naive Bayes sentiment with per-word evidence, per-sentence analysis and term frequencies |
-| **Academy** | 12 lessons with progress tracking. BDAI Script examples open in DSL Studio; Python examples run in your browser with a ▶ Run Python button |
+| **Academy** | 13 lessons with progress tracking. BDAI Script examples open in DSL Studio; Python examples run in your browser with a ▶ Run Python button |
 | **Notes** | Markdown notes with search, tags and pins |
 | **Tasks** | Kanban board with drag and drop and optimistic updates |
 | **API Explorer** | Every endpoint listed from the live router; send requests and see raw JSON |
@@ -151,7 +152,7 @@ Press **Ctrl/⌘ + K** anywhere to open the command palette.
 | 11 | Building a language | lexer, recursive-descent parser, interpreter, sandbox |
 | 12 | Text AI and roadmap | TF-IDF, EDA, NumPy → pandas → scikit-learn → PyTorch |
 
-Lessons are Markdown files in `lessons/`. Add `13-anything.md` and it appears in the Academy.
+Lessons are Markdown files in `lessons/`. Add `14-anything.md` and it appears in the Academy.
 
 ### Running the Python examples
 
@@ -161,6 +162,32 @@ Fence a Python example as ```` ```python run ```` and the Academy gives it a **�
 - Python runs in a Web Worker (`static/js/python-worker.js`), so a slow example never freezes the page. **Stop** ends the worker, and the next run starts Python again.
 - Only the worker file is allowed to load the CDN and WebAssembly (`WORKER_CSP` in `bdai/web/security.py`). Every page keeps the strict policy.
 - Mark only examples that run on their own. Excerpts of the Hub's code (methods using `self`, routes using `app`) stay plain ```` ```python ````. PyTorch, FastAPI and `hashlib.pbkdf2_hmac` are not available in Pyodide, so those examples stay plain too.
+
+## Data Brain
+
+Data Brain (`bdai/brain/`) reads a table and answers questions about it. Two small neural networks do the understanding:
+
+| Model | Job | Size | Trained on |
+|---|---|---|---|
+| Column model | What each column means: money, date, person name, place, yes/no, ID, percentage, score… (17 meanings) | 358 → 48 → 17, ~18,000 weights | 4,080 generated columns |
+| Question model | What a question asks: average, total, count per group, trend, ranking, correlation, outliers, "what drives X"… (17 intents) | 2,847 → 64 → 17, ~183,000 weights | 6,800 generated questions |
+
+Before the question model reads a question, every column name, value and number is swapped for a placeholder ("average salary per department in Berlin" → "average NUMCOL per CATCOL in VALUE"). That is why it works on tables it has never seen. The answer is then computed by ordinary code (`answer.py`), never guessed by a model. Each answer shows how the question was understood, and the person can correct it: pick another reading of the question, or change a column's meaning.
+
+The trained weights ship in `bdai/brain/models/brain.json.gz` (about 400 KB), so the server starts instantly. To retrain (about 4 minutes, pure Python):
+
+```bash
+python3 -m bdai.brain.train
+```
+
+Scores (from the model cards in the app; **Final unseen** is 48 questions written after training finished and never used to tune the model):
+
+| | Generated test | Hand-written | Final unseen | Naive Bayes baseline |
+|---|---|---|---|---|
+| Column model | 98% | 87% | – | 76% |
+| Question model | 99% | 95% | 92% | 93% |
+
+What it can't do: it understands one question at a time (no follow-ups like "and in Berlin?"), it only knows English, and the question model knows the 17 intents above and nothing else. Anything outside them gets mapped to the closest one; when it is less than 50% sure, the app says so and offers the other readings. The training data is generated, so very unusual wordings or column formats can fool it. Lesson 13 explains how it all works.
 
 ## BDAI Script
 
@@ -351,9 +378,11 @@ bdai-hub/
 ├── bdai/
 │   ├── web/               framework.py (routing, middleware), security.py, db.py,
 │   │                      wsgi.py, backup.py (GitHub backup)
-│   ├── api/               HTTP endpoints: auth, ml, dsl, data, notes/tasks, system
+│   ├── api/               HTTP endpoints: auth, ml, dsl, data, brain, notes/tasks, system
 │   ├── ml/                linalg, linear, neighbors, naive_bayes, tree, neural,
 │   │                      unsupervised, preprocessing, metrics, model_selection, text
+│   ├── brain/             Data Brain: column + question models, answer engine,
+│   │                      training-data generators, train.py, models/brain.json.gz
 │   └── dsl/               lexer, parser, ast, interpreter, builtins, datatypes (sets,
 │                          matrices, methods), ml_builtins
 ├── static/                index.html, css/, js/core/, js/apps/ (one module per app)
@@ -368,7 +397,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 220 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API).
+There are 248 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
 
 ## Security notes
 

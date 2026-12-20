@@ -33,7 +33,7 @@ BANNER = r"""
  |  _ \| | | |/ _ \  | |  | |_| | | | | '_ \
  | |_) | |_| / ___ \ | |  |  _  | |_| | |_) |
  |____/|____/_/   \_\___| |_| |_|\__,_|_.__/   v{version}
-   Big Data + AI  |  BDAI Script DSL  |  12 apps
+   Big Data + AI  |  BDAI Script DSL  |  13 apps
 """
 
 
