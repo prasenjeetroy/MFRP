@@ -505,6 +505,18 @@ class InputTests(unittest.TestCase):
         self.assertEqual([o["text"] for o in r["output"]],
                          ["Name: B", "Too short", "Name: Bo", "Age: x", "Enter an integer", "Age: 12", "Bo 12"])
 
+    def test_elif_between_checks(self):
+        src = ('age = ? "Age: " input_type = int *{{if ValueError print("Enter an integer") '
+               'elif Error(age < 1 or age >= 120) print("Enter age between 1 and 120")}}*\nprint(age)')
+        r = run_with(src, "x\n0\n130\n25")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Age: x", "Enter an integer", "Age: 0", "Enter age between 1 and 120",
+                          "Age: 130", "Enter age between 1 and 120", "Age: 25", "25"])
+        r = run_with('x = 1 / 0 *{{if ZeroDivisionError print("zero")\n    elif Error print("other")}}*', "")
+        self.assertEqual([o["text"] for o in r["output"]], ["zero"])          # the first match runs
+        self.assertIn("'elif' comes after", error_of('x = 1 / 0 *{{elif Error print("a")}}*')["message"])
+
     def test_terminate_stops_the_script_instead_of_asking_again(self):
         src = ('age = ? "Age: " input_type = int *{{if ValueError print("Enter an integer")\n'
                '    if Error(age < 0) print("Negative, stopping") -> terminate}}*\nprint(t"Age {age}")')

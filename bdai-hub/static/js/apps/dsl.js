@@ -536,7 +536,8 @@ print(t"x is {x}, half {x / 2:.1f}")
 age = ? "Age: " input_type = int
 n = ? "Name: " *{{if Error(len(n) < 2) print("Too short")}}*
                     # a check on a question asks again
-a = ? "Age: " input_type = int *{{if Error(a < 0) print("No") -> terminate}}*
+a = ? "Age: " input_type = int *{{if ValueError print("Number!")
+    elif Error(a < 0) print("No") -> terminate}}*
                     # -> terminate: stop the script instead
 define add(a, b) {      # function
   return a + b

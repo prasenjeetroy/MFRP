@@ -528,10 +528,17 @@ class Parser:
         return self.node(A.Conditional, t, cond, expr, self.conditional())
 
     def catch_clauses(self) -> list:
-        """("if" ERROR_NAME ("(" expr ")")? handler)* -- only clauses naming an error type."""
+        """"if" clause ("if" | "elif" clause)* -- only clauses naming an error type.
+
+        clause := ERROR_NAME ("(" expr ")")? handler ("->" "terminate")?
+        `elif` reads like Python's if/elif; it means the same as another `if`:
+        the clauses are tried in order and the first that matches runs."""
         clauses = []
-        while self.check_kw("if") and self.peek_tok().type == "IDENT" \
-                and self.peek_tok().value in ERROR_TYPES:
+        if self.check_kw("elif"):
+            self.error("The first check starts with 'if'; 'elif' comes after it, e.g. "
+                       "*{{if ValueError print(\"Not a number\") elif Error(n < 0) print(\"Negative\")}}*")
+        while (self.check_kw("if") or (clauses and self.check_kw("elif"))) \
+                and self.peek_tok().type == "IDENT" and self.peek_tok().value in ERROR_TYPES:
             self.advance()
             t = self.advance()
             arg = None
