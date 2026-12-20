@@ -74,11 +74,14 @@ class SetLit(Node):
 
 @dataclass
 class ListComp(Node):
-    """[expr for var in iterable if cond] -- build a list, as in Python."""
+    """[expr for var in iterable if cond] -- build a list, as in Python.
+
+    names: for [k for k, v in pairs], the names each item is unpacked into."""
     expr: Node
     var: str
     iterable: Node
     cond: Node | None
+    names: list | None = None
 
 
 @dataclass
@@ -98,6 +101,12 @@ class Slice(Node):
 
 
 @dataclass
+class NumberName(Node):
+    """n"pi" -- the NAME of a number; num(n"pi") turns it into 3.14159..."""
+    name: str
+
+
+@dataclass
 class Input(Node):
     """? "Your age: " input_type = int -- ask the user for a value."""
     prompt: Node | None
@@ -109,6 +118,7 @@ class FnLit(Node):
     params: list
     body: list           # list of statements
     name: str = "<lambda>"
+    checks: dict = field(default_factory=dict)   # {param: ParamCheck}
 
 
 @dataclass
@@ -143,7 +153,8 @@ class Conditional(Node):
 class Guard(Node):
     """expr if ZeroDivisionError handler  /  expr *{{if Error print("...")}}*
 
-    clauses: [(error_name, Error(...) argument or None, handler), ...]"""
+    clauses: [(error_name, Error(...) argument or None, handler, when), ...]
+    when: the condition after `and` (if ValueError and x != "Hi" ...), or None."""
     expr: Node
     clauses: list
 
@@ -212,10 +223,20 @@ class ChainEnd(Node):
 
 
 @dataclass
+class ParamCheck(Node):
+    """define f(items: list *{{if ValueError print("Give a list")}}*) { }
+
+    kind: the type the argument must be (or None); clauses: as in Guard."""
+    kind: str | None
+    clauses: list
+
+
+@dataclass
 class FnDecl(Node):
     name: str
     params: list
     body: list
+    checks: dict = field(default_factory=dict)   # {param: ParamCheck}
 
 
 @dataclass
@@ -237,9 +258,21 @@ class While(Node):
 
 @dataclass
 class For(Node):
+    """for x in items { }  /  for key, value in d.items() { } (names: [key, value])"""
     var: str
     iterable: Node
     body: list
+    names: list | None = None
+
+
+@dataclass
+class Try(Node):
+    """try { } except ValueError as e { } except { } finally { }
+
+    handlers: [(error_name or None, as_name or None, body), ...]"""
+    body: list
+    handlers: list
+    finally_body: list | None
 
 
 @dataclass

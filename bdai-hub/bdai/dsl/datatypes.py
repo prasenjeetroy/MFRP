@@ -420,6 +420,9 @@ for _name, _doc in [("strip", "remove spaces (or the given characters) from both
                     ("lstrip", "... from the start"), ("rstrip", "... from the end")]:
     _text_method(_name, 0, 1, f"text.{_name}(chars?) -- {_doc}.", getattr(str, _name))
 
+_text_method("char", 0, 0, "text.char() -- a list of the characters: \"abc\".char() is [\"a\", \"b\", \"c\"].",
+             list)
+_text_method("chars", 0, 0, "text.chars() -- the same as text.char().", list)
 _text_method("split", 0, 1, "text.split(sep?) -- cut into a list at sep (default: spaces).",
              lambda s, sep=None: s.split(sep) if sep else s.split())
 _text_method("replace", 2, 2, "text.replace(old, new) -- replace every old with new.", str.replace)

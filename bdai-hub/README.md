@@ -266,10 +266,12 @@ print(twice(5))
 | `-- after time(ms) ...` | Waits, then does one statement or a `{ block }` |
 | `clr_scrn` | Clears the output screen; the brackets are optional |
 | `-- blink part, part, ..., loop() while cond` | Shows each part on the same line: `"text" after time(ms)` shows the text and then waits, a part without `after` doesn't wait, and `clr_scrn` clears the screen. `loop() while cond` (last) runs all the parts again while `cond` is true; `times` is the round number (1, 2, 3, ...), so `while times <= 10` gives 10 rounds. Without `loop()` the parts run once. A `clr_scrn` as the very last parameter, after `loop() while ...`, clears the screen once, when the whole animation is over: `-- blink "." after time(300), "." after time(300), loop() while times <= 5, clr_scrn` |
+| `-- blink "...".char() after time(1000/3)` | **A list part shows its items one at a time**, each followed by the wait. `text.char()` gives the list of characters. `time([1000, 3532, 2422])` gives each item its own wait (one wait per item) |
+| `f = (x) ==> -- blink x after time(300)` | A short function can have a timing statement (`-- blink`, `-- delay`, `-- after`) as its body |
 | `group Name { ... }` | Fields (`let`), methods (`define`), `__constructor__` runs on `Name(...)`, `self` is the object |
 | `module name : start ... end` | Runs its code once and keeps what it defines under `name`; `use name` copies it all in |
 
-Scripts run on the server, which never sleeps: a wait is recorded in the output, and DSL Studio plays the output back with the real pauses (Stop ends it early). `clock()` counts the waits. In the terminal, waits really pause and `clr_scrn` clears the terminal. `group`, `module`, `use`, `start`, `end`, `after`, `delay`, `blink`, `loop` and `time` are only special in these positions, so they still work as variable names.
+Scripts run on the server, which never sleeps: a wait is recorded in the output, and DSL Studio plays the output back with the real pauses (Stop ends it early). `clock()` counts the waits. In the terminal, waits really pause and `clr_scrn` clears the terminal. `group`, `module`, `use`, `start`, `end`, `after`, `delay`, `blink`, `loop`, `time`, `try`, `except` and `finally` are only special in these positions, so they still work as variable names.
 
 ### Variables, data structures and input (Python-style)
 
@@ -311,6 +313,12 @@ print(t"You entered {my_input}")
 | `const NAME = value` | A variable that can never be given a new value: `NAME = 1`, `NAME += 1` and `let NAME` are errors |
 | `"say \"hi\""` | A backslash escapes the next character, as in Python: `print("\"")` prints `"`. Also `\'`, `\\` (one backslash), `\n` (new line) and `\t` (tab), in `t""` strings too |
 | `t"text {expr}"` | A template string. `{x:.2f}`, `{x:>8}` and the other Python format specs work; `{{` and `}}` are plain braces |
+| `n"pi"` | The name of a number: `num(n"pi")` is 3.14159..., `num(n"e")` is 2.71828... Also `n"tau"`, `n"phi"`, `n"inf"`, `n"nan"`. `num("pi")` is an error, because `"pi"` is just text |
+| `&# ... #&` | A long comment, like `''' '''` in Python: everything from `&#` to `#&` is skipped, over as many lines as it takes. `#` comments to the end of the line |
+| `for key, value in d.items() { }` | A loop can unpack each item into several names (`for i, x in enumerate(l)`), and so can a list comprehension: `[k for k, v in d.items() if v > 5]` |
+| `try { } except ValueError as e { } except { } finally { }` | Runs the block; if it fails, the first `except` whose type matches runs, with `err` (and the `as` name) holding the message. A plain `except` catches everything and comes last; `finally` always runs. `*{{ }}*` is the one-line form |
+| `warn("Careful")` | Shows a warning in the console, in yellow, and carries on |
+| `err("Cannot divide by zero")` | Raises an error: the script stops and the console shows the message in red. `try`/`except` and `*{{if Error ...}}*` can catch it. `err("msg", "ValueError")` gives it a type |
 | `[a, b, c]` | A list. `l[0]`, `l[-1]`, `l[1:3]`, `l[::-1]`, `x in l`, `len(l)`, `[expr for x in l if cond]` |
 | `{a, b, c}` | A set: each value once, in the order first added. `+` union, `!` what both share, `-` difference, `<=` subset, `<` proper subset (and `>=`, `>`). `{}` is an empty dict; `set()` is an empty set |
 | `{key: value}` | A dict (an object). `d.key`, `d["key"]`, `d.keys()`, `d.values()`, `d.items()`, `d.get(k, default)`, `d.pop(k)`, `d.update(other)` |
@@ -319,7 +327,7 @@ print(t"You entered {my_input}")
 | `.method(...)` at the start of a line | Carries on from the line above. `send`, `delete`, `insert`, `sort`, `reverse`, `extend` and `clear` give back the same list (sets: `send`, `delete`), so the next line works on it. `---` on its own line ends the chain |
 
 **List methods:** `send(x)` (or `append`), `delete(x)` (or `remove`), `insert(index, x)`, `pop(index?)`, `index(x)`, `count(x)`, `sort(key_fn?, descending?)`, `reverse()`, `extend(other)`, `copy()`, `clear()`. As in Python, `insert` takes the index first, then the value.
-**Text methods:** `upper`, `lower`, `title`, `capitalize`, `swapcase`, `strip`, `lstrip`, `rstrip`, `split`, `join`, `replace`, `startswith`, `endswith`, `find`, `count`, `zfill`, `center`, `ljust`, `rjust`, `isdigit`, `isalpha`, `isalnum`, `isspace`, `islower`, `isupper`.
+**Text methods:** `char` (or `chars`: the list of characters), `upper`, `lower`, `title`, `capitalize`, `swapcase`, `strip`, `lstrip`, `rstrip`, `split`, `join`, `replace`, `startswith`, `endswith`, `find`, `count`, `zfill`, `center`, `ljust`, `rjust`, `isdigit`, `isalpha`, `isalnum`, `isspace`, `islower`, `isupper`.
 **Set methods:** `send(x)` (or `add`), `delete(x)` (or `remove`), `discard(x)`, `union`, `intersection`, `difference`, `issubset`, `issuperset`, `copy`, `clear`. A set has no order, so it has no `insert` and no `[index]`.
 **Python-style built-ins:** `input`, `int`, `float`, `str`, `bool`, `list`, `set`, `dict`, `matrix`, `identity`, `zeros`, `sorted`, `reversed`, `any`, `all`, `chr`, `ord`, `divmod`, `bin`, `oct`, `hex`, `isinstance`, plus the older `len`, `range`, `sum`, `min`, `max`, `abs`, `round`, `zip`, `enumerate`, `map`, `filter`. `help()` lists them all, and `help(x.method)` explains one.
 
@@ -361,7 +369,9 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
 | `*{{if Error(value) handler}}*` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
 | `name = ? "Name: " *{{if Error(len(name) < 2) print("Too short")}}*` | **On a question, the checks look at the answer.** After you type it, each `Error(...)` runs with the variable holding your answer; if one fires (or the answer gives an error you named, such as `ValueError` for `input_type = int`), its handler runs and the question is asked again, until the answer passes. Works with `?` and `input()`, after `=`, `let` and `const` |
 | `... *{{if Error(age < 0) print("No") -> terminate}}*` | **`-> terminate`** at the end of a handler stops the whole script after the handler runs, instead of carrying on (or, on a question, asking again). Without a handler, `*{{if Error(x) -> terminate}}*` just stops. Each clause chooses: `*{{if ValueError print("Enter a number") if Error(age < 0) print("No") -> terminate}}*` asks again for a typo but stops on a negative age. The console shows "stopped by -> terminate", not an error |
-| `err` | Inside a handler: the error's message, e.g. `print(t"Oops: {err}")` |
+| `err` | Inside a handler: the error's message, e.g. `print(t"Oops: {err}")`. `err("...")` still raises an error there |
+| `define f(items: list) { }` | **A parameter can have a type**: `list`, `str`, `int`, `float`/`number`, `bool`, `dict`, `set`, `matrix`, `function`, `any`, or a group's name. The wrong type is a `ValueError`. Add checks as on a question: `define f(n: int *{{if ValueError print("A whole number, please") elif Error(n < 0) print("Not negative")}}*) { }`: when one fires its handler runs and the function's body doesn't (`-> terminate` stops the script) |
+| `*{{if ValueError and param != "Hi" ...}}*` | **`and condition`**: the error only counts when the condition is true. On a parameter or a question, a value it is false for is let through: `define f(param: list *{{if ValueError and param != "Hi" print("Should be a list")}}*) { }` takes every list, and `"Hi"` too. On an ordinary expression there's no value to let through, so the error stays |
 
 **Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError` (index out of range), `KeyError` (missing dict key), `NameError` (unknown variable), `AttributeError` (unknown method or field), `ValueError` (e.g. `int("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer left for `?`), `AssertionError`, `ImportError` (no saved script by that name), and `Error` for all of them. An error that isn't caught shows its type, e.g. `ZeroDivisionError: line 3, col 12: Division by zero`. The sandbox's limits (too many steps, too deep, too much output) can't be caught. `None`, `True` and `False` work as `null`, `true` and `false`.
 
@@ -423,7 +433,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 261 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
+There are 271 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling, try/except, typed parameters and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
 
 ## Security notes
 

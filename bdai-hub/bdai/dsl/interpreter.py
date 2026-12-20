@@ -48,6 +48,7 @@ from typing import Any, Callable
 from . import ast as A
 from .datatypes import DSLSet, Matrix, bound_method, items_of, matrix_op, method_names, set_op
 from .errors import DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError, suggest
+from .lexer import NUMBER_NAMES
 from .parser import parse
 
 # Each script-level call uses ~10 Python frames; make room for max_depth.
@@ -64,14 +65,15 @@ MAX_TOTAL_WAIT_MS = 60 * 60 * 1000    # all waits in one run: 1 hour
 class Function:
     """A user-defined function: parameters + body + the scope it was born in."""
 
-    __slots__ = ("name", "params", "body", "closure", "origin")
+    __slots__ = ("name", "params", "body", "closure", "origin", "checks")
 
-    def __init__(self, name, params, body, closure, origin=None):
+    def __init__(self, name, params, body, closure, origin=None, checks=None):
         self.name = name
         self.params = params
         self.body = body
         self.closure = closure
         self.origin = origin          # the saved script it came from (None: this one)
+        self.checks = checks or {}    # {param: ParamCheck}: its type and *{{ }}* checks
 
     def __repr__(self):
         return f"<function {self.name}({', '.join(self.params)})>"
@@ -98,7 +100,7 @@ class Group:
         scope = Environment(self.closure)
         scope.define("self", instance)
         return Function(f"{self.name}.{method_name}", decl.params, decl.body, scope,
-                        self.origin)
+                        self.origin, decl.checks)
 
     def __repr__(self):
         return f"<group {self.name}>"
@@ -181,6 +183,19 @@ class CustomMatch(Exception):
     def __init__(self, owner, value):
         self.owner = owner
         self.value = value
+
+
+class ErrorText(str):
+    """`err` inside an error handler: the message, as text.  It can still be
+    called, so err("...") raises an error there too, as everywhere else."""
+
+
+class NumberText(str):
+    """n"pi": the name of a number.  num(), float() and int() turn it into the number."""
+
+    @property
+    def value(self):
+        return NUMBER_NAMES[self]
 
 
 class NeedInput(Exception):
@@ -493,7 +508,8 @@ class Interpreter:
         return None
 
     def exec_FnDecl(self, node, env):
-        env.define(node.name, Function(node.name, node.params, node.body, env, self.file))
+        env.define(node.name, Function(node.name, node.params, node.body, env, self.file,
+                                       node.checks))
 
     def exec_Return(self, node, env):
         raise ReturnSignal(None if node.value is None else self.eval(node.value, env))
@@ -527,7 +543,7 @@ class Interpreter:
             self.error(node, f"Cannot loop over a {type_name(iterable)}")
         for item in list(iterable):
             scope = Environment(env, block=True)
-            scope.define(node.var, item)
+            self.bind_loop(node, scope, item)
             try:
                 self.execute_block(node.body, scope)
             except BreakSignal:
@@ -535,9 +551,54 @@ class Interpreter:
             except ContinueSignal:
                 continue
 
+    def bind_loop(self, node, scope, item):
+        """for x in ...: x = item.  for key, value in ...: unpack the item."""
+        if node.names is None:
+            scope.define(node.var, item)
+            return
+        if isinstance(item, tuple):
+            item = list(item)
+        if not isinstance(item, list):
+            self.error(node, f"for {', '.join(node.names)} in ... needs each item to be a list of "
+                             f"{len(node.names)}, like the [key, value] pairs of d.items(); "
+                             f"this item is a {type_name(item)}", "TypeError")
+        if len(item) != len(node.names):
+            self.error(node, f"for {', '.join(node.names)} in ... needs {len(node.names)} values "
+                             f"in each item, but one has {len(item)}: {to_str(item, True)}",
+                       "ValueError")
+        for name, value in zip(node.names, item):
+            scope.define(name, value)
+
+    def exec_Try(self, node, env):
+        """try { } except ValueError as e { } except { } finally { }
+
+        The first `except` whose type matches runs, with `err` (and the
+        `as` name) holding the message.  `finally` always runs last."""
+        try:
+            try:
+                self.execute_block(node.body, Environment(env, block=True))
+            except DSLLimitError:
+                raise                                   # the sandbox's limits can't be caught
+            except DSLRuntimeError as exc:
+                for kind, alias, body in node.handlers:
+                    if kind in (None, "Error", exc.error_type):
+                        scope = Environment(env, block=True)
+                        scope.define("err", ErrorText(exc.message))
+                        if alias:
+                            scope.define(alias, ErrorText(exc.message))
+                        self.execute_block(body, scope)
+                        break
+                else:
+                    raise
+        finally:
+            if node.finally_body is not None:
+                self.execute_block(node.finally_body, Environment(env, block=True))
+
     # -- waits, groups and modules -----------------------------------------
     def wait(self, node, env, ms_node=None):
-        ms = self.eval(ms_node or node.ms, env)
+        self.pause(node, self.eval(ms_node or node.ms, env))
+
+    def pause(self, node, ms):
         if not isinstance(ms, (int, float)) or isinstance(ms, bool):
             self.error(node, f"time() needs a number of milliseconds, not a {type_name(ms)}")
         if ms != ms or ms < 0:
@@ -568,9 +629,24 @@ class Interpreter:
                     self.emit({"type": "clear"})
                     continue
                 value, ms = part
-                self.emit({"type": "text", "text": to_str(self.eval(value, local)), "inline": True})
+                value = self.eval(value, local)
+                ms = None if ms is None else self.eval(ms, local)
+                if isinstance(value, list):         # "...".char(): one item at a time
+                    if isinstance(ms, list) and len(ms) != len(value):
+                        self.error(node, f"time() has {len(ms)} waits for {len(value)} things to "
+                                         "show: give one wait for each", "ValueError")
+                    for i, item in enumerate(value):
+                        self.emit({"type": "text", "text": to_str(item), "inline": True})
+                        if ms is not None:
+                            self.pause(node, ms[i] if isinstance(ms, list) else ms)
+                    continue
+                if isinstance(ms, list):
+                    self.error(node, "time([...]) gives a wait for each thing to show, so show a "
+                                     'list, e.g. -- blink "...".char() after time([300, 500, 900])',
+                               "TypeError")
+                self.emit({"type": "text", "text": to_str(value), "inline": True})
                 if ms is not None:
-                    self.wait(node, local, ms)
+                    self.pause(node, ms)
             if node.loop is None:
                 return None
             times += 1
@@ -737,7 +813,7 @@ class Interpreter:
         out = []
         for item in values:
             scope = Environment(env, block=True)
-            scope.define(node.var, item)
+            self.bind_loop(node, scope, item)
             if node.cond is None or truthy(self.eval(node.cond, scope)):
                 out.append(self.eval(node.expr, scope))
                 if len(out) > 1_000_000:
@@ -767,7 +843,11 @@ class Interpreter:
     def eval_Input(self, node, env):
         prompt = "" if node.prompt is None else to_str(self.eval(node.prompt, env))
         answer = self.read_input(prompt, node)
-        return convert_input(answer, node.kind, lambda msg: self.error(node, msg))
+        try:
+            return convert_input(answer, node.kind, lambda msg: self.error(node, msg))
+        except DSLRuntimeError as exc:
+            exc.answer = answer                 # for `if ValueError and age != "skip"`
+            raise
 
     def read_input(self, prompt: str, node) -> str:
         if self.on_input is not None:                      # a terminal: ask for real
@@ -787,7 +867,10 @@ class Interpreter:
         return answer
 
     def eval_FnLit(self, node, env):
-        return Function(node.name, node.params, node.body, env, self.file)
+        return Function(node.name, node.params, node.body, env, self.file, node.checks)
+
+    def eval_NumberName(self, node, env):
+        return NumberText(node.name)
 
     def eval_Unary(self, node, env):
         value = self.eval(node.operand, env)
@@ -1042,15 +1125,20 @@ class Interpreter:
             except DSLLimitError:
                 raise
             except DSLRuntimeError as exc:
-                handler = next((h for kind, arg, h in node.clauses
-                                if arg is None and kind in ("Error", exc.error_type)), None)
-                if handler is None or exc.error_type == "EOFError":
+                if exc.error_type == "EOFError":
                     raise                           # out of answers: asking again can't help
-                caught = (handler, exc.message)
+                scope = Environment(env, block=True)
+                scope.define(name, getattr(exc, "answer", None))    # the text that was typed
+                found = self.matching_clause(node.clauses, exc.error_type, scope)
+                if found is None:
+                    raise
+                if found is ALLOWED:                # if ValueError and ...: false, so it's fine
+                    return getattr(exc, "answer", None)
+                caught = (found, exc.message)
             if caught is None:
                 scope = Environment(env, block=True)
                 scope.define(name, answer)          # the checks see the answer under its name
-                for kind, arg, handler in node.clauses:
+                for kind, arg, handler, _ in node.clauses:
                     if arg is None:
                         continue
                     check = self.eval(arg, scope)
@@ -1062,11 +1150,51 @@ class Interpreter:
                 return answer
             self.handle(*caught, env)               # say what was wrong, then ask again
 
+    def matching_clause(self, clauses, error_type, scope):
+        """The handler of the first clause that catches error_type, or None.
+
+        `if ValueError and cond`: only when cond is true.  If a clause names the
+        error but its condition is false, and nothing else catches it, the
+        answer is ALLOWED: on a parameter or a question the value is let through."""
+        allowed = False
+        for kind, arg, handler, when in clauses:
+            if arg is not None or kind not in ("Error", error_type):
+                continue
+            if when is None or truthy(self.eval(when, scope)):
+                return handler
+            allowed = True
+        return ALLOWED if allowed else None
+
+    def check_params(self, callee, scope, node):
+        """define f(items: list *{{if ValueError print("...")}}*): check each argument.
+
+        A wrong type is a ValueError.  Returns (handler, message) for the check
+        that caught a problem, or None when every argument passes."""
+        for name, check in callee.checks.items():
+            value = scope.vars[name]
+            if check.kind is not None and not is_type(value, check.kind):
+                exc = DSLRuntimeError(f"'{name}' should be {article(check.kind)}, got "
+                                      f"{article(type_name(value))} ({to_str(value, True)})",
+                                      node.line, node.col, "ValueError")
+                found = self.matching_clause(check.clauses, "ValueError", scope)
+                if found is None:
+                    raise exc
+                if found is not ALLOWED:
+                    return found, exc.message
+            for kind, arg, handler, _ in check.clauses:
+                if arg is None:
+                    continue
+                result = self.eval(arg, scope)
+                if result is True or (not isinstance(result, bool) and same_value(value, result)):
+                    return handler, ("Error(...) condition was true" if result is True
+                                     else f"'{name}' was {to_str(result, True)}")
+        return None
+
     def eval_Guard(self, node, env):
         # Error(x) checks are worked out first.  true/false is a condition:
         # if it is true the expression doesn't run at all.
         watched = []
-        for name, arg, handler in node.clauses:
+        for name, arg, handler, _ in node.clauses:
             if arg is None:
                 continue
             try:
@@ -1099,13 +1227,15 @@ class Interpreter:
         except DSLLimitError:
             raise                                   # the sandbox's limits can't be caught
         except DSLRuntimeError as exc:
-            handler = next((h for name, arg, h in node.clauses
-                            if arg is None and name in ("Error", exc.error_type)), None)
-            if handler is None:
-                raise
+            self.print_checks.pop()
+            check = None                            # popped already
+            handler = self.matching_clause(node.clauses, exc.error_type, env)
+            if handler is None or handler is ALLOWED:
+                raise                               # an expression has no value to let through
             caught = (handler, exc.message)
         finally:
-            self.print_checks.pop()                 # before the handler runs: it may print
+            if check is not None:
+                self.print_checks.pop()             # before the handler runs: it may print
         if caught:
             return self.handle(*caught, env)
         for value, handler in watched:              # Error(value): the result is value
@@ -1116,7 +1246,7 @@ class Interpreter:
     def handle(self, handler, message, env):
         """Run an error handler.  Inside it, `err` is the error message."""
         scope = Environment(env, block=True)
-        scope.define("err", message)
+        scope.define("err", ErrorText(message))
         if isinstance(handler, A.Terminate):        # ... -> terminate: run it, then stop
             if handler.handler is not None:
                 self.eval(handler.handler, scope)
@@ -1143,6 +1273,8 @@ class Interpreter:
 
     # -- calling functions --------------------------------------------------
     def call(self, callee, args, node):
+        if isinstance(callee, ErrorText):           # err("...") inside a handler
+            callee = self._builtins["err"]
         if isinstance(callee, Builtin):
             if len(args) < callee.min_args or (callee.max_args is not None
                                                and len(args) > callee.max_args):
@@ -1172,6 +1304,11 @@ class Interpreter:
                 scope.define(name, value)
             caller_file, self.file = self.file, callee.origin
             try:
+                if callee.checks:
+                    caught = self.check_params(callee, scope, node)
+                    if caught is not None:          # say what was wrong; the body doesn't run
+                        self.handle(*caught, scope)
+                        return None
                 self.execute_block(callee.body, scope)
                 return None
             except ReturnSignal as ret:
@@ -1186,6 +1323,37 @@ class Interpreter:
         if isinstance(callee, Group):
             return self.instantiate(callee, args, node)
         self.error(node, f"{type_name(callee)} is not callable")
+
+
+ALLOWED = object()      # matching_clause(): the error's `and` condition let the value through
+
+# What a parameter's type can be (define f(x: list)), and the test for each.
+# Any other name is compared with type(x): a group's name, dataset, model, ...
+TYPE_TESTS = {
+    "any": lambda v: True,
+    "list": lambda v: isinstance(v, list),
+    "str": lambda v: isinstance(v, str), "string": lambda v: isinstance(v, str),
+    "text": lambda v: isinstance(v, str),
+    "int": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "float": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "bool": lambda v: isinstance(v, bool),
+    "dict": lambda v: isinstance(v, dict),
+    "set": lambda v: isinstance(v, DSLSet),
+    "matrix": lambda v: isinstance(v, Matrix),
+    "function": lambda v: isinstance(v, (Function, Builtin)),
+    "null": lambda v: v is None, "None": lambda v: v is None,
+}
+
+
+def is_type(value, kind: str) -> bool:
+    test = TYPE_TESTS.get(kind)
+    return test(value) if test else type_name(value) == kind
+
+
+def article(word: str) -> str:
+    """'a list', 'an int'."""
+    return ("an " if word[:1].lower() in "aeiou" else "a ") + word
 
 
 def import_key(name: str) -> str:

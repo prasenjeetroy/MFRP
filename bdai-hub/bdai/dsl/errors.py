@@ -96,6 +96,22 @@ class DSLRuntimeError(DSLError):
             self.kind = self.error_type
 
 
+class RaisedError(DSLRuntimeError):
+    """err("...") -- an error the script raised on purpose.  The console shows
+    just its message (in red); try/except and *{{if Error ...}}* catch it."""
+
+    def __init__(self, message: str, line: int | None = None, col: int | None = None,
+                 error_type: str = "Error"):
+        super().__init__(message, line, col, error_type)
+        self.kind = error_type
+
+    def format_with_source(self, source: str) -> str:
+        return self.message
+
+    def to_dict(self) -> dict:
+        return {**super().to_dict(), "raised": True}
+
+
 class DSLLimitError(DSLRuntimeError):
     """Raised when a script exceeds its time / step / output budget.
 

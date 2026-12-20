@@ -57,6 +57,8 @@ def _children(node):
             yield item
         elif isinstance(item, (list, tuple)):
             stack.extend(item)
+        elif isinstance(item, dict):             # a function's {param: ParamCheck}
+            stack.extend(item.values())
 
 
 def _walk(node):
@@ -78,7 +80,9 @@ def _made_names(nodes) -> set:
         elif isinstance(node, A.FnLit):
             made.update(node.params)
         elif isinstance(node, (A.For, A.ListComp)):
-            made.add(node.var)
+            made.update(node.names or [node.var])
+        elif isinstance(node, A.Try):
+            made.update(alias for _, alias, _ in node.handlers if alias)
         elif isinstance(node, A.GroupDecl):
             made.add(node.name)
             made.update(name for name, _ in node.fields)

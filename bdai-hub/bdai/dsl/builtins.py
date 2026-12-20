@@ -20,9 +20,10 @@ import random
 import time
 
 from .datatypes import DSLSet, Matrix, items_of, method_docs
-from .errors import DSLRuntimeError
-from .interpreter import (Builtin, Function, convert_input, format_number, to_str, truthy,
-                          type_name)
+from .errors import ERROR_TYPES, DSLRuntimeError, RaisedError
+from .interpreter import (Builtin, Function, NumberText, convert_input, format_number, to_str,
+                          truthy, type_name)
+from .lexer import NUMBER_NAMES
 
 _REGISTRY: list[tuple] = []
 
@@ -109,6 +110,24 @@ def b_print(interp, args, node):
     interp.print(" ".join(to_str(a) for a in args))
 
 
+@builtin("warn", category="io")
+def b_warn(interp, args, node):
+    """warn(a, b, ...) -- show a warning in the console, in yellow, and carry on: warn("Low on memory")."""
+    interp.print(" ".join(to_str(a) for a in args), level="warn")
+
+
+@builtin("err", 1, 2, "io")
+def b_err(interp, args, node):
+    """err(message, type?) -- raise an error: the script stops and the console shows the message in red, e.g. if b == 0 { err("Cannot divide by zero") }. try { } except { } or *{{if Error ...}}* can catch it. The type is "Error" unless you give one: err("Not a list", "ValueError")."""
+    kind = "Error"
+    if len(args) == 2:
+        kind = args[1]
+        if kind not in ERROR_TYPES:
+            raise DSLRuntimeError(f"err()'s second value is an error type: {', '.join(ERROR_TYPES)}; "
+                                  f"not {to_str(kind, True)}", error_type="ValueError")
+    raise RaisedError(to_str(args[0]), node.line, node.col, kind)
+
+
 @builtin("clr_scrn", 0, 0, "io")
 def b_clr_scrn(interp, args, node):
     """clr_scrn -- clear the output screen. Brackets are optional: write it alone on a line, or after a wait:  -- after time(5000) clr_scrn"""
@@ -187,8 +206,10 @@ def b_str(interp, args, node):
 
 @builtin("num", 1, 1, "core")
 def b_num(interp, args, node):
-    """num("3.5") -- convert text (or a bool) to a number."""
+    """num("3.5") -- convert text (or a bool) to a number. num(n"pi") and num(n"e") give π and e: n"..." is the name of a number (e, pi, tau, phi, inf, nan); num("pi") is an error, since "pi" is just text."""
     v = args[0]
+    if isinstance(v, NumberText):
+        return v.value
     if isinstance(v, bool):
         return 1 if v else 0
     if isinstance(v, (int, float)):
@@ -197,7 +218,14 @@ def b_num(interp, args, node):
         text = _str(v).strip()
         return int(text) if text.lstrip("-").isdigit() else float(text)
     except ValueError:
-        raise DSLRuntimeError(f"Cannot convert {to_str(v, True)} to a number") from None
+        raise DSLRuntimeError(f"Cannot convert {to_str(v, True)} to a number" + _name_hint(v)) from None
+
+
+def _name_hint(v) -> str:
+    """num("pi"): point at n"pi"."""
+    if isinstance(v, str) and v.strip().lower() in NUMBER_NAMES:
+        return f'. For the number {v.strip()}, write num(n"{v.strip()}")'
+    return ""
 
 
 @builtin("int", 1, 1, "core")
@@ -536,9 +564,11 @@ def b_input(interp, args, node):
 def b_float(interp, args, node):
     """float(x) -- a number with a decimal point: float("2.5") is 2.5."""
     v = args[0]
+    if isinstance(v, NumberText):
+        return float(v.value)
     if isinstance(v, str):
         return convert_input(v, "float", lambda msg: (_ for _ in ()).throw(
-            DSLRuntimeError(f"Cannot convert {to_str(v, True)} to a number")))
+            DSLRuntimeError(f"Cannot convert {to_str(v, True)} to a number" + _name_hint(v))))
     return float(_num(1 if v is True else 0 if v is False else v))
 
 

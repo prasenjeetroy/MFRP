@@ -493,7 +493,7 @@ function renderItem(item) {
     const prompt = item.text.slice(0, item.text.length - item.answer.length);
     return h("div", { class: "console-line" }, prompt, h("span", { class: "typed" }, item.answer));
   }
-  if (item.type === "text") return h("div", { class: "console-line" }, item.text);
+  if (item.type === "text") return h("div", { class: item.level === "warn" ? "console-line warn" : "console-line" }, item.text);
   if (item.type === "code") return h("pre", { class: "code", style: { fontSize: "0.75rem" } }, item.text);
   if (item.type === "table") return h("div", {}, item.title ? h("div", { class: "chart-title" }, item.title) : null, table(item.columns, item.rows));
   if (item.type === "chart") {
@@ -545,6 +545,10 @@ define add(a, b) {      # function
 define hi(name) {   # a function
   return t"Hi, {name}"
 }
+define total(xs: list *{{if ValueError print("A list!")}}*) { }
+                    # a type (and checks) for a parameter
+define f(p: list *{{if ValueError and p != "Hi" print("No")}}*) { }
+                    # and ...: "Hi" is let through
 sq = n ==> n * n    # short function
 op = (a, b) ==> a + b
 big = "yes" if x > 5 else "no"
@@ -552,6 +556,14 @@ print(1 / x) *{{if ZeroDivisionError print(err)}}*
 r = 1 / x *{{if Error print("oops")}}*
 if x > 5 { } elif x { } else { }
 for i in range(3) { print(i) }
+for k, v in d.items() { print(k, v) }
+try { x = 1 / 0 } except ZeroDivisionError { print(err) }
+try { } except ValueError as e { } finally { }
+warn("Careful")     # yellow, carries on
+err("Bad input")    # red, stops (try/except can catch it)
+num(n"pi")          # 3.14159...; also n"e", n"tau"
+&# a long comment,
+   over several lines #&
 while x > 0 { x -= 1 }
 d = {k: 5}          # dict: d.k, d.keys()
 l = [1, 2, 3]       # list: l[0], l[-1], l[1:3]
@@ -566,6 +578,9 @@ l |> map(sq)        # pipe = map(l, sq)
 -- delay time(2000)  # wait 2 s
 -- after time(5000) clr_scrn
 -- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 5
+-- blink "...".char() after time(300)          # one by one
+-- blink "abc".char() after time([100, 500, 900])  # a wait each
+dots = () ==> -- blink "...".char() after time(300)
 group Point {       # like a class
   let x = 0
   define __constructor__(x) { self.x = x }

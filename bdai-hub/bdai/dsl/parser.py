@@ -14,10 +14,13 @@ Grammar (EBNF-ish, lowest precedence first):
     let        := "let" IDENT "=" expression
     const      := "const" IDENT "=" expression
     fn_decl    := "define" IDENT "(" params? ")" block     (fn is gone: define is the only way)
+    params     := param ("," param)*
+    param      := IDENT (":" IDENT)? guard?        items: list *{{if ValueError print("A list, please")}}*
     matrix     := IDENT "(" expr "*" expr ")" "=" ( "row1" ":" list ) ( "rowN" ":" list )*
     if         := "if" expr block ("elif" expr block)* ("else" block)?
     while      := "while" expr block
-    for        := "for" IDENT "in" expr block
+    for        := "for" IDENT ("," IDENT)* "in" expr block      for key, value in d.items()
+    try        := "try" block ("except" ERROR_NAME? ("as" IDENT)? block)* ("finally" block)?
     block      := "{" statement* "}"
 
     timing     := "--" "delay" "time" "(" expr ")"
@@ -31,6 +34,7 @@ Grammar (EBNF-ish, lowest precedence first):
                 | "from" (IDENT | STRING) "import" ("*" | IDENT ("," IDENT)*)
 
 `group`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `const`, `define`,
+`try`, `except`, `finally`,
 `input_type`, `row1`, `row2`, ... and `clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
 positions, so older scripts that use them as variable names still work.
 
@@ -38,7 +42,8 @@ positions, so older scripts that use them as variable names still work.
     assignment := conditional (("=" | "+=" | "-=" | "*=" | "/=") assignment)?
     conditional:= pipe guard* ( "if" or "else" conditional )?        a if c else b
     guard      := "*{{" ("if" catch)+ "}}*"     a / b *{{if ZeroDivisionError print("...")}}*
-    catch      := ERROR_NAME ("(" expr ")")? pipe        Error(x) only: a custom check
+    catch      := ERROR_NAME ("(" expr ")")? ("and" or)? ":"? pipe ("->" "terminate")?
+                                            Error(x) only: a custom check; `and`: only when ...
     pipe       := or ("|>" or)*             a |> f(b)   ==>   f(a, b)
     or         := and ("or" and)*
     and        := not ("and" not)*
@@ -50,9 +55,9 @@ positions, so older scripts that use them as variable names still work.
     power      := postfix ("**" unary)?     right-associative: 2**3**2 = 2**9
     postfix    := primary ( "(" args ")" | "[" index "]" | "." IDENT )*
     index      := expr | expr? ":" expr? (":" expr?)?       a slice, as in Python
-    primary    := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | IDENT
+    primary    := NUMBER | STRING | TEMPLATE | NUMNAME | "true" | "false" | "null" | IDENT
                 | "(" expr ")" | list | list_comp | dict | set | define_lit | input | arrow
-    arrow      := ( "(" params? ")" | IDENT ) ("==>" | "=>") conditional
+    arrow      := ( "(" params? ")" | IDENT ) ("==>" | "=>") ( conditional | timing )
     list_comp  := "[" expr "for" IDENT "in" expr ("if" expr)? "]"
     set        := "{" expr ("," expr)* "}"          ({} alone is an empty dict)
     input      := "?" sum? ("input_type" "=" IDENT)?
@@ -187,6 +192,12 @@ class Parser:
             if t.value == "use" and nxt.type == "IDENT" and self.at_end_of_statement(2):
                 self.advance()
                 return self.node(A.Use, t, self.advance().value)
+            if t.value == "try" and nxt.type == "OP" and nxt.value == "{":
+                return self.try_stmt()
+            if t.value in ("except", "finally") and (nxt.type == "OP" and nxt.value == "{"
+                                                      or t.value == "except" and nxt.type == "IDENT"
+                                                      and nxt.value in ERROR_TYPES):
+                self.error(f"'{t.value}' without a 'try' before it: try {{ ... }} except {{ ... }}")
             if t.value == "clr_scrn" and self.at_end_of_statement(1):
                 # `clr_scrn` on its own means clr_scrn(): no brackets needed
                 self.advance()
@@ -430,24 +441,41 @@ class Parser:
         self.expect_op("=", f" after 'let {name}'")
         return self.node(A.Let, t, name, self.expression())
 
-    def params(self) -> list[str]:
+    def params(self) -> tuple[list[str], dict]:
+        """(a, items: list, n: int *{{if ValueError print("n is a whole number")}}*)
+
+        Gives the names and {name: ParamCheck} for the ones with a type or checks."""
         self.expect_op("(", " to start the parameter list")
-        params = []
+        params, checks = [], {}
         while not self.check_op(")"):
+            t = self.tok
             name = self.expect_ident(" for a parameter")
             if name in params:
                 self.error(f"Duplicate parameter '{name}'")
             params.append(name)
+            kind, clauses = None, []
+            if self.check_op(":"):
+                self.advance()
+                kind = self.expect_ident(f" after '{name}:' (a type, e.g. {name}: list)")
+            if self.check_op("*{{"):
+                self.advance()
+                clauses = self.catch_clauses()
+                if not clauses:
+                    self.error("Inside *{{ }}* write which error to catch, e.g. "
+                               f"{name}: list *{{{{if ValueError print(\"{name} should be a list\")}}}}*")
+                self.expect_op("}}*", " to close the error handler")
+            if kind is not None or clauses:
+                checks[name] = self.node(A.ParamCheck, t, kind, clauses)
             if not self.check_op(")"):
                 self.expect_op(",", " between parameters")
         self.advance()
-        return params
+        return params, checks
 
     def fn_stmt(self):
         t = self.advance()                       # "define"
         name = self.expect_ident(f" after '{t.value}'")
-        params = self.params()
-        return self.node(A.FnDecl, t, name, params, self.block(f"function '{name}'"))
+        params, checks = self.params()
+        return self.node(A.FnDecl, t, name, params, self.block(f"function '{name}'"), checks)
 
     def return_stmt(self):
         t = self.advance()
@@ -477,17 +505,69 @@ class Parser:
                 break
         return self.node(A.If, t, branches, else_body)
 
+    def try_stmt(self):
+        """try { ... } except ValueError as e { ... } except { ... } finally { ... }"""
+        t = self.advance()                       # "try"
+        body = self.block("try")
+        handlers, finally_body = [], None
+        while True:
+            save = self.i
+            self.skip_newlines()
+            if self.check("IDENT", "except") and finally_body is None:
+                e = self.advance()
+                kind = alias = None
+                if self.check("IDENT") and self.tok.value in ERROR_TYPES:
+                    kind = self.advance().value
+                elif not self.check_op("{"):
+                    self.error("After 'except' write an error type (or nothing, for every error), "
+                               "e.g. except ZeroDivisionError { ... }; the types are: "
+                               + ", ".join(ERROR_TYPES))
+                if self.check("IDENT", "as"):
+                    self.advance()
+                    alias = self.expect_ident(" after 'as'")
+                if self.check_op(":"):           # except ValueError: { ... } reads like Python
+                    self.advance()
+                if any(k is None for k, _, _ in handlers):
+                    self.error("A plain 'except' catches every error, so it has to be the last one", e)
+                handlers.append((kind, alias, self.block("except")))
+            elif self.check("IDENT", "finally") and finally_body is None:
+                self.advance()
+                if self.check_op(":"):
+                    self.advance()
+                finally_body = self.block("finally")
+                break
+            else:
+                self.i = save                    # not ours: give the newline back
+                break
+        if not handlers and finally_body is None:
+            self.error("A 'try' block needs an 'except' (or 'finally') after it: "
+                       "try { ... } except { print(err) }", t)
+        return self.node(A.Try, t, body, handlers, finally_body)
+
+    def loop_names(self, what):
+        """x  or  key, value -- the name(s) after 'for'."""
+        names = [self.expect_ident(f" after 'for'")]
+        while self.check_op(","):
+            self.advance()
+            name = self.expect_ident(" after ','")
+            if name in names:
+                self.error(f"'{name}' is named twice in the {what}")
+            names.append(name)
+        return names
+
     def while_stmt(self):
         t = self.advance()
         return self.node(A.While, t, self.expression(), self.block("while"))
 
     def for_stmt(self):
         t = self.advance()
-        var = self.expect_ident(" after 'for'")
+        names = self.loop_names("for loop")
         if not self.check_kw("in"):
-            self.error("Expected 'in' in for loop, e.g.  for x in range(10) { ... }")
+            self.error("Expected 'in' in for loop, e.g.  for x in range(10) { ... }  "
+                       "or  for key, value in d.items() { ... }")
         self.advance()
-        return self.node(A.For, t, var, self.expression(), self.block("for"))
+        return self.node(A.For, t, names[0], self.expression(), self.block("for"),
+                         names if len(names) > 1 else None)
 
     # -- expressions ----------------------------------------------------------
     def expression(self):
@@ -530,9 +610,12 @@ class Parser:
     def catch_clauses(self) -> list:
         """"if" clause ("if" | "elif" clause)* -- only clauses naming an error type.
 
-        clause := ERROR_NAME ("(" expr ")")? handler ("->" "terminate")?
+        clause := ERROR_NAME ("(" expr ")")? ("and" condition)? ":"? handler ("->" "terminate")?
         `elif` reads like Python's if/elif; it means the same as another `if`:
-        the clauses are tried in order and the first that matches runs."""
+        the clauses are tried in order and the first that matches runs.
+        `if ValueError and x != "Hi" ...` only counts the error when the
+        condition is true: on a parameter or a question, a value it is false
+        for is let through."""
         clauses = []
         if self.check_kw("elif"):
             self.error("The first check starts with 'if'; 'elif' comes after it, e.g. "
@@ -548,6 +631,14 @@ class Parser:
                 self.advance()
                 arg = self.expression()
                 self.expect_op(")", " to close Error(...)")
+            when = None
+            if self.check_kw("and"):                 # if ValueError and x != "Hi" ...
+                if arg is not None:
+                    self.error("Put the whole check inside Error(...), e.g. Error(x < 0 and x != -1)")
+                self.advance()
+                when = self.logic_or()
+            if self.check_op(":"):                   # if ValueError: print(...) reads like Python
+                self.advance()
             if self.check_op("->"):                  # if Error(x) -> terminate: just stop
                 handler = None
             elif self.at_end_of_statement() or self.check_op("}}*", "if"):
@@ -562,7 +653,7 @@ class Parser:
                                "*{{if Error(x < 0) print(\"Negative\") -> terminate}}*")
                 self.advance()
                 handler = self.node(A.Terminate, arrow, handler)
-            clauses.append((t.value, arg, handler))
+            clauses.append((t.value, arg, handler, when))
         return clauses
 
     def after_parens(self, j: int):
@@ -599,10 +690,13 @@ class Parser:
             return after is not None and after.type == "OP" and after.value in ("{", "=>", "==>")
         return False
 
-    def arrow(self, params, t):
+    def arrow(self, params, t, checks=None):
         self.advance()                           # "==>" or "=>"
+        if self.check_op("--"):                  # (x) ==> -- blink ...: a timing statement
+            return self.node(A.FnLit, t, params, [self.timing_stmt()], "<lambda>", checks or {})
         body = self.conditional()
-        return self.node(A.FnLit, t, params, [A.Return(body, line=t.line, col=t.col)])
+        return self.node(A.FnLit, t, params, [A.Return(body, line=t.line, col=t.col)],
+                         "<lambda>", checks or {})
 
     def pipe(self):
         left = self.logic_or()
@@ -718,6 +812,9 @@ class Parser:
         if t.type == "TEMPLATE":
             self.advance()
             return self.template(t)
+        if t.type == "NUMNAME":
+            self.advance()
+            return self.node(A.NumberName, t, t.value.strip().lower())
         if self.check_op("?"):
             return self.input_expr()
         if self.check_op("."):
@@ -743,7 +840,8 @@ class Parser:
                 self.advance()
                 return self.node(A.Null, t)
         if self.check_op("(") and self.arrow_after_parens():
-            return self.arrow(self.params(), t)    # (a, b) ==> a + b
+            params, checks = self.params()
+            return self.arrow(params, t, checks)   # (a, b) ==> a + b
         if self.check_op("("):
             self.advance()
             expr = self.expression()
@@ -762,7 +860,7 @@ class Parser:
             first = self.expression()
             if self.check_kw("for"):             # [x * 2 for x in nums if x > 1]
                 self.advance()
-                var = self.expect_ident(" after 'for'")
+                names = self.loop_names("list comprehension")
                 if not self.check_kw("in"):
                     self.error("Expected 'in', e.g. [x * 2 for x in nums]")
                 self.advance()
@@ -772,7 +870,8 @@ class Parser:
                     self.advance()
                     cond = self.logic_or()
                 self.expect_op("]", " to close the list")
-                return self.node(A.ListComp, t, first, var, iterable, cond)
+                return self.node(A.ListComp, t, first, names[0], iterable, cond,
+                                 names if len(names) > 1 else None)
             items.append(first)
             if not self.check_op("]"):
                 self.expect_op(",", " between list items")
@@ -896,11 +995,11 @@ class Parser:
     def define_literal(self):
         """define(a, b) { ... } -- a function without a name, as a value."""
         t = self.advance()
-        params = self.params()
+        params, checks = self.params()
         if self.check_op("=>", "==>"):
             self.error("For a one-expression function write (a, b) ==> a + b; "
                        "define(a, b) takes a { block }")
-        return self.node(A.FnLit, t, params, self.block("function"))
+        return self.node(A.FnLit, t, params, self.block("function"), "<lambda>", checks)
 
 
 def parse(source: str) -> A.Program:

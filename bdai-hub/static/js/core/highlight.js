@@ -12,10 +12,11 @@ import { escapeHtml } from "./dom.js";
 
 const LANGS = {
   bdai: {
-    keywords: "let const define return if elif else while for in break continue and or not group module start end use import from as after delay blink loop input_type terminate",
+    keywords: "let const define return if elif else while for in break continue and or not group module start end use import from as after delay blink loop input_type terminate try except finally",
     constants: "true false null None True False pi e self err",
-    builtins: "print clr_scrn time clock len range map filter reduce sort dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std sqrt str num int float bool list set dict matrix identity zeros sorted reversed any all chr ord divmod bin oct hex isinstance input help keys values push pop zip enumerate Error ZeroDivisionError ValueError TypeError IndexError KeyError NameError AttributeError EOFError AssertionError ImportError",
+    builtins: "print warn clr_scrn time clock len range map filter reduce sort dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std sqrt str num int float bool list set dict matrix identity zeros sorted reversed any all chr ord divmod bin oct hex isinstance input help keys values push pop zip enumerate Error ZeroDivisionError ValueError TypeError IndexError KeyError NameError AttributeError EOFError AssertionError ImportError",
     comment: "#",
+    longComment: "&#[^]*?(?:#&|$(?![^]))",     // &# ... #&, over several lines
   },
   python: {
     keywords: "def return if elif else while for in break continue and or not import from as class with try except finally raise lambda yield pass global nonlocal assert is async await del",
@@ -48,8 +49,8 @@ function compile(lang) {
   const spec = LANGS[lang];
   const com = spec.comment.replace(/[/]/g, "\\/");
   const re = new RegExp([
-    `(${com}.*)`,                                     // 1 comment
-    `((?:\\b[tfrbTFRB]{1,2})?"(?:\\\\.|[^"\\\\\\n])*"|(?:\\b[tfrbTFRB]{1,2})?'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\`)`, // 2 string
+    `(${spec.longComment ? spec.longComment + "|" : ""}${com}.*)`,  // 1 comment
+    `((?:\\b[tfrbnTFRB]{1,2})?"(?:\\\\.|[^"\\\\\\n])*"|(?:\\b[tfrbnTFRB]{1,2})?'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\`)`, // 2 string
     `(\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[+-]?\\d+)?\\b)`,  // 3 number
     `(@\\w+)`,                                        // 4 decorator
     `([A-Za-z_]\\w*)`,                                // 5 word
@@ -111,21 +112,67 @@ function highlightCss(code) {
   return out;
 }
 
+// t"Hi {name}" (BDAI Script), f"Hi {name}" (Python) and `Hi ${name}` (JS):
+// the text is a string, but what is inside { } is ordinary code, so it is
+// highlighted as code.  {{ and }} are plain braces in t- and f-strings.
+// Returns null for a string that fills nothing in.
+function interpolated(text, lang) {
+  let open, start;
+  if (text.startsWith("`")) {
+    if (!(lang === "js" || lang === "javascript")) return null;
+    open = "${"; start = 1;
+  } else {
+    const prefix = /^[A-Za-z]*/.exec(text)[0].toLowerCase();
+    const wanted = lang === "python" || lang === "py" ? "f" : lang === "bdai" || lang === "dsl" ? "t" : null;
+    if (!wanted || !prefix.includes(wanted)) return null;
+    open = "{"; start = prefix.length + 1;
+  }
+  const body = text.slice(start, -1), close = text.slice(-1);
+  let out = tok("str", text.slice(0, start)), buf = "", i = 0;
+  const flush = () => { if (buf) out += tok("str", buf); buf = ""; };
+  while (i < body.length) {
+    if (body[i] === "\\") { buf += body.slice(i, i + 2); i += 2; continue; }
+    if (open === "{" && (body.startsWith("{{", i) || body.startsWith("}}", i))) { buf += body.slice(i, i + 2); i += 2; continue; }
+    if (!body.startsWith(open, i)) { buf += body[i++]; continue; }
+    let depth = 0, j = i + open.length;
+    for (; j < body.length; j++) {
+      const c = body[j];
+      if (c === "{" || c === "(" || c === "[") depth++;
+      else if (c === ")" || c === "]") depth--;
+      else if (c === "}") { if (depth === 0) break; depth--; }
+    }
+    flush();
+    let code = body.slice(i + open.length, j), spec = "";
+    if (open === "{") {                      // {value:.2f} -- the format after : stays string
+      const colon = code.search(/:(?![^([{]*[)\]}])/);
+      if (colon > 0 && lang !== "js") { spec = code.slice(colon); code = code.slice(0, colon); }
+    }
+    out += tok("op", open) + highlight(code, lang) + (spec ? tok("str", spec) : "") + (j < body.length ? tok("op", "}") : "");
+    i = j + 1;
+  }
+  flush();
+  return out + tok("str", close);
+}
+
 export function highlight(code, lang = "bdai") {
   lang = (lang || "").toLowerCase();
   if (lang === "html") return highlightHtml(code);
   if (lang === "css") return highlightCss(code);
   if (!LANGS[lang]) return escapeHtml(code);
-  const { re, kw, consts, bi, norm } = compile(lang);
+  const { re: shared, kw, consts, bi, norm } = compile(lang);
+  const re = new RegExp(shared);              // its own lastIndex: t"{...}" highlights inside a string
   let out = "", last = 0;
-  re.lastIndex = 0;
   for (let m; (m = re.exec(code)); ) {
     out += escapeHtml(code.slice(last, m.index));
     last = re.lastIndex;
     const text = escapeHtml(m[0]);
     let cls = null;
     if (m[1]) cls = "com";
-    else if (m[2]) cls = "str";
+    else if (m[2]) {
+      const inner = interpolated(m[0], lang);
+      if (inner !== null) { out += inner; if (m[0].length === 0) re.lastIndex++; continue; }
+      cls = "str";
+    }
     else if (m[3]) cls = "num";
     else if (m[4]) cls = "dec";
     else if (m[5]) {

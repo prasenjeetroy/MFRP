@@ -123,6 +123,8 @@ def show(item: dict, pause: bool = True):
             print("\033[2J\033[H", end="", flush=True)    # ANSI: clear screen, cursor home
         else:
             print("--- screen cleared ---")
+    elif item.get("level") == "warn" and sys.stdout.isatty():
+        print(f"\033[33m{render(item)}\033[0m")           # ANSI: yellow
     else:
         print(render(item))
 

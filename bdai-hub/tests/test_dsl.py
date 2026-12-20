@@ -983,3 +983,118 @@ class ImportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Part2Tests(unittest.TestCase):
+    """Multi-blink, for k, v, typed parameters, try/except, err/warn, n"pi", &# #&."""
+
+    def shown(self, source):
+        """The console as one string: inline text joined, each wait as [ms]."""
+        result = run(source)
+        if not result["ok"]:
+            raise AssertionError(result["error"]["pretty"])
+        out = ""
+        for item in result["output"]:
+            if item["type"] == "wait":
+                out += f"[{item['ms']:.0f}]"
+            elif item["type"] == "text":
+                out += item["text"] if item.get("inline") else ("\n" if out else "") + item["text"]
+        return out
+
+    def test_char_and_multi_blink(self):
+        self.assertEqual(output('print("abc".char(), "ab".chars())'), ['["a", "b", "c"] ["a", "b"]'])
+        self.assertEqual(self.shown('-- blink "...".char() after time(1000/3)'), ".[333].[333].[333]")
+        self.assertEqual(self.shown('-- blink "abc".char() after time([100, 200, 300])'),
+                         "a[100]b[200]c[300]")
+        self.assertIn("3 waits for 2", error_of('-- blink "ab".char() after time([1, 2, 3])')["message"])
+        self.assertIn("show a list", error_of('-- blink "ab" after time([1, 2])')["message"])
+
+    def test_arrow_function_with_a_timing_body_and_a_typed_parameter(self):
+        src = ('animate = (characters: list *{{if ValueError: print("\'characters\' is not a list.")}}*) '
+               '==> -- blink characters after time([1000, 3532, 2422])\n'
+               'animate("...".char())\nanimate("no")')
+        self.assertEqual(self.shown(src), ".[1000].[3532].[2422]\n'characters' is not a list.")
+        self.assertEqual(output("f = x ==> --x\nprint(f(3))"), ["3"])       # still minus minus
+
+    def test_for_with_several_names(self):
+        src = ('my_dict = {"a": 1, "b": 6}\n'
+               'for key, value in my_dict.items() {print(key.capitalize() + ":", value)}\n'
+               'print([k for k, v in my_dict.items() if v > 5])\n'
+               'for i, x in enumerate(["p", "q"]) { print(i, x) }')
+        self.assertEqual(output(src), ["A: 1", "B: 6", '["b"]', "0 p", "1 q"])
+        self.assertIn("needs 2 values", error_of("for a, b in [[1, 2, 3]] { }")["message"])
+        self.assertIn("is a number", error_of("for a, b in [1] { }")["message"])
+        self.assertIn("named twice", error_of("for a, a in [] { }")["message"])
+
+    def test_typed_parameters(self):
+        self.assertEqual(output('define f(n: int, s: str) { print(n, s) }\nf(1, "a")'), ["1 a"])
+        e = error_of('define f(n: int) { }\nf("1")')
+        self.assertEqual((e["kind"], e["line"]), ("ValueError", 2))
+        self.assertIn("'n' should be an int, got a string", e["message"])
+        self.assertEqual(output('define f(x: number) { print(x) }\nf(2.5)\nf(2)'), ["2.5", "2"])
+        caught = output('define f(n: int) { print("ran") }\ntry { f(true) } except ValueError { print(err) }')
+        self.assertEqual(caught, ["'n' should be an int, got a bool (true)"])
+
+    def test_custom_not_errors_let_a_value_through(self):
+        src = ('define print_values(param: list *{{if ValueError and param != "Hi" '
+               'print("\'param\' should be a list")}}*) { print("ran with", param) }\n'
+               'print_values([1])\nprint_values("Hi")\nprint_values(5)')
+        self.assertEqual(output(src), ["ran with [1]", "ran with Hi", "'param' should be a list"])
+        r = run_with('age = ? "Age: " input_type = int *{{if ValueError and age != "skip" '
+                     'print("A number please")}}*\nprint(age)', "abc\nskip")
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Age: abc", "A number please", "Age: skip", "skip"])
+        # On an expression there is no value to let through: the error stays
+        self.assertEqual(error_of('x = 0\ny = 1 / x *{{if ZeroDivisionError and x > 5 print("big")}}*')["kind"],
+                         "ZeroDivisionError")
+        self.assertIn("inside Error(...)", error_of('x = 1 *{{if Error(x) and x print("a")}}*')["message"])
+
+    def test_error_checks_on_a_parameter(self):
+        src = ('define age(a: int *{{if Error(a < 0) print("Negative") -> terminate}}*) { print(a) }\n'
+               'age(3)\nage(-1)\nprint("never")')
+        r = run(src)
+        self.assertEqual(([o["text"] for o in r["output"]], r["terminated"]), (["3", "Negative"], {"line": 1}))
+
+    def test_try_except_finally(self):
+        src = ('try {print(1/0)} except {print("caught:", err)}\n'
+               'try { x = num("abc") } except ZeroDivisionError { print("no") } '
+               'except ValueError as e { print("bad:", e) } finally { print("done") }\n'
+               'try { print("fine") } finally { print("always") }')
+        self.assertEqual(output(src), ["caught: Division by zero", 'bad: Cannot convert "abc" to a number',
+                                       "done", "fine", "always"])
+        self.assertEqual(error_of('try { [1][5] } except KeyError { }')["kind"], "IndexError")
+        self.assertEqual(output("try {\n  print(1)\n}\nexcept {\n  print(2)\n}\nprint(3)"), ["1", "3"])
+        self.assertIn("needs an 'except'", error_of("try { }")["message"])
+        self.assertIn("has to be the last", error_of("try { } except { } except ValueError { }")["message"])
+        self.assertIn("without a 'try'", error_of("except { }")["message"])
+        limit = Interpreter(max_steps=500).run("try { while true { } } except { print(1) }")
+        self.assertEqual(limit["error"]["kind"], "LimitError")         # limits can't be caught
+
+    def test_err_and_warn(self):
+        r = run('a = 1; b = 0; if b == 0 {err("Cannot divide by zero")}\nprint("not here")')
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["output"], [])
+        self.assertEqual((r["error"]["pretty"], r["error"]["raised"], r["error"]["line"]),
+                         ("Cannot divide by zero", True, 1))
+        self.assertEqual(output('try { err("custom", "KeyError") } except KeyError { print("got", err) }'),
+                         ["got custom"])
+        self.assertEqual(output('x = err("x") *{{if Error print("handled:", err)}}*'), ["handled: x"])
+        self.assertEqual(error_of('print(1 / 0 *{{if Error err("inside")}}*)')["message"], "inside")
+        self.assertIn("error type", error_of('err("x", "Nope")')["message"])
+        r = run('warn("This is a warning")\nprint("after")')
+        self.assertEqual([(o["text"], o.get("level")) for o in r["output"]],
+                         [("This is a warning", "warn"), ("after", None)])
+
+    def test_number_names(self):
+        self.assertEqual(output('print(num(n"e"), num(n"pi"), int(n"pi"), float(n"tau"), n"pi")'),
+                         ["2.718282 3.141593 3 6.283185 pi"])
+        e = error_of('num("pi")')
+        self.assertEqual(e["kind"], "ValueError")
+        self.assertIn('write num(n"pi")', e["message"])
+        self.assertIn("not a number name", error_of('n"two"')["message"])
+
+    def test_long_comments(self):
+        self.assertEqual(output('&# a long\ncomment # with a hash\nover lines #&\nprint("hi" &# here #&)\nprint(2)'),
+                         ["hi", "2"])
+        self.assertEqual(error_of('print(1)\n&# not closed')["line"], 2)
+        self.assertEqual(error_of('&# one\ntwo #&\nprint(x)')["line"], 3)    # lines still count

@@ -31,10 +31,17 @@ A line starting with `*{{` continues the line above, like `|>` and `.`.
 
 `t"Hi {name}"` is a TEMPLATE token: the text between the quotes, which the
 parser splits into plain text and the {expressions} to fill in.
+
+`&# ... #&` is a LONG COMMENT, like  in Python: everything from &#
+to the next #& is skipped, over as many lines as it takes.
+
+`n"pi"` is a NUMBER NAME: the name of a number (e, pi, tau, phi, inf, nan),
+which num() turns into its value.  (num("pi") is an error: "pi" is text.)
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from .errors import DSLSyntaxError
@@ -50,6 +57,12 @@ OPERATORS = [
     "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}",
     ",", ":", ".", ";", "!", "?", "@",
 ]
+
+# The names n"..." can hold, and their values.
+NUMBER_NAMES = {
+    "e": math.e, "pi": math.pi, "tau": math.tau, "phi": (1 + math.sqrt(5)) / 2,
+    "inf": math.inf, "-inf": -math.inf, "nan": math.nan,
+}
 
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "'": "'", "0": "\0"}
 
@@ -104,6 +117,8 @@ class Lexer:
             line, col = self.line, self.col
             if ch in " \t\r":
                 self.advance()
+            elif ch == "&" and self.peek(1) == "#":
+                self._long_comment(line, col)
             elif ch == "#":
                 while self.peek() and self.peek() != "\n":
                     self.advance()
@@ -117,6 +132,13 @@ class Lexer:
             elif ch == "t" and self.peek(1) and self.peek(1) in "\"'":
                 self.advance()
                 self._string(line, col, "TEMPLATE")
+            elif ch == "n" and self.peek(1) and self.peek(1) in "\"'":
+                self.advance()
+                self._string(line, col, "NUMNAME")
+                name = self.tokens[-1].value
+                if name.strip().lower() not in NUMBER_NAMES:
+                    raise DSLSyntaxError(f'n"{name}" is not a number name. n"..." can be: '
+                                         + ", ".join(NUMBER_NAMES), line, col)
             elif ch == "-" and self.peek(1) == "-" and self._at_statement_start():
                 marker = "---" if self.peek(2) == "-" else "--"
                 for _ in marker:
@@ -129,6 +151,14 @@ class Lexer:
         self._newline(self.line, self.col)
         self.add("EOF", None, self.line, self.col)
         return self.tokens
+
+    def _long_comment(self, line, col):
+        """&# ... #& -- skip it all, keeping the line count right."""
+        end = self.src.find("#&", self.pos + 2)
+        if end < 0:
+            raise DSLSyntaxError("This long comment has no end: close &# with #&", line, col)
+        while self.pos < end + 2:
+            self.advance()
 
     def _newline(self, line, col):
         if self.brackets and self.brackets[-1] in "([":
@@ -150,6 +180,11 @@ class Lexer:
         if not self.tokens:
             return True
         last = self.tokens[-1]
+        if last.type == "OP" and last.value in ("==>", "=>"):
+            # (x) ==> -- blink ...: a timing statement as a function's body
+            rest = self.src[self.pos + 2:].lstrip(" \t")
+            word = rest.split(None, 1)[0] if rest.strip() else ""
+            return word in ("blink", "delay", "after")
         return last.type == "NEWLINE" or (last.type == "OP" and last.value in ("{", ";"))
 
     def _next_line_continues(self) -> bool:
@@ -159,6 +194,9 @@ class Lexer:
             ch = self.src[i]
             if ch in " \t\r\n":
                 i += 1
+            elif self.src.startswith("&#", i):
+                end = self.src.find("#&", i + 2)
+                i = len(self.src) if end < 0 else end + 2
             elif ch == "#":
                 while i < len(self.src) and self.src[i] != "\n":
                     i += 1
