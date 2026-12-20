@@ -59,7 +59,7 @@ print(t"Age {age}") *{{if Error(age < 0) print("An age can't be negative")}}*
 '''
 
 PYTHON_STYLE = '''# Variables, t-strings, input, lists, sets, dicts and matrices.
-# The answers for ? come from the Input box under the output, one per line.
+# ? asks in the console: type your answer there and press Enter.
 const SCHOOL = "BDAI Academy"           # const: can never be changed
 age = ? "Your age: " input_type = int
 name = ? "Your name: "

@@ -281,6 +281,17 @@ class FeatureTests(ServerTestCase):
         status, _, _ = self.admin.post("/api/dsl/run", {"source": src, "stdin": 5})
         self.assertEqual(status, 400)
 
+    def test_dsl_run_asks_in_the_console(self):
+        src = 'age = ? "Age: " input_type = int\nprint(t"Next year: {age + 1}")'
+        _, _, r = self.admin.post("/api/dsl/run", {"source": src, "answers": []})
+        self.assertEqual((r["ok"], r["input"], r["output"]), (True, {"prompt": "Age: "}, []))
+        _, _, r = self.admin.post("/api/dsl/run", {"source": src, "answers": ["12"]})
+        self.assertIsNone(r["input"])
+        self.assertEqual([o["text"] for o in r["output"]], ["Age: 12", "Next year: 13"])
+        for bad in ("12", [12], ["x" * 3000], ["1"] * 600):
+            status, _, _ = self.admin.post("/api/dsl/run", {"source": src, "answers": bad})
+            self.assertEqual(status, 400, bad)
+
     def test_dsl_check_finds_mistakes_without_running(self):
         _, _, r = self.admin.post("/api/dsl/check", {"source": 'pritn("hi")\nprint(1'})
         self.assertEqual(r["problems"][0]["severity"], "error")      # a syntax error stops the parse

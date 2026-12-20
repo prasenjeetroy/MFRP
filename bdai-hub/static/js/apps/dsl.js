@@ -21,7 +21,11 @@
  * (Enter, a click, the arrow keys) or press Run.
  *
  * Scripts run on the server, which sends back the whole output at once.
- * Answers for `?` and input() go with the script, from the Input box.
+ * `?` and input() ask in the console, like a terminal: the server stops at a
+ * question it has no answer for and returns {input: {prompt}}; the prompt
+ * appears at the end of the output with a caret, you type the answer there
+ * and press Enter, and the script runs again with every answer so far.  The
+ * lines already on screen stay; only what comes after the answer plays.
  * `-- blink` text arrives as "text" items marked inline, which join the line before.
  * `-- delay time(ms)` and `clr_scrn` arrive as "wait" and "clear" items, and
  * play() shows the output in real time: it pauses for each wait and empties
@@ -35,7 +39,6 @@ import { highlight } from "../core/highlight.js";
 import { BarChart, LineChart, ScatterChart, legend } from "../core/charts.js";
 
 const DRAFT_KEY = "dsl:draft";
-const STDIN_KEY = "dsl:stdin";
 const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
 const CLOSERS = ")]}";
 
@@ -207,11 +210,13 @@ export async function mount(root) {
   // ---------------------------------------------------------------- console
   const consoleBody = h("div", { class: "console-body" });
   const consoleMeta = h("div", { class: "console-meta" }, "Ctrl+Enter to run");
-  const stdinBox = h("textarea", { class: "input mono stdin", rows: 2, spellcheck: false,
-    placeholder: "Input: answers for ? and input(), one per line",
-    "aria-label": "Input: answers for ? and input(), one per line" });
-  stdinBox.value = localStorage.getItem(STDIN_KEY) || "";
-  stdinBox.addEventListener("input", () => localStorage.setItem(STDIN_KEY, stdinBox.value));
+  localStorage.removeItem("dsl:stdin");   // the old Input box's answers
+  // Clicking the console puts the caret in the question it is asking, if any
+  // (unless you were selecting text to copy).
+  consoleBody.addEventListener("click", () => {
+    const field = consoleBody.querySelector(".console-input:not(:disabled)");
+    if (field && !String(getSelection())) field.focus({ preventScroll: true });
+  });
   const tabsHost = h("div", { class: "tabs" });
   let mode = "output";
 
@@ -227,10 +232,6 @@ export async function mount(root) {
       textarea.value = ex.source;
       edited();
       currentName = null;
-      if (ex.stdin !== undefined) {   // an example that asks questions brings its answers
-        stdinBox.value = ex.stdin;
-        localStorage.setItem(STDIN_KEY, ex.stdin);
-      }
       sync();
       run();
     }
@@ -254,7 +255,7 @@ export async function mount(root) {
         editor, problemsBar),
       h("section", { class: "card flush console" },
         h("div", { style: { padding: "0 12px" } }, tabsHost),
-        consoleBody, stdinBox, consoleMeta)));
+        consoleBody, consoleMeta)));
 
   function setTabs() {
     fill(tabsHost, [["output", "Output"], ["tokens", "Tokens"], ["ast", "Syntax tree"]].map(([id, label]) =>
@@ -262,17 +263,25 @@ export async function mount(root) {
   }
 
   // ---------------------------------------------------------------- actions
-  async function run() {
+  // The answers typed in the console during this run, and the output that was
+  // on screen when the script asked for the next one.
+  let answers = [];
+  let onScreen = null;
+
+  async function run(answer) {
+    const more = typeof answer === "string";   // an answer typed in the console: the same run goes on
+    if (more) answers.push(answer);
+    else { answers = []; onScreen = null; }
     if (typingLine !== null) { typingLine = null; sync(); }   // Run shows every problem
     mode = "output";
     setTabs();
     const id = stopPlayback();
     try {
-      const r = await api.post("/api/dsl/run", { source, stdin: stdinBox.value });
+      const r = await api.post("/api/dsl/run", { source, answers });
       if (id !== playback) return;
       runProblem = r.error ? { severity: "error", length: 0, ...r.error } : null;
       sync();
-      play(r, id);    // not awaited: Run stays usable while the output plays
+      play(r, id, more ? onScreen : null);    // not awaited: Run stays usable while the output plays
     } catch (err) {
       if (id === playback) fill(consoleBody, h("div", { class: "console-line err" }, err.message));
     }
@@ -280,13 +289,25 @@ export async function mount(root) {
 
   function stopPlayback() {
     stopBtn.hidden = true;
+    for (const field of consoleBody.querySelectorAll(".console-input")) field.disabled = true;
     return ++playback;
   }
 
-  async function play(r, id) {
-    fill(consoleBody);
-    stopBtn.hidden = !r.output.some((item) => item.type === "wait");
-    for (const item of r.output) {
+  // Did this run print the same as the one before, up to where it asked?
+  // It does unless the script reads clock() or the code was edited meanwhile.
+  function sameStart(before, output) {
+    if (!before || output.length <= before.length) return false;
+    return before.every((item, i) => JSON.stringify(item) === JSON.stringify(output[i]));
+  }
+
+  async function play(r, id, before) {
+    let start = 0;
+    if (sameStart(before, r.output)) {
+      start = before.length;                     // that part is on screen already
+      consoleBody.querySelector(".console-line.ask")?.remove();
+    } else fill(consoleBody);
+    stopBtn.hidden = !r.output.slice(start).some((item) => item.type === "wait");
+    for (const item of r.output.slice(start)) {
       if (item.type === "clear") fill(consoleBody);
       else if (item.type === "wait") {
         if (!(await countdown(item.ms, id))) return;
@@ -301,6 +322,7 @@ export async function mount(root) {
       }
     }
     stopBtn.hidden = true;
+    if (r.input) return askInConsole(r, id);
     if (r.error) consoleBody.append(h("div", { class: "console-line err" }, r.error.pretty));
     if (!r.error && !r.output.some((item) => item.type !== "wait" && item.type !== "clear")) {
       consoleBody.append(h("div", { class: "faint small" }, "(no output — use print(...))"));
@@ -309,6 +331,28 @@ export async function mount(root) {
     fill(consoleMeta, h("span", {}, r.ok ? "✓ finished" : "✗ error"), h("span", {}, `${r.steps.toLocaleString()} steps`), h("span", {}, `${r.ms} ms`),
       waited ? h("span", {}, `⏳ ${fmtSeconds(waited)} of waits`) : null,
       r.result && r.ok ? h("span", { class: "mono" }, `→ ${r.result.slice(0, 60)}`) : null);
+  }
+
+  // The script asked a question: show the prompt with a caret after it, as a
+  // terminal does.  Enter sends the answer and the script runs on.
+  function askInConsole(r, id) {
+    const field = h("input", { class: "console-input", type: "text", spellcheck: false, autocomplete: "off",
+      autocapitalize: "off", autocorrect: "off", enterkeyhint: "send", "data-gramm": "false",
+      "aria-label": r.input.prompt.trim() || "Your answer" });
+    field.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing || id !== playback) return;
+      e.preventDefault();
+      field.disabled = true;
+      onScreen = r.output;
+      run(field.value);
+    });
+    const line = h("div", { class: "console-line ask" }, h("span", {}, r.input.prompt), field);
+    consoleBody.append(line);
+    consoleBody.scrollTop = consoleBody.scrollHeight;
+    field.focus({ preventScroll: true });
+    stopBtn.hidden = false;
+    fill(consoleMeta, h("span", { class: "asking" }, "⌨ waiting for your answer: type it in the console and press Enter"),
+      answers.length ? h("span", {}, `${answers.length} answered`) : null);
   }
 
   // Wait `ms`, showing a countdown.  Resolves false if the playback was stopped.
@@ -445,6 +489,10 @@ function fmtSeconds(ms) {
 
 // ------------------------------------------------------------------ output items
 function renderItem(item) {
+  if (item.type === "text" && item.answer !== undefined) {   // a prompt and the answer typed after it
+    const prompt = item.text.slice(0, item.text.length - item.answer.length);
+    return h("div", { class: "console-line" }, prompt, h("span", { class: "typed" }, item.answer));
+  }
   if (item.type === "text") return h("div", { class: "console-line" }, item.text);
   if (item.type === "code") return h("pre", { class: "code", style: { fontSize: "0.75rem" } }, item.text);
   if (item.type === "table") return h("div", {}, item.title ? h("div", { class: "chart-title" }, item.title) : null, table(item.columns, item.rows));

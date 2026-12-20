@@ -114,7 +114,12 @@
 .console-line { font: 0.84rem/1.55 var(--mono); white-space: pre-wrap; word-break: break-word; color: #dbe3ff; }
 .console-line.err { color: #ff9a9a; background: rgba(220, 60, 61, 0.08); border: 1px solid rgba(220, 60, 61, 0.35); padding: 10px; border-radius: 8px; }
 .console-meta { font-size: var(--fs-xs); color: var(--text-3); padding: 8px 12px; border-top: 1px solid var(--line); display: flex; gap: 14px; }
-.console .stdin { margin: 0; border-radius: 0; border-width: 1px 0 0; resize: vertical; min-height: 44px; font-size: 0.78rem; background: rgba(3, 6, 15, 0.6); }
+.console-line.ask { display: flex; align-items: baseline; cursor: text; }
+.console-line.ask > span { white-space: pre-wrap; }
+.console-input { all: unset; flex: 1; min-width: 4ch; font: inherit; color: #7ee7f5; caret-color: #7ee7f5; }
+.console-input:disabled { opacity: 0.6; }
+.console-line .typed { color: #7ee7f5; }
+.console-meta .asking { color: #7ee7f5; }
 .console .table-wrap { max-height: 260px; }
 .builtin-list { max-height: 320px; overflow: auto; font-size: var(--fs-xs); }
 .builtin-list details { border-bottom: 1px solid var(--line); padding: 6px 2px; }

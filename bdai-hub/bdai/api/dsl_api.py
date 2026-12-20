@@ -15,6 +15,8 @@ from .training import heavy_job
 
 MAX_SOURCE = 20_000
 MAX_STDIN = 20_000
+MAX_ANSWERS = 500         # answers typed in the console for one run
+MAX_ANSWER = 2_000        # characters in one answer
 
 
 def _source(req) -> str:
@@ -37,17 +39,30 @@ def register(app, ctx):
     @app.post("/api/dsl/run", auth=True, summary="Run a BDAI Script program (sandboxed)")
     def run(req):
         source = _source(req)
-        stdin = req.json_object().get("stdin", "")       # answers for ? and input()
-        if not isinstance(stdin, str) or len(stdin) > MAX_STDIN:
-            raise HTTPError(400, f"'stdin' must be text of at most {MAX_STDIN:,} characters")
+        body = req.json_object()
         interp = Interpreter(max_seconds=ctx.dsl_timeout)
+        if "answers" in body:
+            # DSL Studio's console: the answers typed so far.  When the script
+            # asks for one more, it stops and the result's "input" holds the
+            # prompt; the page asks in the console and runs it again.
+            stdin = body["answers"]
+            if (not isinstance(stdin, list) or len(stdin) > MAX_ANSWERS
+                    or not all(isinstance(a, str) and len(a) <= MAX_ANSWER for a in stdin)):
+                raise HTTPError(400, f"'answers' must be a list of at most {MAX_ANSWERS} texts "
+                                     f"of at most {MAX_ANSWER:,} characters")
+            interp.ask = True
+        else:
+            stdin = body.get("stdin", "")                # all the answers up front, one per line
+            if not isinstance(stdin, str) or len(stdin) > MAX_STDIN:
+                raise HTTPError(400, f"'stdin' must be text of at most {MAX_STDIN:,} characters")
         if "import" in source:                          # import loads the user's own scripts
             interp.importer = importer_for(saved_scripts(req.user["id"]))
         with heavy_job():
             result = interp.run(source, stdin)
-        db.log(req.user["id"], "dsl",
-               f"Ran script ({len(source.splitlines())} lines): "
-               + ("ok" if result["ok"] else result["error"]["kind"]))
+        if not (result["input"] and stdin):             # one entry per run, not one per answer
+            db.log(req.user["id"], "dsl",
+                   f"Ran script ({len(source.splitlines())} lines): "
+                   + ("asked for input" if result["input"] else "ok" if result["ok"] else result["error"]["kind"]))
         return result
 
     @app.post("/api/dsl/check", auth=True,

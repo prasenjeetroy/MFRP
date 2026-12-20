@@ -6,7 +6,7 @@ import glob
 import os
 import unittest
 
-from bdai.dsl import EXAMPLES, run
+from bdai.dsl import EXAMPLES, Interpreter, run
 from bdai.dsl.lexer import tokenize
 from bdai.dsl.parser import parse
 
@@ -441,7 +441,34 @@ class InputTests(unittest.TestCase):
         self.assertIn("Expected a whole number", r["error"]["message"])
 
     def test_no_answer_left(self):
-        self.assertIn("Input box", error_of('x = ? "Name: "')["message"])
+        self.assertIn("no answer is left", error_of('x = ? "Name: "')["message"])
+
+    def test_console_asks_when_out_of_answers(self):
+        # DSL Studio's console: out of answers, the script stops and says what it asks.
+        src = 'age = ? "Age: " input_type = int\nprint(age + 1)\nname = input("Name: ")\nprint(name, random(100))'
+        def ask(answers):
+            interp = Interpreter()
+            interp.ask = True
+            return interp.run(src, answers)
+        r = ask([])
+        self.assertTrue(r["ok"])
+        self.assertEqual((r["input"], r["output"]), ({"prompt": "Age: "}, []))
+        r = ask(["12"])
+        self.assertEqual(r["input"], {"prompt": "Name: "})
+        self.assertEqual(r["output"], [{"type": "text", "text": "Age: 12", "answer": "12"},
+                                       {"type": "text", "text": "13"}])
+        first = ask(["12", "Bo"])
+        self.assertIsNone(first["input"])
+        self.assertEqual(first["output"][:2], r["output"])          # the replay prints the same
+        self.assertEqual(first["output"], ask(["12", "Bo"])["output"])   # random() too
+        self.assertEqual(ask([""])["output"][0]["text"], "Age: ")     # an empty answer is still an answer
+        self.assertIn("Expected a whole number", ask(["twelve"])["error"]["message"])
+
+    def test_asking_is_not_an_error_a_handler_can_catch(self):
+        interp = Interpreter()
+        interp.ask = True
+        r = interp.run('x = input("Name: ") *{{if Error print("caught")}}*\nprint("after")', [])
+        self.assertEqual((r["input"], r["output"]), ({"prompt": "Name: "}, []))
 
     def test_unknown_input_type(self):
         self.assertIn("input_type can be", error_of("x = ? input_type = date")["message"])

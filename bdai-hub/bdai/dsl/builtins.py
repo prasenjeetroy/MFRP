@@ -528,7 +528,7 @@ def b_get(interp, args, node):
 
 @builtin("input", 0, 1, "io")
 def b_input(interp, args, node):
-    """input(prompt?) -- ask for a line of text, as in Python.  The same as ? "prompt".  In DSL Studio the answers come from the Input box."""
+    """input(prompt?) -- ask for a line of text, as in Python.  The same as ? "prompt".  In DSL Studio you type the answer in the console and press Enter."""
     return interp.read_input(to_str(args[0]) if args else "", node)
 
 

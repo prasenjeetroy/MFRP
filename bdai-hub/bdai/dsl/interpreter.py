@@ -18,9 +18,13 @@ Key ideas you'll meet here:
     DSL Studio plays the output back with the real pauses, and clock()
     moves forward by every wait, so timing code still adds up.
   * INPUT WITHOUT WAITING: `? "Your age: "` can't stop a server thread to
-    wait for a person either, so the answers are sent with the script (the
-    Input box in DSL Studio) and used in order.  In a terminal, `on_input`
-    asks for real.
+    wait for a person either.  DSL Studio runs the script with the answers
+    typed so far; when it asks for one more, run() stops and returns
+    {"input": {"prompt": ...}}.  The console shows the prompt, you type the
+    answer there, and the script runs again from the start with one more
+    answer.  random() is seeded the same way every run, so the replay prints
+    the same things up to the new answer.  In a terminal, `on_input` asks
+    for real.
   * CATCHING ERRORS: `a / b *{{if ZeroDivisionError print("...")}}*` runs the
     handler instead of stopping the script.  Errors carry Python's type
     names (DSLRuntimeError.error_type).  Limit errors can't be caught.
@@ -177,6 +181,13 @@ class CustomMatch(Exception):
         self.value = value
 
 
+class NeedInput(Exception):
+    """The script asked for input and no answer is left (DSL Studio's console asks the person)."""
+
+    def __init__(self, prompt):
+        self.prompt = prompt
+
+
 class ReturnSignal(Exception):
     def __init__(self, value):
         self.value = value
@@ -324,6 +335,7 @@ class Interpreter:
         self.waited_ms = 0.0                # total of every -- delay / -- after
         self.input_lines: list[str] = []    # answers for ? and input(), in order
         self.on_input: Callable[[str], str] | None = None   # set by the terminal runner
+        self.ask: bool = False              # out of answers: stop and ask (DSL Studio's console)
         self.print_checks: list[list] = []  # Error("text") checks watching print()
         # import: importer(name) -> (saved name, source) or None.  The web app
         # looks in the user's saved scripts; the terminal looks for name.bdai.
@@ -337,22 +349,31 @@ class Interpreter:
         self._builtins = dict(self.globals.vars)   # what an imported script starts with
 
     # -- public API ---------------------------------------------------------
-    def run(self, source: str, stdin: str | None = None) -> dict:
+    def run(self, source: str, stdin: str | list[str] | None = None) -> dict:
         """Parse and execute a program.  Never raises: errors are returned.
 
-        stdin: the answers for `?` and input(), one per line.
+        stdin: the answers for `?` and input(): text with one per line, or a list.
+        With `ask` set, running out of answers stops the script and the result's
+        "input" holds the prompt to show; otherwise it is an error.
         """
         started = time.perf_counter()
         self._deadline = started + self.max_seconds
         self.steps = 0
         self.waited_ms = 0.0
-        self.input_lines = stdin.split("\n") if stdin else []
+        if isinstance(stdin, list):
+            self.input_lines = list(stdin)
+        else:
+            self.input_lines = stdin.split("\n") if stdin else []
         error = None
         result = None
+        waiting = None
         try:
             program = parse(source)
             for stmt in program.body:
                 result = self.execute(stmt, self.globals)
+        except NeedInput as need:
+            waiting = {"prompt": need.prompt}
+            result = None
         except DSLError as exc:
             error = exc
         except ReturnSignal:
@@ -365,6 +386,7 @@ class Interpreter:
             "ok": error is None,
             "output": self.output,
             "result": None if result is None else to_str(result, True),
+            "input": waiting,               # {"prompt": ...}: waiting for an answer
             "error": None if error is None else {**error.to_dict(),
                                                  "pretty": error.format_with_source(source)},
             "steps": self.steps,
@@ -376,12 +398,12 @@ class Interpreter:
             raise DSLLimitError(f"Too much output (limit {self.max_output} items)")
         self.output.append(item)
 
-    def print(self, text: str):
+    def print(self, text: str, **extra):
         for check in self.print_checks:     # Error("...") checks: stop before printing
             for value in check:
                 if not isinstance(value, bool) and to_str(value) == text:
                     raise CustomMatch(check, value)
-        self.emit({"type": "text", "text": text})
+        self.emit({"type": "text", "text": text, **extra})
 
     def define_builtin(self, name, fn, doc="", min_args=0, max_args=None, category="core"):
         self.globals.define(name, Builtin(name, fn, doc, min_args, max_args, category))
@@ -743,10 +765,11 @@ class Interpreter:
             self._deadline += time.perf_counter() - asked  # waiting for a person isn't running
             return answer
         if not self.input_lines:
-            self.error(node, "The script asks for input, but no answer is left. "
-                             "Type the answers in the Input box, one per line")
+            if self.ask:                                   # DSL Studio: ask in the console
+                raise NeedInput(prompt)
+            self.error(node, "The script asks for input, but no answer is left")
         answer = self.input_lines.pop(0)
-        self.print(prompt + answer)                        # show it as a terminal would
+        self.print(prompt + answer, answer=answer)         # show it as a terminal would
         return answer
 
     def eval_FnLit(self, node, env):
