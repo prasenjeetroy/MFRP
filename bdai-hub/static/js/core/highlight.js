@@ -66,8 +66,55 @@ function compile(lang) {
   return cache[lang];
 }
 
+const tok = (cls, text) => `<span class="tok-${cls}">${escapeHtml(text)}</span>`;
+
+// HTML: tags, attributes, their values and comments.  (What is inside
+// <style> and <script> stays plain: the playground has tabs for those.)
+function highlightHtml(code) {
+  let out = "", last = 0;
+  const re = /<!--[^]*?(?:-->|$)|<!DOCTYPE[^>]*>?|<\/?[A-Za-z][\w:-]*(?:"[^"]*"?|'[^']*'?|[^'">])*>?/gi;
+  for (const m of code.matchAll(re)) {
+    out += escapeHtml(code.slice(last, m.index));
+    last = m.index + m[0].length;
+    const t = m[0];
+    if (t.startsWith("<!--") || /^<!DOCTYPE/i.test(t)) { out += tok("com", t); continue; }
+    const name = /^<\/?[\w:-]+/.exec(t)[0];
+    out += tok("kw", name);
+    let rest = t.slice(name.length), tail = "";
+    const end = /\/?>$/.exec(rest);
+    if (end) { tail = end[0]; rest = rest.slice(0, -tail.length); }
+    out += rest.replace(/([^\s=]+)(\s*=\s*)?("[^"]*"?|'[^']*'?|[^\s"']+)?|(\s+)/g, (all, attr, eq, value, space) =>
+      space ? space : tok("bi", attr) + (eq ? escapeHtml(eq) : "") + (value ? tok("str", value) : ""));
+    out += tail ? tok("kw", tail) : "";
+  }
+  return out + escapeHtml(code.slice(last));
+}
+
+// CSS: selectors outside { }, properties and values inside, comments,
+// strings, numbers with units, #colours and @rules.
+function highlightCss(code) {
+  let out = "", depth = 0;
+  const re = /(\/\*[^]*?(?:\*\/|$))|("(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?)|(@[\w-]+)|(#[0-9a-fA-F]{3,8}\b|-?\b\d*\.?\d+(?:%|[a-zA-Z]+)?\b)|([{}])|(--[\w-]+|-?[A-Za-z_][\w-]*)(?=\s*:(?!:))|(!important)|([^\s{}"'/@#;:,()0-9][^\s{}"'/@#;:,()]*)|([^])/g;
+  for (const m of code.matchAll(re)) {
+    const [t, com, str, at, num, brace, prop, imp, word] = m;
+    if (com) out += tok("com", t);
+    else if (str) out += tok("str", t);
+    else if (at) out += tok("dec", t);
+    else if (brace) { depth = Math.max(0, depth + (t === "{" ? 1 : -1)); out += escapeHtml(t); }
+    else if (prop && depth > 0) out += tok("bi", t);
+    else if (num) out += depth > 0 ? tok("num", t) : t.startsWith("#") ? tok("fn", t) : escapeHtml(t);
+    else if (imp) out += tok("kw", t);
+    else if ((word || prop) && depth === 0) out += tok("fn", t);
+    else if (word && depth > 0) out += tok("const", t);
+    else out += escapeHtml(t);
+  }
+  return out;
+}
+
 export function highlight(code, lang = "bdai") {
   lang = (lang || "").toLowerCase();
+  if (lang === "html") return highlightHtml(code);
+  if (lang === "css") return highlightCss(code);
   if (!LANGS[lang]) return escapeHtml(code);
   const { re, kw, consts, bi, norm } = compile(lang);
   let out = "", last = 0;

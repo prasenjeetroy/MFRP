@@ -230,6 +230,61 @@ class IsolationTests(ServerTestCase):
         self.assertEqual(alice.get("/api/notes")[2]["notes"][0]["title"], "secret plan")
 
 
+class PlaygroundTests(ServerTestCase):
+    def test_snippets_save_overwrite_list_and_delete(self):
+        me = self.new_user("player")
+        files = {"index.html": "<h1>Hi</h1>", "style.css": "h1 { color: red }", "script.js": "console.log(1)"}
+        status, _, body = me.post("/api/play/snippets", {"lang": "web", "name": " Page ", "files": files})
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["snippet"]["name"], body["snippet"]["files"]), ("Page", files))
+        # the same name and kind replaces it; another kind is a different snippet
+        me.post("/api/play/snippets", {"lang": "web", "name": "Page", "files": {**files, "script.js": "// v2"}})
+        me.post("/api/play/snippets", {"lang": "python", "name": "Page", "files": {"main.py": "print(1)"}})
+        web = me.get("/api/play/snippets?lang=web")[2]["snippets"]
+        self.assertEqual([(s["name"], s["files"]["script.js"]) for s in web], [("Page", "// v2")])
+        self.assertEqual(len(me.get("/api/play/snippets")[2]["snippets"]), 2)
+        # missing files are stored empty
+        _, _, body = me.post("/api/play/snippets", {"lang": "web", "name": "Bare", "files": {"index.html": "x"}})
+        self.assertEqual(body["snippet"]["files"], {"index.html": "x", "style.css": "", "script.js": ""})
+        snippet_id = web[0]["id"]
+        self.assertIn(me.delete(f"/api/play/snippets/{snippet_id}")[0], (200, 204))
+        self.assertEqual(me.delete(f"/api/play/snippets/{snippet_id}")[0], 404)
+
+    def test_snippets_are_checked_and_private(self):
+        alice, bob = self.new_user("play_alice"), self.new_user("play_bob")
+        for bad in ({"lang": "ruby", "name": "x", "files": {"main.rb": ""}},
+                    {"lang": "python", "name": "", "files": {"main.py": ""}},
+                    {"lang": "python", "name": "x", "files": {"evil.sh": "rm -rf /"}},
+                    {"lang": "python", "name": "x", "files": {"main.py": 5}},
+                    {"lang": "python", "name": "x", "files": {"main.py": "#" * 200_001}},
+                    {"lang": "js", "name": "x", "files": []}):
+            self.assertEqual(alice.post("/api/play/snippets", bad)[0], 400, bad)
+        self.assertEqual(alice.get("/api/play/snippets?lang=ruby")[0], 400)
+        _, _, body = alice.post("/api/play/snippets", {"lang": "js", "name": "mine", "files": {"main.js": "1"}})
+        self.assertEqual(bob.get("/api/play/snippets")[2]["snippets"], [])
+        self.assertEqual(bob.delete(f"/api/play/snippets/{body['snippet']['id']}")[0], 404)
+        self.assertEqual(Client(self.base).get("/api/play/snippets")[0], 401)
+
+    def test_sandboxed_code_gets_its_own_policies(self):
+        # JavaScript runs in a worker that may not use the network (it has the
+        # Hub's origin, so it could otherwise call the API with your login)...
+        status, headers, _ = Client(self.base).get("/static/js/js-worker.js")
+        self.assertEqual(status, 200)
+        self.assertIn("'unsafe-eval'", headers["Content-Security-Policy"])
+        self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
+        # ...and your web page runs in a frame only the Hub may embed.
+        status, headers, body = Client(self.base).get("/static/play-frame.html")
+        self.assertEqual(status, 200)
+        self.assertIn("'unsafe-inline'", headers["Content-Security-Policy"])
+        self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["X-Frame-Options"], "SAMEORIGIN")
+        self.assertEqual(headers["Cross-Origin-Embedder-Policy"], "require-corp")
+        # every other page keeps the strict policy
+        _, headers, _ = Client(self.base).get("/static/js/main.js")
+        self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+
+
 class FeatureTests(ServerTestCase):
     def test_notes_crud(self):
         _, _, body = self.admin.post("/api/notes", {"title": "Gradient descent", "body": "w -= lr * g", "tags": "ml"})

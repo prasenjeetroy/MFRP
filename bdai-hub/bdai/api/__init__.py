@@ -17,8 +17,8 @@ from ..web.db import Database
 from ..web.security import (RateLimiter, SessionStore, auth_middleware,
                             csrf_middleware, logging_middleware,
                             security_headers_middleware)
-from . import (auth_api, brain_api, data_api, dsl_api, ml_api, productivity_api,
-               system_api)
+from . import (auth_api, brain_api, data_api, dsl_api, ml_api, play_api,
+               productivity_api, system_api)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -64,7 +64,8 @@ def create_app(db_path: str = "data/bdai.sqlite3", log=print, secure_cookies: bo
     app.use(csrf_middleware)
     app.use(auth_middleware(ctx.sessions))
 
-    for module in (auth_api, system_api, ml_api, dsl_api, data_api, brain_api, productivity_api):
+    for module in (auth_api, system_api, ml_api, dsl_api, data_api, brain_api, play_api,
+                   productivity_api):
         module.register(app, ctx)
 
     app.static("/static", ctx.static_dir)

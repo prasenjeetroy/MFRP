@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview</title>
+<!--
+  play-frame.html -- the Code Playground's live preview.
+
+  The playground shows this page in an <iframe sandbox="allow-scripts ...">
+  WITHOUT allow-same-origin, so it runs with an opaque origin: the page you
+  write can't read the Hub's cookies, storage or pages, and its requests to
+  the API carry no login.  Its own Content-Security-Policy (set by the
+  server, see bdai/web/security.py) lets it run inline scripts and load from
+  anywhere, as a page of your own would.
+
+  The playground posts {type: "render", html, css, js}; this script replaces
+  the document with your page plus a small prelude that forwards console
+  output and errors back as {type: "console", level, text}.
+-->
+<script>
+(() => {
+  const PRELUDE = `(() => {
+    const send = (level, text) => parent.postMessage({ type: "console", level, text }, "*");
+    const show = (v, depth = 0, seen = new Set()) => {
+      if (v === null) return "null";
+      const t = typeof v;
+      if (t === "undefined") return "undefined";
+      if (t === "string") return depth ? JSON.stringify(v) : v;
+      if (t === "function") return "[ƒ " + (v.name || "(anonymous)") + "]";
+      if (t !== "object") return String(v);
+      if (v instanceof Error) return v.name + ": " + v.message;
+      if (typeof Node !== "undefined" && v instanceof Node) return "<" + (v.nodeName || "node").toLowerCase() + (v.id ? "#" + v.id : "") + ">";
+      if (seen.has(v) || depth > 3) return "[…]";
+      seen.add(v);
+      try {
+        if (Array.isArray(v)) return "[" + v.slice(0, 100).map((x) => show(x, depth + 1, seen)).join(", ") + "]";
+        if (v instanceof Map) return "Map(" + v.size + ")";
+        if (v instanceof Set) return "Set {" + [...v].slice(0, 50).map((x) => show(x, depth + 1, seen)).join(", ") + "}";
+        return "{ " + Object.keys(v).slice(0, 50).map((k) => k + ": " + show(v[k], depth + 1, seen)).join(", ") + " }";
+      } catch { return "[object]"; } finally { seen.delete(v); }
+    };
+    for (const level of ["log", "info", "warn", "error", "debug"]) {
+      const original = console[level];
+      console[level] = (...args) => { send(level, args.map((a) => show(a)).join(" ")); original.apply(console, args); };
+    }
+    console.clear = () => parent.postMessage({ type: "clear" }, "*");
+    addEventListener("error", (e) => send("error", "Uncaught " + (e.error ? e.error.name + ": " + e.error.message : e.message)
+      + (e.lineno && e.filename && e.filename.includes("script.js") ? " (script.js line " + e.lineno + ")" : "")));
+    addEventListener("unhandledrejection", (e) => send("error", "Uncaught (in promise) " + show(e.reason, 1)));
+  })();`;
+
+  // Put your CSS and the prelude in <head>, your page in <body>, and your
+  // JavaScript last, as its own file (script.js) so error lines match yours.
+  function page({ html = "", css = "", js = "" }) {
+    const head = `<meta charset="utf-8"><style>${css}</style><script>${PRELUDE}<\/script>`;
+    const script = js.trim()
+      ? `<script src="${URL.createObjectURL(new Blob([js + "\n//# sourceURL=script.js"], { type: "text/javascript" }))}"><\/script>`
+      : "";
+    if (/<html[\s>]|<head[\s>]|<body[\s>]/i.test(html)) {        // a whole document of your own
+      let doc = /<head[\s>][^]*?>/i.test(html) ? html.replace(/<head(\s[^>]*)?>/i, (m) => m + head)
+        : html.replace(/<html(\s[^>]*)?>/i, (m) => m + `<head>${head}</head>`);
+      if (!doc.includes(head)) doc = head + doc;
+      return /<\/body>/i.test(doc) ? doc.replace(/<\/body>/i, `${script}</body>`) : doc + script;
+    }
+    return `<!DOCTYPE html><html><head>${head}</head><body>${html}${script}</body></html>`;
+  }
+
+  addEventListener("message", (event) => {
+    if (event.source !== parent || !event.data || event.data.type !== "render") return;
+    document.open();
+    document.write(page(event.data));
+    document.close();
+  });
+  parent.postMessage({ type: "frame-ready" }, "*");
+})();
+</script>
+</head>
+<body></body>
+</html>

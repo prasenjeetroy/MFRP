@@ -1,6 +1,6 @@
 # BDAI Hub
 
-**Big Data + AI learning server.** A self-contained, hi-tech web platform you can read from top to bottom: a Python HTTP framework, a login system, a machine-learning library, a programming language (BDAI Script), a Data Brain that answers plain-English questions about your tables, and 13 apps, all written from scratch on the Python standard library and vanilla HTML/CSS/JS. It comes with a 13-lesson Academy that teaches you how every part works.
+**Big Data + AI learning server.** A self-contained, hi-tech web platform you can read from top to bottom: a Python HTTP framework, a login system, a machine-learning library, a programming language (BDAI Script), a Data Brain that answers plain-English questions about your tables, a Code Playground for Python, web pages and JavaScript, and 14 apps, all written from scratch on the Python standard library and vanilla HTML/CSS/JS. It comes with a 13-lesson Academy that teaches you how every part works.
 
 No `pip install`, no `npm install`, no build step.
 
@@ -115,7 +115,7 @@ Keep the values out of the code and the start command: the repository is public,
 
 **GitHub Codespaces:** create a codespace on the branch, then run `cd bdai-hub` and `python3 server.py --demo`, and open the forwarded port 8000.
 
-## The 13 apps
+## The 14 apps
 
 | App | What you learn |
 |---|---|
@@ -123,6 +123,7 @@ Keep the values out of the code and the start command: the repository is public,
 | **Neural Playground** | Build a network layer by layer and watch the boundary form epoch by epoch |
 | **Cluster Lab** | k-means with the elbow curve, silhouette score and convergence |
 | **DSL Studio** | Write BDAI Script with syntax highlighting, auto-closing brackets and auto-indent; see tokens and the syntax tree; save scripts. Output plays back in real time, with `-- delay` waits and `clr_scrn`. `?` and `input()` ask in the console: type the answer there and press Enter, as in a terminal |
+| **Code Playground** | Write and run **Python**, a **web page** (HTML + CSS + JS, with a live preview) or plain **JavaScript**, all in your browser. `input()` and `prompt()` ask in the console. Examples to start from; save your code to your account. See [Code Playground](#code-playground) |
 | **Data Explorer** | Upload a CSV for an automatic profile, histograms, a correlation heatmap and insights; train on your own data |
 | **Data Brain** | Load any CSV and ask questions in plain English ("average salary by department", "who earns the most?", "what drives revenue?"). Two neural networks work out what each column means and what you're asking; ordinary code computes the exact answer, with a chart, a table and the matching pandas code. See [Data Brain](#data-brain) |
 | **Text AI** | Naive Bayes sentiment with per-word evidence, per-sentence analysis and term frequencies |
@@ -164,6 +165,26 @@ Fence a Python example as ```` ```python run ```` and the Academy gives it a **�
 - Python runs in a Web Worker (`static/js/python-worker.js`), so a slow example never freezes the page. **Stop** ends the worker, and the next run starts Python again.
 - Only the worker file is allowed to load the CDN and WebAssembly (`WORKER_CSP` in `bdai/web/security.py`). Every page keeps the strict policy.
 - Mark only examples that run on their own. Excerpts of the Hub's code (methods using `self`, routes using `app`) stay plain ```` ```python ````. PyTorch, FastAPI and `hashlib.pbkdf2_hmac` are not available in Pyodide, so those examples stay plain too.
+
+## Code Playground
+
+Three tabs, each with an editor (syntax colours, auto-indent, auto-closing brackets, Tab to indent, Ctrl+Enter to run), examples and a console. Nothing runs on the server.
+
+| Tab | Where the code runs |
+|---|---|
+| 🐍 **Python** | Real Python 3 (Pyodide) in a Web Worker, the same as the Academy's examples. NumPy and pandas load when you import them. `input()` asks in the console and Python waits for your answer |
+| 🌐 **HTML + CSS + JS** | Three files, `index.html`, `style.css` and `script.js`. The preview updates as you type (turn **Live** off to update only on Run), and `console.log` from your page appears under it. Errors show the line in `script.js` |
+| ⚡ **JavaScript** | A Web Worker, so an endless loop can't freeze the page: **Stop** ends it. `console.log`, `console.table`, `console.time` and friends print to the console; top-level `await` works; `prompt()` and `input()` ask in the console |
+
+What you type is kept in this browser as a draft. **Save** stores it in your account (the `snippets` table, `/api/play/snippets`), so **My code** shows it on any device you log in on.
+
+How the code is kept away from your account:
+
+- **Web pages** run in `static/play-frame.html` inside an `<iframe sandbox>` without `allow-same-origin`. The page gets an *opaque origin*: it can't read the Hub's cookies, storage or pages, and its requests to the API carry no login. Its own policy lets it run inline scripts and load from anywhere. Because the Hub is cross-origin isolated (see [Running the Python examples](#running-the-python-examples)), images and scripts from other sites load only if they send a `Cross-Origin-Resource-Policy` or CORS header. Most CDNs (jsDelivr, unpkg, cdnjs) do.
+- **JavaScript** runs in `static/js/js-worker.js`, whose policy allows `eval` (that is how your code runs) but no network requests at all: a worker has the Hub's origin, so it could otherwise call the API as you.
+- **Python** runs in `static/js/python-worker.js`, which may only fetch from the Pyodide CDN.
+
+A web page with an endless loop can still freeze the tab, as in any browser playground; the JavaScript tab is the safe place for those.
 
 ## Data Brain
 
@@ -382,14 +403,15 @@ bdai-hub/
 ├── bdai/
 │   ├── web/               framework.py (routing, middleware), security.py, db.py,
 │   │                      wsgi.py, backup.py (GitHub backup)
-│   ├── api/               HTTP endpoints: auth, ml, dsl, data, brain, notes/tasks, system
+│   ├── api/               HTTP endpoints: auth, ml, dsl, data, brain, play, notes/tasks, system
 │   ├── ml/                linalg, linear, neighbors, naive_bayes, tree, neural,
 │   │                      unsupervised, preprocessing, metrics, model_selection, text
 │   ├── brain/             Data Brain: column + question models, answer engine,
 │   │                      training-data generators, train.py, models/brain.json.gz
 │   └── dsl/               lexer, parser, ast, interpreter, builtins, datatypes (sets,
 │                          matrices, methods), ml_builtins
-├── static/                index.html, css/, js/core/, js/apps/ (one module per app)
+├── static/                index.html, css/, js/core/, js/apps/ (one module per app),
+│                          js/python-worker.js, js/js-worker.js, play-frame.html
 ├── lessons/               the Academy (Markdown)
 ├── examples/              .bdai scripts
 └── tests/                 unittest suites (ML, DSL, HTTP end-to-end)
@@ -401,7 +423,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 257 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
+There are 260 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
 
 ## Security notes
 

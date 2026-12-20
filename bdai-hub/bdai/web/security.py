@@ -232,6 +232,19 @@ PYODIDE_CDN = "https://cdn.jsdelivr.net"
 WORKER_CSP = (f"default-src 'none'; script-src 'self' {PYODIDE_CDN} 'wasm-unsafe-eval'; "
               f"connect-src {PYODIDE_CDN}")
 
+# Code Playground.  JavaScript runs in its own worker, which needs eval but
+# may not fetch anything: it runs with the page's origin, so it must not be
+# able to call the API with your login.
+JS_WORKER_PATH = "/static/js/js-worker.js"
+JS_WORKER_CSP = "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'none'"
+# A web page you write runs in play-frame.html, inside an <iframe sandbox>
+# WITHOUT allow-same-origin: its origin is opaque, so it can't read the Hub's
+# cookies, storage or pages, and its requests to the API carry no login.
+# Inside that box it may run inline scripts and load from anywhere.
+PLAY_FRAME_PATH = "/static/play-frame.html"
+PLAY_FRAME_CSP = ("default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; "
+                  "frame-ancestors 'self'; base-uri 'none'")
+
 
 def security_headers_middleware(req: Request, nxt) -> Response:
     """Defence-in-depth headers every modern site should send."""
@@ -239,6 +252,11 @@ def security_headers_middleware(req: Request, nxt) -> Response:
     h = resp.headers
     if req.path == PYTHON_WORKER_PATH:
         h.setdefault("Content-Security-Policy", WORKER_CSP)
+    elif req.path == JS_WORKER_PATH:
+        h.setdefault("Content-Security-Policy", JS_WORKER_CSP)
+    elif req.path == PLAY_FRAME_PATH:
+        h.setdefault("Content-Security-Policy", PLAY_FRAME_CSP)
+        h.setdefault("X-Frame-Options", "SAMEORIGIN")         # only the Hub may frame it
     h.setdefault("X-Content-Type-Options", "nosniff")         # don't guess MIME types
     h.setdefault("X-Frame-Options", "DENY")                   # no clickjacking via iframes
     h.setdefault("Referrer-Policy", "same-origin")

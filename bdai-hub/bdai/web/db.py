@@ -112,6 +112,18 @@ MIGRATIONS = [
         PRIMARY KEY (user_id, slug)
     );
     """,
+    # 5: Code Playground -- saved Python, web (HTML + CSS + JS) and JavaScript code
+    """
+    CREATE TABLE snippets (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        lang        TEXT NOT NULL,
+        name        TEXT NOT NULL,
+        files       TEXT NOT NULL,
+        updated_at  REAL NOT NULL,
+        UNIQUE(user_id, lang, name)
+    );
+    """,
 ]
 
 
@@ -188,7 +200,7 @@ class Database:
                      (user_id, kind, detail[:300], time.time()))
 
     def table_counts(self) -> dict:
-        tables = ["users", "sessions", "notes", "tasks", "models", "scripts", "activity"]
+        tables = ["users", "sessions", "notes", "tasks", "models", "scripts", "snippets", "activity"]
         return {t: self.scalar(f"SELECT COUNT(*) FROM {t}") for t in tables}  # names are constants
 
     def close(self):

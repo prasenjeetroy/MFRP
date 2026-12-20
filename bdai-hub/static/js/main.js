@@ -23,6 +23,8 @@ export const APPS = [
     desc: "k-means, the elbow method, silhouette scores and PCA projections of high-dimensional data." },
   { id: "dsl", path: "/dsl", title: "DSL Studio", icon: "code", color: "#fbbf24", tag: "BDAI Script",
     desc: "Write data pipelines in our own programming language. Peek at its tokens and syntax tree." },
+  { id: "play", path: "/play", title: "Code Playground", icon: "terminal", color: "#a3e635", tag: "Python · web · JS",
+    desc: "Write and run Python, HTML + CSS + JS with a live preview, or plain JavaScript. input() asks in the console." },
   { id: "data", path: "/data", title: "Data Explorer", icon: "table", color: "#34d399", tag: "big data",
     desc: "Drop in any CSV: auto-profiling, histograms, correlation heatmap, then train a model on it." },
   { id: "brain", path: "/brain", title: "Data Brain", icon: "brain", color: "#2dd4bf", tag: "ask your data",

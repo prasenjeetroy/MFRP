@@ -235,3 +235,36 @@
 .word-chip .w { font-weight: 700; }
 .word-chip.pos .w { color: #5fe07a; } .word-chip.neg .w { color: #ff8a8a; }
 .sentence-row { display: grid; grid-template-columns: 96px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: var(--fs-sm); align-items: start; }
+
+/* ================================================================ CODE PLAYGROUND */
+.play-tabs { margin-bottom: 14px; }
+.play-panel[hidden] { display: none; }
+.play-editor { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.play-editor .editor { border-radius: 0 0 var(--radius) var(--radius); }
+.play-name { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-tabs { display: flex; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); background: rgba(5, 8, 22, 0.6); overflow-x: auto; }
+.file-tabs button { all: unset; cursor: pointer; padding: 6px 12px; font: 0.78rem var(--mono); color: var(--text-3); border-radius: 8px 8px 0 0; border: 1px solid transparent; border-bottom: 0; }
+.file-tabs button:hover { color: var(--text); }
+.file-tabs button.active { color: var(--text); background: #060a1a; border-color: var(--line); }
+.file-tabs button:focus-visible { outline: 2px solid var(--accent); }
+.play-output-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.play-output.web .play-output-head + .play-preview { border-bottom: 1px solid var(--line); }
+.play-preview { position: relative; flex: 1 1 60%; min-height: 300px; background: #fff; }
+.play-preview iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+.play-output.web .console-body { flex: 0 1 40%; min-height: 120px; max-height: 32vh; }
+.play-live { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.console-body.term { gap: 0; }
+.console-body.term .console-line { padding: 1px 0; }
+.console-body.term .console-line.err { margin: 6px 0; }
+.console-line.warn { color: #f5c26b; }
+.console-line.info { color: #93c5fd; }
+.console-line.faint { color: var(--text-3); }
+.console-line.stderr { color: #ff9a9a; }
+@media (max-width: 1200px) {
+  .play-panel .studio .side { order: 3; }         /* editor and output first, then My code and Examples */
+}
+@media (max-width: 700px) {
+  .play-panel .editor { min-height: 320px; }
+  .play-panel .console { min-height: 300px; }
+  .play-panel .editor-wrap { min-height: 0; }
+}
