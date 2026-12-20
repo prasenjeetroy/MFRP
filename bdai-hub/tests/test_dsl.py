@@ -464,6 +464,22 @@ class InputTests(unittest.TestCase):
         self.assertEqual(ask([""])["output"][0]["text"], "Age: ")     # an empty answer is still an answer
         self.assertIn("Expected a whole number", ask(["twelve"])["error"]["message"])
 
+    def test_error_condition_on_the_answer_explains_why(self):
+        # Error(...) is checked before the input is asked, so the name has no value yet.
+        err = error_of('name = ? "Name: " *{{if Error(len(name) < 2) print("Too short")}}*')
+        self.assertEqual(err["kind"], "NameError")
+        self.assertIn("checked before the expression runs", err["message"])
+
+    def test_asking_again_in_a_loop_checks_the_answer(self):
+        src = ('name = ? "Name: "\nwhile len(name) < 2 {\n  print("Too short")\n  name = ? "Name: "\n}\n'
+               'age = null\nwhile age == null {\n'
+               '  age = ? "Age: " input_type = int *{{if ValueError print("Enter an integer")}}*\n}\n'
+               'print(t"{name} {age}")')
+        r = run_with(src, "B\nBo\nx\n12")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Name: B", "Too short", "Name: Bo", "Age: x", "Enter an integer", "Age: 12", "Bo 12"])
+
     def test_asking_is_not_an_error_a_handler_can_catch(self):
         interp = Interpreter()
         interp.ask = True

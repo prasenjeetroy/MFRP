@@ -1007,7 +1007,17 @@ class Interpreter:
         for name, arg, handler in node.clauses:
             if arg is None:
                 continue
-            value = self.eval(arg, env)
+            try:
+                value = self.eval(arg, env)
+            except DSLRuntimeError as exc:
+                if exc.error_type != "NameError" or isinstance(exc, DSLLimitError):
+                    raise
+                # x = ? "..." *{{if Error(len(x) < 2) ...}}*: x has no value yet.
+                raise DSLRuntimeError(
+                    exc.message + " Error(...) conditions are checked before the expression "
+                    "runs, so they can't see the value it is about to give a variable. "
+                    "To check an answer, test it after asking, for example in a "
+                    "while loop that asks again", exc.line, exc.col, "NameError") from None
             if isinstance(value, bool):
                 if value:
                     return self.handle(handler, "Error(...) condition was true", env)
