@@ -464,11 +464,36 @@ class InputTests(unittest.TestCase):
         self.assertEqual(ask([""])["output"][0]["text"], "Age: ")     # an empty answer is still an answer
         self.assertIn("Expected a whole number", ask(["twelve"])["error"]["message"])
 
-    def test_error_condition_on_the_answer_explains_why(self):
-        # Error(...) is checked before the input is asked, so the name has no value yet.
-        err = error_of('name = ? "Name: " *{{if Error(len(name) < 2) print("Too short")}}*')
+    def test_error_condition_before_a_value_explains_why(self):
+        # Not a question: Error(...) is checked first, so `total` has no value yet.
+        err = error_of('total = 10 / 4 *{{if Error(total > 3) print("Too big")}}*')
         self.assertEqual(err["kind"], "NameError")
         self.assertIn("checked before the expression runs", err["message"])
+
+    def test_checks_on_a_question_look_at_the_answer_and_ask_again(self):
+        src = ('name = ? "Name: " *{{if Error(len(name) < 2) print("Too short")}}*\n'
+               'age = ? "Age: " input_type = int *{{if ValueError print("Enter an integer")\n'
+               '                                   if Error(age < 1) print(t"No: {err}")}}*\n'
+               'print(t"{name} {age}")')
+        r = run_with(src, "B\nBo\nx\n0\n12")
+        self.assertTrue(r["ok"], r["error"])
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Name: B", "Too short", "Name: Bo", "Age: x", "Enter an integer",
+                          "Age: 0", "No: Error(...) condition was true", "Age: 12", "Bo 12"])
+        # input(), let, const and Error(value) work the same way
+        r = run_with('let a = input("A: ") *{{if Error("") print("empty")}}*\n'
+                     'const b = ? "B: " *{{if Error(b == a) print("same")}}*\nprint(a, b)', "\nx\nx\ny")
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["A: ", "empty", "A: x", "B: x", "same", "B: y", "x y"])
+        # out of answers is an error, not an endless loop
+        r = run_with('n = ? "N: " *{{if Error print("again")}}*', "")
+        self.assertIn("no answer is left", r["error"]["message"])
+        # DSL Studio: a rejected answer asks again in the console
+        interp = Interpreter()
+        interp.ask = True
+        r = interp.run('n = ? "N: " *{{if Error(len(n) < 2) print("Too short")}}*', ["B"])
+        self.assertEqual((r["input"], [o["text"] for o in r["output"]]),
+                         ({"prompt": "N: "}, ["N: B", "Too short"]))
 
     def test_asking_again_in_a_loop_checks_the_answer(self):
         src = ('name = ? "Name: "\nwhile len(name) < 2 {\n  print("Too short")\n  name = ? "Name: "\n}\n'

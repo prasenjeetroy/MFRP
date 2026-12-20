@@ -30,7 +30,9 @@ Key ideas you'll meet here:
     names (DSLRuntimeError.error_type).  Limit errors can't be caught.
     `Error(x)` is a check of your own: true/false is a condition tested
     first; any other value is compared with the result (for print(...),
-    with the text it is about to print).
+    with the text it is about to print).  On a question (`x = ? "..."`),
+    the checks look at the answer instead and ask again until it passes:
+    see ask_until_valid().
   * ASSIGNMENT DECLARES: `x = 5` changes x if it exists, and otherwise makes
     a new variable, like Python.  A new variable made inside an if/while/for
     block belongs to the function (or script) around it, so it is still
@@ -441,7 +443,7 @@ class Interpreter:
             if env is not self.globals:
                 self.error(node, f"'{node.name}' is already declared in this scope; "
                                  f"use '{node.name} = ...' to change it")
-        env.define(node.name, self.eval(node.value, env))
+        env.define(node.name, self.eval_value(node.value, env, node.name))
 
     def exec_Const(self, node, env):
         if node.name in env.consts:
@@ -449,7 +451,7 @@ class Interpreter:
         if node.name in env.vars and env is not self.globals \
                 and not isinstance(env.vars[node.name], Builtin):
             self.error(node, f"'{node.name}' is already declared in this scope")
-        env.define(node.name, self.eval(node.value, env))
+        env.define(node.name, self.eval_value(node.value, env, node.name))
         env.consts.add(node.name)
 
     def exec_MatrixDecl(self, node, env):
@@ -952,8 +954,11 @@ class Interpreter:
         self.error(node, f"A {type_name(obj)} has no field '{node.name}'")
 
     def eval_Assign(self, node, env):
-        value = self.eval(node.value, env)
         target = node.target
+        if node.op == "=" and isinstance(target, A.Name):
+            value = self.eval_value(node.value, env, target.id)
+        else:
+            value = self.eval(node.value, env)
         if node.op != "=":                       # x += 1  ->  x = x + 1
             current = self.eval(target, env)
             value = self.binary_op(node, node.op[0], current, value)
@@ -1000,6 +1005,50 @@ class Interpreter:
     def eval_Conditional(self, node, env):
         return self.eval(node.then if truthy(self.eval(node.cond, env)) else node.other, env)
 
+    def eval_value(self, node, env, name):
+        """The value for `name = node` (or let / const): a question with checks
+        keeps asking until the answer passes them."""
+        if isinstance(node, A.Guard) and is_question(node.expr):
+            return self.ask_until_valid(node, env, name)
+        return self.eval(node, env)
+
+    def ask_until_valid(self, node, env, name):
+        """name = ? "..." *{{if Error(len(name) < 2) print("Too short")}}*
+
+        On a question, the checks look at the ANSWER: each Error(...) runs
+        after it is typed, with `name` holding it.  A check that fires (a
+        true condition, an answer equal to Error(value), or an error such as
+        ValueError from input_type = int) runs its handler, which usually
+        prints what was wrong, and the question is asked again.
+        """
+        while True:
+            self.tick(node)
+            caught = None
+            try:
+                answer = self.eval(node.expr, env)
+            except DSLLimitError:
+                raise
+            except DSLRuntimeError as exc:
+                handler = next((h for kind, arg, h in node.clauses
+                                if arg is None and kind in ("Error", exc.error_type)), None)
+                if handler is None or exc.error_type == "EOFError":
+                    raise                           # out of answers: asking again can't help
+                caught = (handler, exc.message)
+            if caught is None:
+                scope = Environment(env, block=True)
+                scope.define(name, answer)          # the checks see the answer under its name
+                for kind, arg, handler in node.clauses:
+                    if arg is None:
+                        continue
+                    check = self.eval(arg, scope)
+                    if check is True or (not isinstance(check, bool) and same_value(answer, check)):
+                        caught = (handler, "Error(...) condition was true" if check is True
+                                  else f"The answer was {to_str(check, True)}")
+                        break
+            if caught is None:
+                return answer
+            self.handle(*caught, env)               # say what was wrong, then ask again
+
     def eval_Guard(self, node, env):
         # Error(x) checks are worked out first.  true/false is a condition:
         # if it is true the expression doesn't run at all.
@@ -1016,8 +1065,9 @@ class Interpreter:
                 raise DSLRuntimeError(
                     exc.message + " Error(...) conditions are checked before the expression "
                     "runs, so they can't see the value it is about to give a variable. "
-                    "To check an answer, test it after asking, for example in a "
-                    "while loop that asks again", exc.line, exc.col, "NameError") from None
+                    "(On a question they can: name = ? \"Name: \" *{{if Error(len(name) < 2) "
+                    "print(\"Too short\")}}* checks the answer and asks again)",
+                    exc.line, exc.col, "NameError") from None
             if isinstance(value, bool):
                 if value:
                     return self.handle(handler, "Error(...) condition was true", env)
@@ -1137,6 +1187,12 @@ def importer_for(scripts: dict[str, str]):
         saved = name if name in scripts else by_key.get(import_key(name))
         return None if saved is None else (saved, scripts[saved])
     return importer
+
+
+def is_question(node) -> bool:
+    """`? "prompt"` or input("prompt")."""
+    return isinstance(node, A.Input) or (isinstance(node, A.Call) and isinstance(node.callee, A.Name)
+                                         and node.callee.id == "input" and len(node.args) <= 1)
 
 
 def same_value(a, b) -> bool:

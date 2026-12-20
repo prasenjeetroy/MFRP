@@ -336,6 +336,7 @@ print(t"{a}, {b}") *{{if Error("Hello, , Hi") print("Double commas")}}*
 | `*{{if Error handler}}*` | `Error` catches any error |
 | `*{{if Error(condition) handler}}*` | If the condition is true, the handler runs **instead of** the expression, e.g. `a ** b *{{if Error(a == 0 and b < 0) print("Invalid operation")}}*` |
 | `*{{if Error(value) handler}}*` | If the expression gives that value, or a `print(...)` in it would show exactly that text, the handler runs instead (and nothing is printed) |
+| `name = ? "Name: " *{{if Error(len(name) < 2) print("Too short")}}*` | **On a question, the checks look at the answer.** After you type it, each `Error(...)` runs with the variable holding your answer; if one fires (or the answer gives an error you named, such as `ValueError` for `input_type = int`), its handler runs and the question is asked again, until the answer passes. Works with `?` and `input()`, after `=`, `let` and `const` |
 | `err` | Inside a handler: the error's message, e.g. `print(t"Oops: {err}")` |
 
 **Error types:** `ZeroDivisionError` (`/` or `%` by zero, `0 ** -1`), `IndexError` (index out of range), `KeyError` (missing dict key), `NameError` (unknown variable), `AttributeError` (unknown method or field), `ValueError` (e.g. `int("abc")`, `(-8) ** 0.5`), `TypeError` (e.g. `"a" - 1`), `EOFError` (no answer left for `?`), `AssertionError`, `ImportError` (no saved script by that name), and `Error` for all of them. An error that isn't caught shows its type, e.g. `ZeroDivisionError: line 3, col 12: Division by zero`. The sandbox's limits (too many steps, too deep, too much output) can't be caught. `None`, `True` and `False` work as `null`, `true` and `false`.
@@ -397,7 +398,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 253 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
+There are 254 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling and import) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
 
 ## Security notes
 

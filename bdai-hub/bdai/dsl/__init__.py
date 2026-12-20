@@ -60,8 +60,10 @@ print(t"Age {age}") *{{if Error(age < 0) print("An age can't be negative")}}*
 
 PYTHON_STYLE = '''# Variables, t-strings, input, lists, sets, dicts and matrices.
 # ? asks in the console: type your answer there and press Enter.
+# Checks on a question look at the answer, and ask again until it passes.
 const SCHOOL = "BDAI Academy"           # const: can never be changed
-age = ? "Your age: " input_type = int
+age = ? "Your age: " input_type = int *{{if ValueError print("Enter a whole number")
+                                        if Error(age < 1) print("An age is 1 or more")}}*
 name = ? "Your name: "
 print(t"{name} is {age}, and {age + 1} next year at {SCHOOL}.")
 

@@ -534,6 +534,8 @@ const LIMIT = 3     # can't be changed
 let y = 1           # only in this { block }
 print(t"x is {x}, half {x / 2:.1f}")
 age = ? "Age: " input_type = int
+n = ? "Name: " *{{if Error(len(n) < 2) print("Too short")}}*
+                    # a check on a question asks again
 define add(a, b) {      # function
   return a + b
 }
