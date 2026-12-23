@@ -20,6 +20,7 @@
 
 import { api } from "../core/api.js";
 import { h, mount as fill, toast, confirmDialog, modal, field, fmt, debounce } from "../core/dom.js";
+import { htmlFrame } from "../core/htmlframe.js";
 import { icon } from "../core/icons.js";
 import { codeEditor } from "../core/editor.js";
 
@@ -93,6 +94,28 @@ print()
 print(df.groupby("group")["score"].agg(["count", "mean", "max"]).round(1))
 print()
 print("Correlation of hours and score:", round(df["hours"].corr(df["score"]), 3))
+` } },
+    { title: "Graphs & web pages", files: { "main.py": `# matplotlib draws graphs: plt.show() puts the picture in the console.
+# The first run downloads matplotlib (a few MB), then it is cached.
+import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.linspace(0, 2 * np.pi, 200)
+plt.plot(x, np.sin(x), label="sin")
+plt.plot(x, np.cos(x), label="cos")
+plt.title("Waves")
+plt.legend()
+plt.show()
+
+# display(HTML(...)) shows a web page, and its JavaScript runs.
+# (No import needed here; in a notebook: from IPython.display import HTML, display)
+display(HTML("""
+<button onclick="this.textContent = 'Clicked ' + (++window.n || (window.n = 1)) + ' times'">Click me</button>
+"""))
+
+# A pandas table shows as a table too.
+import pandas as pd
+display(pd.DataFrame({"x": [1, 2, 3], "x squared": [1, 4, 9]}))
 ` } },
   ],
   web: [
@@ -314,6 +337,7 @@ function makeConsole(emptyText) {
     clear() { fill(body); },
     empty() { fill(body, h("div", { class: "faint small" }, emptyText)); },
     line(text, cls = "") { body.append(h("div", { class: `console-line ${cls}` }, text)); scroll(); },
+    show(node) { body.append(node); scroll(); },   // a picture or a web page
     ask(prompt, onAnswer) {
       const input = h("input", { class: "console-input", type: "text", spellcheck: false, autocomplete: "off",
         autocapitalize: "off", autocorrect: "off", enterkeyhint: "send", "data-gramm": "false",
@@ -355,6 +379,8 @@ function pythonRunner(con, setRunning) {
       if (data.type === "status") con.status(h("span", {}, data.text));
       else if (data.type === "out") con.line(data.text);
       else if (data.type === "err") con.line(data.text, "stderr");
+      else if (data.type === "image") con.show(h("img", { class: "py-figure", alt: "A matplotlib figure", src: `data:image/png;base64,${data.data}` }));
+      else if (data.type === "html") con.show(htmlFrame(data.html, { height: data.height }));
       else if (data.type === "input") {
         con.status(h("span", { class: "asking" }, "⌨ input() is waiting: type your answer in the console and press Enter"));
         con.ask(data.prompt, (answer) => { con.status(h("span", {}, "Running…")); channel.send(answer); });

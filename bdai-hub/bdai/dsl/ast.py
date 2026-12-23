@@ -37,6 +37,13 @@ class Number(Node):
 
 
 @dataclass
+class UnitNumber(Node):
+    """4i (complex), 4j (hyperbolic), 4@e (dual; 4ε works too)."""
+    value: float
+    unit: str
+
+
+@dataclass
 class String(Node):
     value: str
 

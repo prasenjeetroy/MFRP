@@ -15,7 +15,8 @@
 
   The playground posts {type: "render", html, css, js}; this script replaces
   the document with your page plus a small prelude that forwards console
-  output and errors back as {type: "console", level, text}.
+  output and errors back as {type: "console", level, text}, and its height
+  as {type: "size", height} (html() output frames fit to it, htmlframe.js).
 -->
 <script>
 (() => {
@@ -47,6 +48,13 @@
     addEventListener("error", (e) => send("error", "Uncaught " + (e.error ? e.error.name + ": " + e.error.message : e.message)
       + (e.lineno && e.filename && e.filename.includes("script.js") ? " (script.js line " + e.lineno + ")" : "")));
     addEventListener("unhandledrejection", (e) => send("error", "Uncaught (in promise) " + show(e.reason, 1)));
+    // Tell the page around us how tall we are, so an output frame can fit (htmlframe.js).
+    // <html>'s own height includes margins that collapse through <body>
+    // (scrollHeight would never shrink below the frame's current height).
+    const size = () => parent.postMessage({ type: "size",
+      height: document.documentElement.getBoundingClientRect().height + 2 }, "*");
+    addEventListener("DOMContentLoaded", () => { size(); new ResizeObserver(size).observe(document.documentElement); });
+    addEventListener("load", size);
   })();`;
 
   // Put your CSS and the prelude in <head>, your page in <body>, and your

@@ -48,6 +48,7 @@ from typing import Any, Callable
 from . import ast as A
 from .datatypes import DSLSet, Matrix, bound_method, items_of, matrix_op, method_names, set_op
 from .errors import DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError, suggest
+from . import numbers as N
 from .lexer import NUMBER_NAMES
 from .parser import parse
 
@@ -314,6 +315,8 @@ def to_str(value, nested: bool = False) -> str:
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return format_number(value)
+    if isinstance(value, complex):
+        return N.complex_text(value)
     if isinstance(value, str):
         if not nested:
             return value
@@ -358,6 +361,8 @@ def truthy(value) -> bool:
         return len(value) > 0
     if isinstance(value, (DSLSet, Matrix)):
         return value.dsl_len() > 0
+    if N.is_special(value):
+        return bool(value)
     return True
 
 
@@ -827,6 +832,9 @@ class Interpreter:
     def eval_Number(self, node, env):
         return node.value
 
+    def eval_UnitNumber(self, node, env):
+        return N.make(node.unit, node.value)
+
     def eval_String(self, node, env):
         return node.value
 
@@ -926,6 +934,8 @@ class Interpreter:
         value = self.eval(node.operand, env)
         if node.op == "not":
             return not truthy(value)
+        if N.is_special(value):
+            return -value
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             self.error(node, f"Cannot negate a {type_name(value)}")
         return -value
@@ -945,6 +955,13 @@ class Interpreter:
         num = (int, float)
         is_num = (isinstance(a, num) and not isinstance(a, bool)
                   and isinstance(b, num) and not isinstance(b, bool))
+        if N.is_special(a) or N.is_special(b):        # complex, hyperbolic, dual
+            try:
+                result = N.number_op(op, a, b)
+            except DSLRuntimeError as exc:
+                self.error(node, exc.message, exc.error_type)
+            if result is not None:
+                return result
         if isinstance(a, DSLSet) or isinstance(b, DSLSet):
             result = set_op(op, a, b)
             if result is not None:
@@ -1078,6 +1095,8 @@ class Interpreter:
             self.error(node, f"Dict has no key '{node.name}'." + suggest(node.name, obj.keys()))
         if isinstance(obj, (list, str)) and node.name == "length":
             return len(obj)
+        if isinstance(obj, complex) and node.name in ("real", "imag", "re", "im"):
+            return N._clean(obj.real if node.name in ("real", "re") else obj.imag)
         method = bound_method(obj, node.name)
         if method is not None:
             return method

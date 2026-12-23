@@ -1310,3 +1310,131 @@ class GroupedComparisonTests(unittest.TestCase):
                'print(Negative(-1, 5), Negative(0, 5), BothNegative(-1, 5), BothNegative(-1, -5))')
         self.assertEqual(output(src), ["Neither a nor b can be negative", "Both negative",
                                        "true false false true"])
+
+
+class NumberSystemTests(unittest.TestCase):
+    """4i complex (i² = -1), 4j hyperbolic (j² = +1), 4@e dual (@e² = 0)."""
+
+    def test_complex_numbers(self):
+        self.assertEqual(output('z = 3 + 4i\nprint(z, z * z, abs(z), conj(z), z.real, z.imag, type(z))'),
+                         ["3 + 4i -7 + 24i 5 3 - 4i 3 4 complex"])
+        self.assertEqual(output('print(1i * 1i, -(1 + 2i), 1 / 1i, complex(1, -2), re(2 + 5i), im(2 + 5i))'),
+                         ["-1 + 0i -1 - 2i -1i 1 - 2i 2 5"])
+        self.assertEqual(output('print(round(exp(1i * pi), 10), round(arg(1i), 4), round(1.23456 + 2.34567i, 2))'),
+                         ["-1 + 0i 1.5708 1.23 + 2.35i"])
+
+    def test_sqrt_of_a_negative_is_complex(self):
+        self.assertEqual(output('print(sqrt(-4), sqrt(-4) * sqrt(9), sqrt(-4 * 9), sqrt(-1) * sqrt(-1), sqrt(-1 * -1))'),
+                         ["2i 6i 6i -1 + 0i 1"])
+
+    def test_the_sqrt_rule_example_uses_and(self):
+        # sqrt(a * b) = sqrt(a) * sqrt(b) fails only when BOTH are negative.
+        src = ('err_name BothNegative(a, b) { *{{if Error((a and b) < 0) print("both negative")}}* }\n'
+               'for a, b in [[4, 9], [-4, 9], [-1, -1]] {\n'
+               '  print(a, b, BothNegative(a, b), sqrt(a * b) == sqrt(a) * sqrt(b))\n}')
+        self.assertEqual(output(src), ["4 9 false true", "-4 9 false true", "both negative", "-1 -1 true false"])
+
+    def test_hyperbolic_numbers(self):
+        self.assertEqual(output('h = 3 + 4j\nprint(h, h * h, 1j * 1j, abs(5 + 3j), type(h), conj(h), hyperbolic(1, 2))'),
+                         ["3 + 4j 25 + 24j 1 + 0j 4 hyperbolic 3 - 4j 1 + 2j"])
+        err = error_of('print(1 / (2 + 2j))')
+        self.assertEqual(err["kind"], "ZeroDivisionError")
+        self.assertIn("zero divisor", err["message"])
+
+    def test_dual_numbers_are_written_with_at_e(self):
+        self.assertEqual(output('d = 3 + 1@e\nprint(d, d * d, d ** 3, 1@e * 1@e, type(d), dual(1, 2), 4ε)'),
+                         ["3 + 1@e 9 + 6@e 27 + 27@e 0 + 0@e dual 1 + 2@e 4@e"])
+        self.assertEqual(output('print(derivative((x) ==> x ** 2, 3), derivative((x) ==> sin(x), 0), '
+                                'derivative((x) ==> 3 * x ** 3 + 2 * x, 2), derivative((x) ==> 7, 1))'),
+                         ["6 1 38 0"])
+        self.assertEqual(error_of('print(1 / (0 + 0@e))')["kind"], "ZeroDivisionError")
+
+    def test_units_only_follow_a_number(self):
+        # i, j and e are still ordinary names, and `@` with spaces is still the matrix product.
+        self.assertEqual(output('i = 2\nj = 3\nfor k in range(2) { print(i * j + k) }'), ["6", "7"])
+        self.assertEqual(output('e = [1, 2]\nm = matrix([[1, 0], [0, 2]])\nprint(m @ e, m@e)'), ["[1, 4] [1, 4]"])
+        self.assertEqual(error_of('print(4ix)')["kind"], "SyntaxError")
+
+    def test_kinds_and_order(self):
+        self.assertEqual(output('print(1i == 1j, 2 + 0i == 2 + 0j, 2 + 0i == 2, 1i == "x", 2 * 1i == 2i)'),
+                         ["false true true false true"])
+        for src, kind in (('print(1i < 2i)', "TypeError"), ('print(1i + 1j)', "TypeError"),
+                          ('print(floor(1i))', "TypeError"), ('print(arg(1j))', "TypeError")):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(src)["kind"], kind)
+
+    def test_html_output(self):
+        r = run('html("<b>hi</b>")\nhtml("<i>x</i>", 300)\nprint("after")')
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["output"][:2], [{"type": "html", "html": "<b>hi</b>"},
+                                           {"type": "html", "html": "<i>x</i>", "height": 300}])
+        self.assertEqual(error_of('html("x", 10)')["kind"], "ValueError")
+
+
+class PythonDisplayTests(unittest.TestCase):
+    """The Python worker's display() and matplotlib backend, run in CPython
+    with js.bdaiShow faked (python-worker.js holds them as strings)."""
+
+    def setUp(self):
+        import re, sys, tempfile, types
+        from pathlib import Path
+        src = Path("static/js/python-worker.js").read_text()
+        block = lambda name: re.search(r"const %s = `(.*?)`;" % name, src, re.S).group(1)
+        self.dir = tempfile.TemporaryDirectory()
+        Path(self.dir.name, "bdai_display.py").write_text(block("DISPLAY_PY"))
+        Path(self.dir.name, "bdai_mpl_backend.py").write_text(block("BACKEND_PY"))
+        self.sent = []
+        js = types.ModuleType("js")
+        js.bdaiShow = lambda kind, payload, height: self.sent.append((kind, payload, height))
+        self.saved = {k: sys.modules.get(k) for k in ("js", "bdai_display", "IPython", "IPython.display")}
+        self.saved_meta, self.saved_path = list(sys.meta_path), list(sys.path)
+        self.saved_env = os.environ.get("MPLBACKEND")
+        for k in ("bdai_display", "IPython", "IPython.display"):
+            sys.modules.pop(k, None)
+        sys.modules["js"] = js
+        exec(block("SETUP_PY").replace("/home/pyodide/.bdai", self.dir.name), {})
+        import builtins
+        self.display, self.HTML = builtins.display, builtins.HTML
+
+    def tearDown(self):
+        import builtins, sys
+        sys.meta_path[:], sys.path[:] = self.saved_meta, self.saved_path
+        for k, v in self.saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+        del builtins.display, builtins.HTML
+        if self.saved_env is None:
+            os.environ.pop("MPLBACKEND", None)
+        else:
+            os.environ["MPLBACKEND"] = self.saved_env
+        self.dir.cleanup()
+
+    def test_display_html(self):
+        from IPython.display import HTML, display
+        display(HTML("<b>hi</b>"), 42)
+        self.display(self.HTML("<i>x</i>"))
+        self.assertEqual(self.sent, [("html", "<b>hi</b>", 0), ("html", "<i>x</i>", 0)])
+
+    def test_matplotlib_figures_are_sent_as_png(self):
+        try:
+            import matplotlib
+        except ImportError:
+            self.skipTest("matplotlib is not installed")
+        import base64, subprocess, sys
+        # A fresh process, so this backend is the one matplotlib picks.
+        code = ("import os, sys, types\n"
+                f"sys.path.insert(0, {self.dir.name!r})\n"
+                "js = types.ModuleType('js'); js.bdaiShow = lambda k, p, h: print(k, p[:11])\n"
+                "sys.modules['js'] = js\n"
+                "os.environ['MPLBACKEND'] = 'module://bdai_mpl_backend'\n"
+                "import matplotlib.pyplot as plt, bdai_display\n"
+                "plt.plot([1, 2], [3, 4]); plt.show()\n"
+                "plt.figure(); plt.bar(['a'], [1])\n"
+                "bdai_display.flush_figures()\n"
+                "import matplotlib; print(matplotlib.get_backend())\n")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()[:11]     # every PNG starts so
+        self.assertEqual(out.stdout.split("\n"), [f"image {png}", f"image {png}", "module://bdai_mpl_backend", ""])

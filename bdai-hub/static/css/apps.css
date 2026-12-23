@@ -268,3 +268,8 @@
   .play-panel .console { min-height: 300px; }
   .play-panel .editor-wrap { min-height: 0; }
 }
+
+/* A web page a program made (html() in BDAI Script, display(HTML(...)) in Python),
+   and a matplotlib picture: see core/htmlframe.js and python-worker.js. */
+.html-frame { display: block; width: 100%; margin: 6px 0; border: 1px solid var(--border, rgba(255,255,255,0.12)); border-radius: 8px; background: #fff; }
+.py-figure { display: block; align-self: flex-start; width: auto; max-width: 100%; height: auto; margin: 6px 0; border-radius: 8px; background: #fff; }

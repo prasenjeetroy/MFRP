@@ -94,6 +94,52 @@ print("grid @ grid.T =")
 print(grid @ grid.T)
 '''
 
+NUMBERS = """\
+# Three number systems, each a + b·unit with a different unit:
+#   4i  complex      i * i = -1
+#   4j  hyperbolic   j * j = +1
+#   4@e dual         @e * @e = 0   (@e is epsilon)
+z = 3 + 4i
+print(t"z = {z}, z * z = {z * z}, |z| = {abs(z)}, conj = {conj(z)}")
+print(t"i * i = {1i * 1i}, j * j = {1j * 1j}, @e * @e = {1@e * 1@e}")
+print(t"e^(i pi) = {round(exp(1i * pi), 10)}")       # Euler: -1
+
+# sqrt(a * b) = sqrt(a) * sqrt(b) holds unless BOTH a and b are negative.
+# (a and b) < 0 means both are below 0.
+err_name BothNegative(a, b) {
+  *{{if Error((a and b) < 0) print(t"sqrt({a} * {b}) != sqrt({a}) * sqrt({b}): both are negative")}}*
+}
+define sqrt_rule(a, b) {
+  left = sqrt(a * b)
+  right = sqrt(a) * sqrt(b)
+  if not BothNegative(a, b) {
+    print(t"sqrt({a} * {b}) = {left} = sqrt({a}) * sqrt({b}) = {right}")
+  } else {
+    print(t"  ...left side {left}, right side {right}")
+  }
+}
+sqrt_rule(4, 9)
+sqrt_rule(-4, 9)
+sqrt_rule(-1, -1)
+
+# Dual numbers carry a derivative: f(x + 1@e) = f(x) + f'(x)@e
+f = (x) ==> 3 * x ** 2 + 2 * x
+print(t"f(2 + 1@e) = {f(2 + 1@e)}, so f'(2) = {derivative(f, 2)}")
+"""
+
+WEB_PAGE = """\
+# html() shows a page you write, in the output. Its JavaScript runs, so it can
+# be interactive. It runs in a locked-down frame: it can't see your account.
+votes = {Cats: 3, Dogs: 5}
+rows = ""
+for name, count in votes.items() {
+  rows += t"<li><button onclick='vote(this)'>{name}</button> <b>{count}</b></li>"
+}
+script = "<script>function vote(b) { const n = b.nextElementSibling; n.textContent = +n.textContent + 1 }</script>"
+html("<h3 style='font-family: sans-serif'>Vote!</h3><ul>" + rows + "</ul>" + script)
+print("Click the buttons above")
+"""
+
 EXAMPLES = {
     "hello": {
         "title": "1. Hello, BDAI",
@@ -320,5 +366,13 @@ print([[1, 5], [2, 8]] |> map(spread))
         "title": "13. Functions & errors",
         "stdin": "10\n0",
         "source": FUNCTIONS,
+    },
+    "numbers": {
+        "title": "14. Complex, hyperbolic & dual numbers",
+        "source": NUMBERS,
+    },
+    "webpage": {
+        "title": "15. An interactive web page",
+        "source": WEB_PAGE,
     },
 }

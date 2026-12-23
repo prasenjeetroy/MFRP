@@ -23,6 +23,7 @@ from .datatypes import DSLSet, Matrix, items_of, method_docs
 from .errors import ERROR_TYPES, DSLRuntimeError, RaisedError
 from .interpreter import (Builtin, Function, NumberText, convert_input, format_number, to_str,
                           truthy, type_name)
+from . import numbers as N
 from .lexer import NUMBER_NAMES
 
 _REGISTRY: list[tuple] = []
@@ -134,6 +135,21 @@ def b_err(interp, args, node):
             raise DSLRuntimeError(f"err()'s second value is an error type: {', '.join(ERROR_TYPES)}; "
                                   f"not {to_str(kind, True)}", error_type="ValueError")
     raise RaisedError(to_str(args[0]), node.line, node.col, kind)
+
+
+@builtin("html", 1, 2, "io")
+def b_html(interp, args, node):
+    """html(page, height?) -- show a web page you write, in the output: html("<button onclick='this.textContent++'>0</button>"). Its scripts run, so it can be interactive, in a locked-down frame (no access to your account). height is in pixels (default: fits the page, up to 600)."""
+    page = to_str(args[0])
+    if len(page) > 200_000:
+        raise DSLRuntimeError("html() pages are limited to 200,000 characters")
+    item = {"type": "html", "html": page}
+    if len(args) > 1:
+        height = _int(args[1], "height")
+        if not 40 <= height <= 2000:
+            raise DSLRuntimeError("html()'s height is between 40 and 2000 pixels", error_type="ValueError")
+        item["height"] = height
+    interp.emit(item)
 
 
 @builtin("clr_scrn", 0, 0, "io")
@@ -254,27 +270,115 @@ def b_bool(interp, args, node):
 
 def _math1(name, fn, doc):
     def impl(interp, args, node):
+        x = args[0]
+        if N.is_special(x):                       # complex, hyperbolic or dual
+            if name == "abs":
+                return N.size(x)
+            if name in N.FUNCTIONS:
+                return N.apply(name, x)
+            raise DSLRuntimeError(f"{name}() works on real numbers, not {N.kind_of(x)} ones",
+                                  error_type="TypeError")
         try:
-            return fn(_num(args[0]))
+            return fn(_num(x))
         except (ValueError, OverflowError):
-            raise DSLRuntimeError(f"{name}() is undefined for {format_number(args[0])}") from None
+            if name in ("sqrt", "log", "log10") and isinstance(x, (int, float)) and x < 0:
+                return N.apply(name, complex(x))  # sqrt(-4) is 2i: a complex number
+            raise DSLRuntimeError(f"{name}() is undefined for {format_number(x)}") from None
     impl.__doc__ = doc
     builtin(name, 1, 1, "math")(impl)
 
 
-_math1("sqrt", math.sqrt, "sqrt(x) -- square root.")
-_math1("exp", math.exp, "exp(x) -- e to the power x.")
-_math1("log", math.log, "log(x) -- natural logarithm.")
+_math1("sqrt", math.sqrt, "sqrt(x) -- square root. sqrt(-4) is 2i, a complex number; it also works on complex, hyperbolic and dual numbers.")
+_math1("exp", math.exp, "exp(x) -- e to the power x. Works on complex, hyperbolic and dual numbers too.")
+_math1("log", math.log, "log(x) -- natural logarithm. log(-1) is a complex number (pi times i).")
 _math1("log10", math.log10, "log10(x) -- base-10 logarithm.")
-_math1("sin", math.sin, "sin(x) -- sine (radians).")
+_math1("sin", math.sin, "sin(x) -- sine (radians). Works on complex, hyperbolic and dual numbers too.")
 _math1("cos", math.cos, "cos(x) -- cosine (radians).")
 _math1("tan", math.tan, "tan(x) -- tangent (radians).")
 _math1("floor", math.floor, "floor(x) -- round down.")
 _math1("ceil", math.ceil, "ceil(x) -- round up.")
-_math1("abs", abs, "abs(x) -- distance from zero.")
+_math1("abs", abs, "abs(x) -- distance from zero. For 3 + 4i it is 5 (the length); for a + bj, sqrt(|a² - b²|); for a + b@e, |a|.")
 _math1("sigmoid", lambda z: 1 / (1 + math.exp(-z)) if z > -700 else 0.0,
        "sigmoid(x) -- squash into (0, 1); the classic neuron activation.")
 _math1("tanh", math.tanh, "tanh(x) -- squash into (-1, 1).")
+
+
+# -- complex, hyperbolic and dual numbers (see numbers.py) -------------------
+
+def _parts(args, what):
+    re = _num(args[0], f"{what}'s first value") if args else 0
+    im = _num(args[1], f"{what}'s second value") if len(args) > 1 else 0
+    return re, im
+
+
+@builtin("complex", 0, 2, "numbers")
+def b_complex(interp, args, node):
+    """complex(re, im) -- the complex number re + im·i, the same as re + im i: complex(3, 4) is 3 + 4i. i² = -1."""
+    return complex(*_parts(args, "complex()"))
+
+
+@builtin("hyperbolic", 0, 2, "numbers")
+def b_hyperbolic(interp, args, node):
+    """hyperbolic(a, b) -- the hyperbolic (split-complex) number a + bj, the same as a + b j: j² = +1, so (1j) * (1j) is 1."""
+    return N.Hyperbolic(*_parts(args, "hyperbolic()"))
+
+
+@builtin("dual", 0, 2, "numbers")
+def b_dual(interp, args, node):
+    """dual(a, b) -- the dual number a + b@e, where @e is ε and ε² = 0. f(x + 1@e) gives f(x) + f'(x)@e: the derivative comes for free."""
+    return N.Dual(*_parts(args, "dual()"))
+
+
+def _special(x, name):
+    if N.is_special(x):
+        return x
+    return complex(_num(x, f"{name}()'s value"))
+
+
+@builtin("re", 1, 1, "numbers")
+def b_re(interp, args, node):
+    """re(z) -- the real part: re(3 + 4i) is 3. Also z.real."""
+    z = args[0]
+    return N._clean(z.real if isinstance(z, complex) else z.re if N.is_special(z) else _num(z))
+
+
+@builtin("im", 1, 1, "numbers")
+def b_im(interp, args, node):
+    """im(z) -- the part with the unit: im(3 + 4i) is 4, im(3 + 4j) is 4, im(3 + 4@e) is 4. Also z.imag."""
+    z = args[0]
+    return N._clean(z.imag if isinstance(z, complex) else z.im if N.is_special(z) else 0 * _num(z))
+
+
+@builtin("conj", 1, 1, "numbers")
+def b_conj(interp, args, node):
+    """conj(z) -- the conjugate, with the unit part's sign flipped: conj(3 + 4i) is 3 - 4i."""
+    z = args[0]
+    if isinstance(z, complex):
+        return z.conjugate()
+    return z.conj() if N.is_special(z) else _num(z)
+
+
+@builtin("arg", 1, 1, "numbers")
+def b_arg(interp, args, node):
+    """arg(z) -- a complex number's angle in radians: arg(1i) is pi / 2. With abs(z) it gives the polar form."""
+    import cmath
+    z = args[0]
+    if N.is_special(z) and not isinstance(z, complex):
+        raise DSLRuntimeError(f"arg() is for complex numbers, not {N.kind_of(z)} ones", error_type="TypeError")
+    return cmath.phase(complex(_num(z) if not isinstance(z, complex) else z))
+
+
+@builtin("derivative", 2, 2, "numbers")
+def b_derivative(interp, args, node):
+    """derivative(f, x) -- the slope of f at x, worked out exactly with dual numbers: derivative((x) ==> x ** 2, 3) is 6."""
+    fn = _callable(args[0], "derivative()'s first value")
+    x = _num(args[1], "derivative()'s second value")
+    result = interp.call(fn, [N.Dual(x, 1)], node)
+    if isinstance(result, N.Dual):
+        return N._clean(result.im)
+    if N.is_real(result):
+        return 0                                   # f doesn't depend on x
+    raise DSLRuntimeError(f"derivative() needs a function that gives a number, got {type_name(result)}")
 _math1("relu", lambda z: max(0.0, z), "relu(x) -- max(0, x); the modern default activation.")
 
 
@@ -282,7 +386,12 @@ _math1("relu", lambda z: max(0.0, z), "relu(x) -- max(0, x); the modern default 
 def b_round(interp, args, node):
     """round(x, digits?) -- round to the given number of decimals (default 0)."""
     digits = _int(args[1], "digits") if len(args) > 1 else 0
-    r = round(_num(args[0]), digits)
+    z = args[0]
+    if N.is_special(z):                          # round each part
+        parts = (z.real, z.imag) if isinstance(z, complex) else (z.re, z.im)
+        re, im = (round(p, digits) + 0.0 for p in parts)
+        return complex(re, im) if isinstance(z, complex) else type(z)(N._clean(re), N._clean(im))
+    r = round(_num(z), digits)
     return int(r) if digits == 0 else r
 
 

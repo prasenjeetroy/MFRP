@@ -59,7 +59,7 @@ positions, so older scripts that use them as variable names still work.
     power      := postfix ("**" unary)?     right-associative: 2**3**2 = 2**9
     postfix    := primary ( "(" args ")" | "[" index "]" | "." IDENT )*
     index      := expr | expr? ":" expr? (":" expr?)?       a slice, as in Python
-    primary    := NUMBER | STRING | TEMPLATE | NUMNAME | "true" | "false" | "null" | IDENT
+    primary    := NUMBER | UNITNUM | STRING | TEMPLATE | NUMNAME | "true" | "false" | "null" | IDENT
                 | "(" expr ")" | list | list_comp | dict | set | define_lit | input | arrow
     arrow      := ( "(" params? ")" | IDENT ) ("==>" | "=>") ( conditional | timing )
     list_comp  := "[" expr "for" IDENT "in" expr ("if" expr)? "]"
@@ -941,6 +941,9 @@ class Parser:
         if t.type == "TEMPLATE":
             self.advance()
             return self.template(t)
+        if t.type == "UNITNUM":                  # 4i, 4j, 4@e
+            self.advance()
+            return self.node(A.UnitNumber, t, t.value["value"], t.value["unit"])
         if t.type == "NUMNAME":
             self.advance()
             return self.node(A.NumberName, t, t.value.strip().lower())

@@ -35,6 +35,11 @@ parser splits into plain text and the {expressions} to fill in.
 `&# ... #&` is a LONG COMMENT, like  in Python: everything from &#
 to the next #& is skipped, over as many lines as it takes.
 
+`4i`, `4j` and `4@e` are complex, hyperbolic and dual numbers (UNITNUM
+tokens): the unit comes straight after a number, so `i` alone is still an
+ordinary name, and `m @ e` with spaces is still the matrix product.  @e is
+the dual unit ε (4ε works too).  See bdai/dsl/numbers.py.
+
 `n"pi"` is a NUMBER NAME: the name of a number (e, pi, tau, phi, inf, nan),
 which num() turns into its value.  (num("pi") is an error: "pi" is text.)
 """
@@ -69,7 +74,7 @@ ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "'": "'", "0": "\0"}
 
 @dataclass(frozen=True)
 class Token:
-    type: str      # NUMBER, STRING, TEMPLATE, IDENT, KEYWORD, OP, NEWLINE, EOF
+    type: str      # NUMBER, UNITNUM, STRING, TEMPLATE, NUMNAME, IDENT, KEYWORD, OP, NEWLINE, EOF
     value: object
     line: int
     col: int
@@ -226,6 +231,13 @@ class Lexer:
                 break
         text = self.src[start:self.pos].replace("_", "")
         value = float(text) if (seen_dot or seen_exp) else int(text)
+        for unit in ("@e", "i", "j", "ε"):          # 4i complex, 4j hyperbolic, 4@e dual
+            after = self.peek(len(unit))
+            if self.src.startswith(unit, self.pos) and not (after.isalnum() or after == "_"):
+                for _ in unit:
+                    self.advance()
+                self.add("UNITNUM", {"value": value, "unit": unit}, line, col)
+                return
         self.add("NUMBER", value, line, col)
 
     def _string(self, line, col, type_="STRING"):

@@ -36,6 +36,7 @@ import { api } from "../core/api.js";
 import { h, mount as fill, fmt, toast, busy, table, confirmDialog, modal, field } from "../core/dom.js";
 import { icon } from "../core/icons.js";
 import { highlight } from "../core/highlight.js";
+import { htmlFrame } from "../core/htmlframe.js";
 import { BarChart, LineChart, ScatterChart, legend } from "../core/charts.js";
 
 const DRAFT_KEY = "dsl:draft";
@@ -494,6 +495,7 @@ function renderItem(item) {
     return h("div", { class: "console-line" }, prompt, h("span", { class: "typed" }, item.answer));
   }
   if (item.type === "text") return h("div", { class: item.level === "warn" ? "console-line warn" : "console-line" }, item.text);
+  if (item.type === "html") return htmlFrame(item.html, { height: item.height });
   if (item.type === "code") return h("pre", { class: "code", style: { fontSize: "0.75rem" } }, item.text);
   if (item.type === "table") return h("div", {}, item.title ? h("div", { class: "chart-title" }, item.title) : null, table(item.columns, item.rows));
   if (item.type === "chart") {
@@ -587,10 +589,16 @@ group Point {       # like a class
 }
 group Dog --> @constructor(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof")
                     # one-line group: @ is a method
-err_name Neg(a, b) { *{{if Error((a or b) < 0) print("No negatives")}}* }
+err_name BothNeg(a, b) { *{{if Error((a and b) < 0) print("Both negative")}}* }
 (a and b) < 0       # both below 0; (a or b) < 0: either one
-Neg(x, 2)           # runs the stored check: true if it fired
-y = ? "N: " input_type = num *{{if Neg(y, 0)}}*
+BothNeg(x, -2)      # runs the stored check: true if it fired
+y = ? "N: " input_type = num *{{if BothNeg(y, x)}}*
+z = 3 + 4i          # complex: i * i = -1; abs(z) is 5, conj(z), z.real
+h = 3 + 4j          # hyperbolic: j * j = +1
+d = 3 + 1@e         # dual: @e * @e = 0 (@e is epsilon)
+sqrt(-4)            # 2i; also exp, log, sin, cos... of any of them
+derivative((x) ==> x ** 2, 3)   # 6, worked out with dual numbers
+html("<button onclick='this.textContent++'>0</button>")  # a live web page
 r = requests.get(url, {params: {q: "cats"}})
 r.status_code; r.json(); r.text   # also post/put/delete
 module tools : start

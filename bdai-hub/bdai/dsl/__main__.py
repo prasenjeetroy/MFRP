@@ -91,6 +91,8 @@ def render(item: dict) -> str:
         return render_table(item)
     if kind == "chart":
         return render_chart(item.get("spec", {}))
+    if kind == "html":
+        return f"(html() made a web page of {len(item.get('html', '')):,} characters: run it in DSL Studio to see it)"
     return item.get("text", "")
 
 

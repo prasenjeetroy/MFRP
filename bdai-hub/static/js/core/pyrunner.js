@@ -15,6 +15,7 @@
  */
 
 import { h } from "./dom.js";
+import { htmlFrame } from "./htmlframe.js";
 
 const WORKER_URL = "/static/js/python-worker.js";
 const ANSWER_BYTES = 64 * 1024;
@@ -60,6 +61,12 @@ export function wirePythonBlocks(article) {
         line(out, data.text, "");
       } else if (data.type === "input") {
         ask(out, data.prompt);
+      } else if (data.type === "image") {         // a matplotlib figure
+        out.hidden = false;
+        out.append(h("img", { class: "py-figure", alt: "A matplotlib figure", src: `data:image/png;base64,${data.data}` }));
+      } else if (data.type === "html") {          // display(HTML(...)) or display(df)
+        out.hidden = false;
+        out.append(htmlFrame(data.html, { height: data.height }));
       } else if (data.type === "err") {
         line(out, data.text, "py-err");
       } else if (data.type === "done") {
