@@ -410,6 +410,57 @@ def b_pow(interp, args, node):
     return interp.binary_op(node, "**", args[0], args[1])
 
 
+@builtin("root", 2, 2, "math")
+def b_root(interp, args, node):
+    """root(x, n) -- the n-th root of x: root(27, 3) is 3, root(16, 4) is 2, root(100, 100) is 1.047129. root(x, 2) is sqrt(x). An odd root of a negative number is negative: root(-8, 3) is -2; an even one is complex: root(-4, 2) is 2i. Works on complex, hyperbolic and dual numbers too."""
+    x = args[0]
+    n = _num(args[1], "root()'s second value (which root)")
+    if n == 0:
+        raise DSLRuntimeError("root(x, 0) has no meaning: there is no 0th root", error_type="ZeroDivisionError")
+    if isinstance(x, complex):
+        return _complex_root(x, n)
+    if isinstance(x, N.Hyperbolic):
+        return x.apply(lambda v: _real_root(v, n), "root")
+    if isinstance(x, N.Dual):                      # d/dv v^(1/n) = v^(1/n) / (n v)
+        return x.apply(lambda v: _real_root(v, n), lambda v: _real_root(v, n) / (n * v), "root")
+    x = _num(x, "root()'s first value")
+    try:
+        return _real_root(x, n)
+    except ValueError:                             # an even root of a negative: complex
+        return _complex_root(complex(x), n)
+
+
+def _real_root(x, n):
+    """The real n-th root, exact when the answer is whole (root(27, 3) is 3, not
+    3.0000000000000004).  A negative x has one only for an odd whole n."""
+    if x < 0:
+        if float(n).is_integer() and int(n) % 2:
+            return -_real_root(-x, n)
+        raise ValueError("no real root")
+    try:
+        r = x ** (1 / n)
+    except (OverflowError, ZeroDivisionError):
+        raise DSLRuntimeError(f"root({format_number(x)}, {format_number(n)}) is too large") from None
+    if float(n).is_integer() and n > 0 and float(x).is_integer():
+        near = round(r)
+        if near ** int(n) == x:
+            return near
+    return r
+
+
+def _complex_root(z, n):
+    """The principal n-th root (the one with the smallest angle), with rounding
+    crumbs such as 1.2e-16 cleaned away: root(-4, 2) is 2i."""
+    import cmath
+    size, angle = abs(z), cmath.phase(z) / n
+    if size == 0:
+        return 0j
+    m = _real_root(size, n)
+    re, im = m * math.cos(angle), m * math.sin(angle)
+    tiny = 1e-12 * m
+    return complex(0.0 if abs(re) < tiny else re, 0.0 if abs(im) < tiny else im)
+
+
 @builtin("min", 1, None, "math")
 def b_min(interp, args, node):
     """min(list) or min(a, b, ...) -- the smallest value."""

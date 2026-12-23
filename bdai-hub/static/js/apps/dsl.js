@@ -601,6 +601,7 @@ z = 3 + 4i          # complex: i * i = -1; abs(z) is 5, conj(z), z.real
 h = 3 + 4j          # hyperbolic: j * j = +1
 d = 3 + 1@e         # dual: @e * @e = 0 (@e is epsilon)
 sqrt(-4)            # 2i; also exp, log, sin, cos... of any of them
+root(27, 3)         # 3: any root, root(x, n); root(-8, 3) is -2
 derivative((x) ==> x ** 2, 3)   # 6, worked out with dual numbers
 html("<button onclick='this.textContent++'>0</button>")  # a live web page
 r = requests.get(url, {params: {q: "cats"}})

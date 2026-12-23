@@ -1467,3 +1467,19 @@ class ErrKeepGoingTests(unittest.TestCase):
             self.assertEqual((r["output"], r["error"]["kind"], r["error"]["message"]), ([], "Error", "stop"))
         self.assertEqual(error_of('err(true)')["kind"], "TypeError")
         self.assertEqual(error_of('err("a", "ValueError", 3)')["kind"], "TypeError")
+
+
+class RootTests(unittest.TestCase):
+    def test_any_root(self):
+        self.assertEqual(output('print(root(100, 100), root(27, 3), root(16, 4), root(2, 2), root(1000000, 6), '
+                                'root(10 ** 30, 3), root(0, 5), root(32, -5), root(9, 0.5))'),
+                         ["1.047129 3 2 1.414214 10 10000000000 0 0.5 81"])
+        # odd roots of negatives are real; even ones are complex, like sqrt
+        self.assertEqual(output('print(root(-8, 3), root(-27, 3) ** 3, root(-4, 2), root(-4, 2) == sqrt(-4), root(-16, 4))'),
+                         ["-2 -27 2i true 1.414214 + 1.414214i"])
+        self.assertEqual(output('print(root(8i, 3), root(5 + 4j, 2), root(4 + 1@e, 2), derivative((x) ==> root(x, 3), 8))'),
+                         ["1.732051 + 1i 2 + 1j 2 + 0.25@e 0.083333"])
+        for src, kind in (("root(8, 0)", "ZeroDivisionError"), ('root("a", 2)', "TypeError"),
+                          ("root(8)", "TypeError"), ("root(3 + 4j, 2)", "ValueError")):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(src)["kind"], kind)
