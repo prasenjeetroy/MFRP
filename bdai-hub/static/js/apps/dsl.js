@@ -21,7 +21,7 @@
  * (Enter, a click, the arrow keys) or press Run.
  *
  * Scripts run on the server, which sends back the whole output at once.
- * `?` and input() ask in the console, like a terminal: the server stops at a
+ * `?` asks in the console, like a terminal: the server stops at a
  * question it has no answer for and returns {input: {prompt}}; the prompt
  * appears at the end of the output with a caret, you type the answer there
  * and press Enter, and the script runs again with every answer so far.  The
@@ -489,7 +489,7 @@ function fmtSeconds(ms) {
 }
 
 // ------------------------------------------------------------------ output items
-// warn() lines are yellow; err(True, ...) lines are red (and the script goes on).
+// warn() lines are yellow; err(true, ...) lines are red (and the script goes on).
 const TEXT_LEVEL = { warn: "warn", error: "stderr" };
 
 function renderItem(item) {
@@ -566,7 +566,7 @@ try { x = 1 / 0 } except ZeroDivisionError { print(err) }
 try { } except ValueError as e { } finally { }
 warn("Careful")     # yellow, carries on
 err("Bad input")    # red, stops (try/except can catch it)
-err(True, "Odd")    # red, but carries on
+err(true, "Odd")    # red, but carries on
 num(n"pi")          # 3.14159...; also n"e", n"tau"
 &# a long comment,
    over several lines #&

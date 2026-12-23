@@ -65,14 +65,16 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(err["kind"], "SyntaxError")
         self.assertIsNotNone(err["line"])
 
-    def test_else_if_and_elif(self):
+    def test_elif_is_the_only_spelling(self):
         src = """
 define grade(n) {
-  if n >= 90 { return "A" } elif n >= 80 { return "B" } else if n >= 70 { return "C" } else { return "F" }
+  if n >= 90 { return "A" } elif n >= 80 { return "B" } elif n >= 70 { return "C" } else { return "F" }
 }
 print(grade(95), grade(85), grade(75), grade(10))
 """
         self.assertEqual(output(src), ["A B C F"])
+        err = error_of('if 1 { print(1) } else if 2 { print(2) }')
+        self.assertEqual((err["kind"], err["message"]), ("SyntaxError", "Write 'elif', not 'else if' (one spelling only)"))
 
 
 class InterpreterTests(unittest.TestCase):
@@ -433,7 +435,7 @@ class InputTests(unittest.TestCase):
 
     def test_input_types(self):
         r = run_with("print(? input_type = float, ? input_type = bool, ? input_type = number,"
-                     " ? input_type = number, input())", "2.5\nyes\n7\n7.5\nplain")
+                     " ? input_type = number, ?)", "2.5\nyes\n7\n7.5\nplain")
         self.assertEqual(r["output"][-1]["text"], "2.5 true 7 7.5 plain")
 
     def test_bad_answer(self):
@@ -445,7 +447,7 @@ class InputTests(unittest.TestCase):
 
     def test_console_asks_when_out_of_answers(self):
         # DSL Studio's console: out of answers, the script stops and says what it asks.
-        src = 'age = ? "Age: " input_type = int\nprint(age + 1)\nname = input("Name: ")\nprint(name, random(100))'
+        src = 'age = ? "Age: " input_type = int\nprint(age + 1)\nname = ? "Name: "\nprint(name, random(100))'
         def ask(answers):
             interp = Interpreter()
             interp.ask = True
@@ -480,8 +482,8 @@ class InputTests(unittest.TestCase):
         self.assertEqual([o["text"] for o in r["output"]],
                          ["Name: B", "Too short", "Name: Bo", "Age: x", "Enter an integer",
                           "Age: 0", "No: Error(...) condition was true", "Age: 12", "Bo 12"])
-        # input(), let, const and Error(value) work the same way
-        r = run_with('let a = input("A: ") *{{if Error("") print("empty")}}*\n'
+        # let, const and Error(value) work the same way
+        r = run_with('let a = ? "A: " *{{if Error("") print("empty")}}*\n'
                      'const b = ? "B: " *{{if Error(b == a) print("same")}}*\nprint(a, b)', "\nx\nx\ny")
         self.assertEqual([o["text"] for o in r["output"]],
                          ["A: ", "empty", "A: x", "B: x", "same", "B: y", "x y"])
@@ -538,7 +540,7 @@ class InputTests(unittest.TestCase):
     def test_asking_is_not_an_error_a_handler_can_catch(self):
         interp = Interpreter()
         interp.ask = True
-        r = interp.run('x = input("Name: ") *{{if Error print("caught")}}*\nprint("after")', [])
+        r = interp.run('x = ? "Name: " *{{if Error print("caught")}}*\nprint("after")', [])
         self.assertEqual((r["input"], r["output"]), ({"prompt": "Name: "}, []))
 
     def test_unknown_input_type(self):
@@ -557,7 +559,7 @@ class ListMethodTests(unittest.TestCase):
 
     def test_python_methods(self):
         self.assertEqual(output("l = [3, 1, 2, 1]\nprint(l.count(1), l.index(2), l.pop(), l.copy().sort(), l)\n"
-                                "l.append(9).reverse()\nprint(l)\nl.extend([4]).remove(9)\nprint(l, l.length)"),
+                                "l.send(9).reverse()\nprint(l)\nl.extend([4]).delete(9)\nprint(l, l.length)"),
                          ["2 2 1 [1, 2, 3] [3, 1, 2]", "[9, 2, 1, 3]", "[2, 1, 3, 4] 4"])
 
     def test_changing_methods_give_back_the_same_list(self):
@@ -586,9 +588,8 @@ class SetTests(unittest.TestCase):
                          ["{1, 2, 3, 4} {3} {1, 2} true false true true"])
 
     def test_methods(self):
-        self.assertEqual(output("s = {1}\ns.send(2)\n.send(2)\n.delete(1)\nprint(s, set([3, 3]), set(), sorted({3, 1, 2}))"),
+        self.assertEqual(output("s = {1}\ns.send(2)\n.send(2)\n.delete(1)\nprint(s, set([3, 3]), set(), sort({3, 1, 2}))"),
                          ["{2} {3} set() [1, 2, 3]"])
-        self.assertIn("no order", error_of("{1}.insert(2, 0)")["message"])
         self.assertIn("no order", error_of("s = {1}\nprint(s[0])")["message"])
         self.assertIn("can hold", error_of("s = {[1]}")["message"])
 
@@ -641,7 +642,7 @@ class MatrixTests(unittest.TestCase):
 
 class PythonBuiltinTests(unittest.TestCase):
     def test_conversions(self):
-        self.assertEqual(output('print(float("2.5"), list("ab"), list({1, 2}), sorted([3, 1], null, true), reversed([1, 2]))'),
+        self.assertEqual(output('print(float("2.5"), list("ab"), list({1, 2}), sort([3, 1], null, true), reverse([1, 2]))'),
                          ['2.5 ["a", "b"] [1, 2] [3, 1] [2, 1]'])
 
     def test_more(self):
@@ -652,7 +653,8 @@ class PythonBuiltinTests(unittest.TestCase):
     def test_help_lists_methods(self):
         from bdai.dsl.builtins import catalog
         names = {c["name"] for c in catalog()}
-        self.assertTrue({"list.send", "set.union", "matrix.det", "text.upper", "input", "sorted"} <= names)
+        self.assertTrue({"list.send", "set.union", "matrix.det", "text.upper", "sort", "reverse"} <= names)
+        self.assertFalse({"input", "sorted", "reversed", "list.append", "set.add"} & names)
 
 
 class UserExampleTests(unittest.TestCase):
@@ -746,7 +748,7 @@ const C = 1
 m(1 * 1) = row1: [1]
 -- blink t"{times}", loop() while times <= 2
 r = 1 / 0 *{{if Error print(err)}}*
-print(f(1), P, C, m, None, True, pi)"""
+print(f(1), P, C, m, null, true, pi)"""
         self.assertEqual(check(src), [])
 
     def test_examples_are_all_listed_in_order(self):
@@ -797,13 +799,25 @@ class FunctionTests(unittest.TestCase):
     def test_one_line_if_needs_else(self):
         self.assertIn("Expected 'else'", error_of("x = 1 if true")["message"])
 
-    def test_python_constants(self):
-        self.assertEqual(output("print(None == null, True, False)"), ["true true false"])
+    def test_one_spelling_for_each_thing(self):
+        # true/false/null, sort, reverse, ? "prompt", send/delete stay; the other spellings are gone
+        self.assertEqual(output("print(null == null, true, false)"), ["true true false"])
+        for src, better in (("print(True)", "'true'"), ("print(False)", "'false'"), ("x = None", "'null'"),
+                            ("print(reversed([1]))", "'reverse'"), ("print(sorted([1]))", "'sort'"),
+                            ('n = input("A")', '? "prompt"'), ("l = [1]\nl.append(2)", "'send'"),
+                            ("s = {1}\ns.add(2)", "'send'"), ("l = [1]\nl.remove(1)", "'delete'"),
+                            ("s = {1}\ns.remove(1)", "'delete'")):
+            with self.subTest(src=src):
+                self.assertIn(better, error_of(src)["message"])
+        from bdai.dsl.lint import check
+        self.assertIn("'true'", check("print(True)")[0]["message"])
+        self.assertEqual(output('print(reverse({1, 2}), reverse("abc"), sort("cab"), sort({b: 1, a: 2}))'),
+                         ['[2, 1] cba ["a", "b", "c"] ["a", "b"]'])
 
     def test_the_operate_example(self):
         src = ('operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b\n'
                '*{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b '
-               '*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None\n'
+               '*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else null\n'
                'print(operate(2, 3, "+"), operate(2, 3, "-"), operate(2, 3, "*"), operate(6, 3, "/"), operate(2, 3, "^"))\n'
                'operate(1, 0, "/")\noperate(0, -1, "^")\nprint(operate(1, 2, "?"))')
         self.assertEqual(output(src), ["5 -1 6 2 8", "Cannot divide by zero", "Invalid operation", "null"])
@@ -1442,14 +1456,14 @@ class PythonDisplayTests(unittest.TestCase):
 
 class ErrKeepGoingTests(unittest.TestCase):
     def test_err_true_shows_red_and_carries_on(self):
-        r = run('# error but doesn\'t terminate\nerr(True, "this is an error...")\nprint("Hi")')
+        r = run('# error but doesn\'t terminate\nerr(true, "this is an error...")\nprint("Hi")')
         self.assertTrue(r["ok"], r.get("error"))
         self.assertEqual(r["output"], [{"type": "text", "text": "this is an error...", "level": "error"},
                                        {"type": "text", "text": "Hi"}])
-        self.assertEqual(output('err(True, "bad", "ValueError")\nprint(1)'), ["bad", "1"])
-        # err(False, ...) and plain err(...) still stop
-        for src in ('err(False, "stop")\nprint("never")', 'err("stop")\nprint("never")'):
+        self.assertEqual(output('err(true, "bad", "ValueError")\nprint(1)'), ["bad", "1"])
+        # err(false, ...) and plain err(...) still stop
+        for src in ('err(false, "stop")\nprint("never")', 'err("stop")\nprint("never")'):
             r = run(src)
             self.assertEqual((r["output"], r["error"]["kind"], r["error"]["message"]), ([], "Error", "stop"))
-        self.assertEqual(error_of('err(True)')["kind"], "TypeError")
+        self.assertEqual(error_of('err(true)')["kind"], "TypeError")
         self.assertEqual(error_of('err("a", "ValueError", 3)')["kind"], "TypeError")

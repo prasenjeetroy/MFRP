@@ -586,10 +586,9 @@ class Parser:
                 branches.append((self.expression(), self.block("elif")))
             elif self.check_kw("else"):
                 self.advance()
-                if self.check_kw("if"):     # allow "else if" as a synonym for elif
-                    else_body = [self.if_stmt()]
-                else:
-                    else_body = self.block("else")
+                if self.check_kw("if"):     # one spelling only: elif
+                    self.error("Write 'elif', not 'else if' (one spelling only)")
+                else_body = self.block("else")
                 break
             else:
                 self.i = save               # not ours: give the newline back

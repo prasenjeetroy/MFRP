@@ -38,7 +38,7 @@ print(greet("Hello", "UFGHSJ-JHDJDJJ"))
 square = n ==> n * n
 operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
 *{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
-*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None
+*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else null
 print(square(9), operate(2, 3, "+"), operate(2, 3, "^"), operate(7, 2, "/"))
 operate(1, 0, "/")                 # prints the message, gives None
 operate(0, -1, "^")                # 0 to a negative power: Invalid operation
@@ -71,7 +71,7 @@ scores = [72, 95, 88]
 scores.send(64)                         # add at the end
 .insert(0, 100)                         # same list: 100 at index 0
 ---
-print(t"scores {scores}, best {max(scores)}, top two {sorted(scores, null, true)[:2]}")
+print(t"scores {scores}, best {max(scores)}, top two {sort(scores, null, true)[:2]}")
 print(t"average {mean(scores):.1f}")
 
 passed = set([s for s in scores if s >= 70])   # unique values, no order

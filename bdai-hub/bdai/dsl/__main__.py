@@ -128,7 +128,7 @@ def show(item: dict, pause: bool = True):
     elif item.get("level") == "warn" and sys.stdout.isatty():
         print(f"\033[33m{render(item)}\033[0m")           # ANSI: yellow
     elif item.get("level") == "error" and sys.stdout.isatty():
-        print(f"\033[31m{render(item)}\033[0m")           # ANSI: red (err(True, ...))
+        print(f"\033[31m{render(item)}\033[0m")           # ANSI: red (err(true, ...))
     else:
         print(render(item))
 

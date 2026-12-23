@@ -9,7 +9,7 @@ print(greet("Hello", "UFGHSJ-JHDJDJJ"))
 square = n ==> n * n
 operate = (a, b, op) ==> a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
 *{{if ZeroDivisionError print("Cannot divide by zero")}}* if op == "/" else a ** b
-*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else None
+*{{if Error(a == 0 and b < 0) print("Invalid operation")}}* if op == "^" else null
 print(square(9), operate(2, 3, "+"), operate(2, 3, "^"), operate(7, 2, "/"))
 operate(1, 0, "/")                 # prints the message, gives None
 operate(0, -1, "^")                # 0 to a negative power: Invalid operation

@@ -391,8 +391,6 @@ def _l_clear(interp, lst, args, node):
     return lst
 
 
-_alias(LIST_METHODS, "append", "send")
-_alias(LIST_METHODS, "remove", "delete")
 
 
 # -- text ----------------------------------------------------------------------
@@ -522,12 +520,6 @@ def _st_discard(interp, st, args, node):
     return st
 
 
-@_method(SET_METHODS, "insert", 0, 2, "set.insert() -- not available: a set has no order.")
-def _st_insert(interp, st, args, node):
-    raise DSLRuntimeError("A set has no order, so insert() has no meaning. "
-                          "Use .send(x) to add a value")
-
-
 def _other_set(v, what):
     if isinstance(v, DSLSet):
         return v
@@ -557,8 +549,6 @@ def _st_clear(interp, st, args, node):
     return st
 
 
-_alias(SET_METHODS, "add", "send")
-_alias(SET_METHODS, "remove", "delete")
 
 
 # -- matrices ------------------------------------------------------------------

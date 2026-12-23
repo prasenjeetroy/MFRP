@@ -27,7 +27,7 @@ from __future__ import annotations
 from dataclasses import fields, is_dataclass
 
 from . import ast as A
-from .errors import DSLError, suggest
+from .errors import DSLError, renamed, suggest
 from .parser import parse
 
 MAX_WARNINGS = 50
@@ -157,7 +157,7 @@ def check(source: str, importer=None) -> list[dict]:
             continue
         seen.add((node.id, node.line, node.col))
         problems.append({"severity": "warning", "kind": "NameError",
-                         "message": f"Unknown name '{node.id}'.{suggest(node.id, known)}",
+                         "message": f"Unknown name '{node.id}'.{renamed(node.id) or suggest(node.id, known)}",
                          "line": node.line, "col": node.col, "length": len(node.id)})
         if len(problems) >= MAX_WARNINGS:
             break

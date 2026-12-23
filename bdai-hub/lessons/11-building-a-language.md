@@ -107,7 +107,7 @@ else:
     left = A.Call(right, [left])                        # x |> f     →  f(x)
 ```
 
-That is called *desugaring*. The interpreter only ever sees ordinary function calls. `else if` is handled the same way: the parser treats it as `elif`.
+That is called *desugaring*. The interpreter only ever sees ordinary function calls. (BDAI Script keeps one spelling for each thing, so `else if` is a syntax error that says to write `elif`.)
 
 ### The AST
 

@@ -56,8 +56,6 @@ def install(interp):
         interp.globals.define(module, Module(module, members))
     interp.globals.define("pi", math.pi)
     interp.globals.define("e", math.e)
-    for name, value in (("None", None), ("True", True), ("False", False)):
-        interp.globals.define(name, value)     # Python's spellings of null, true, false
     interp._rng = random.Random(42)
 
 
@@ -127,15 +125,15 @@ def b_warn(interp, args, node):
 
 @builtin("err", 1, 3, "io")
 def b_err(interp, args, node):
-    """err(message, type?) -- raise an error: the script stops and the console shows the message in red, e.g. if b == 0 { err("Cannot divide by zero") }. try { } except { } or *{{if Error ...}}* can catch it. The type is "Error" unless you give one: err("Not a list", "ValueError"). err(True, message) shows the message in red but does NOT stop: the script carries on (err(False, message) stops, like err(message))."""
+    """err(message, type?) -- raise an error: the script stops and the console shows the message in red, e.g. if b == 0 { err("Cannot divide by zero") }. try { } except { } or *{{if Error ...}}* can catch it. The type is "Error" unless you give one: err("Not a list", "ValueError"). err(true, message) shows the message in red but does NOT stop: the script carries on (err(false, message) stops, like err(message))."""
     keep_going = False
-    if isinstance(args[0], bool):              # err(True, "...") / err(False, "...")
+    if isinstance(args[0], bool):              # err(true, "...") / err(false, "...")
         keep_going, args = args[0], args[1:]
         if not args:
-            raise DSLRuntimeError("err(True, message) needs a message after True", error_type="TypeError")
+            raise DSLRuntimeError("err(true, message) needs a message after true", error_type="TypeError")
     elif len(args) > 2:
         raise DSLRuntimeError("err() takes a message and an error type; to carry on after it, "
-                              "write err(True, message)", error_type="TypeError")
+                              "write err(true, message)", error_type="TypeError")
     kind = "Error"
     if len(args) == 2:
         kind = args[1]
@@ -567,17 +565,17 @@ def b_index_of(interp, args, node):
 
 @builtin("reverse", 1, 1, "list")
 def b_reverse(interp, args, node):
-    """reverse(list) -- a new list in reverse order."""
+    """reverse(x) -- a new list, last item first; works on a list, set or dict (its keys). On text it gives the text backwards: reverse("abc") is "cba"."""
     v = args[0]
     if isinstance(v, str):
         return v[::-1]
-    return list(reversed(_list(v)))
+    return list(reversed(list(items_of(v, "reverse()"))))
 
 
 @builtin("sort", 1, 3, "list")
 def b_sort(interp, args, node):
-    """sort(list, key_fn?, descending?) -- a new sorted list."""
-    lst = list(_list(args[0]))
+    """sort(x, key_fn?, descending?) -- a new sorted list of a list, set, text or dict (its keys): sort([3, 1, 2]) is [1, 2, 3], sort(words, len) sorts by length, sort(l, null, true) is largest first."""
+    lst = list(items_of(args[0], "sort()"))
     key = _callable(args[1], "key") if len(args) > 1 and args[1] is not None else None
     desc = truthy(args[2]) if len(args) > 2 else False
     try:
@@ -682,12 +680,6 @@ def b_get(interp, args, node):
 # Python-style built-ins: the same names and behaviour as in Python
 # ---------------------------------------------------------------------------
 
-@builtin("input", 0, 1, "io")
-def b_input(interp, args, node):
-    """input(prompt?) -- ask for a line of text, as in Python.  The same as ? "prompt".  In DSL Studio you type the answer in the console and press Enter."""
-    return interp.read_input(to_str(args[0]) if args else "", node)
-
-
 @builtin("float", 1, 1, "python")
 def b_float(interp, args, node):
     """float(x) -- a number with a decimal point: float("2.5") is 2.5."""
@@ -751,18 +743,6 @@ def b_zeros(interp, args, node):
     if r < 1 or c < 1:
         raise DSLRuntimeError("zeros() needs at least 1 row and 1 column")
     return Matrix.build([[0] * c for _ in range(r)])
-
-
-@builtin("sorted", 1, 3, "python")
-def b_sorted(interp, args, node):
-    """sorted(x, key_fn?, descending?) -- a new sorted list of any list, set, text or dict keys."""
-    return b_sort(interp, [list(items_of(args[0], "sorted()"))] + args[1:], node)
-
-
-@builtin("reversed", 1, 1, "python")
-def b_reversed(interp, args, node):
-    """reversed(x) -- a new list, last item first."""
-    return list(reversed(items_of(args[0], "reversed()")))
 
 
 @builtin("any", 1, 1, "python")

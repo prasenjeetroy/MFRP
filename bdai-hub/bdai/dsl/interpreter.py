@@ -47,7 +47,8 @@ from typing import Any, Callable
 
 from . import ast as A
 from .datatypes import DSLSet, Matrix, bound_method, items_of, matrix_op, method_names, set_op
-from .errors import DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError, suggest
+from .errors import (RENAMED_METHODS, DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError,
+                     renamed, suggest)
 from . import numbers as N
 from .lexer import NUMBER_NAMES
 from .parser import parse
@@ -382,7 +383,7 @@ class Interpreter:
         self.output: list[dict] = []        # [{"type": "text", "text": ...}, ...]
         self.globals = Environment()
         self.waited_ms = 0.0                # total of every -- delay / -- after
-        self.input_lines: list[str] = []    # answers for ? and input(), in order
+        self.input_lines: list[str] = []    # answers for ?, in order
         self.on_input: Callable[[str], str] | None = None   # set by the terminal runner
         self.ask: bool = False              # out of answers: stop and ask (DSL Studio's console)
         self.print_checks: list[list] = []  # Error("text") checks watching print()
@@ -403,7 +404,7 @@ class Interpreter:
     def run(self, source: str, stdin: str | list[str] | None = None) -> dict:
         """Parse and execute a program.  Never raises: errors are returned.
 
-        stdin: the answers for `?` and input(): text with one per line, or a list.
+        stdin: the answers for `?`: text with one per line, or a list.
         With `ask` set, running out of answers stops the script and the result's
         "input" holds the prompt to show; otherwise it is an error.
         """
@@ -847,7 +848,8 @@ class Interpreter:
     def eval_Name(self, node, env):
         scope = env.lookup(node.id)
         if scope is None:
-            self.error(node, f"Undefined variable '{node.id}'." + suggest(node.id, env.all_names()))
+            self.error(node, f"Undefined variable '{node.id}'."
+                       + (renamed(node.id) or suggest(node.id, env.all_names())))
         return scope.vars[node.id]
 
     def eval_ListLit(self, node, env):
@@ -1102,8 +1104,9 @@ class Interpreter:
             return method
         names = method_names(obj)
         if names:
+            hint = renamed(node.name, RENAMED_METHODS) if RENAMED_METHODS.get(node.name) in names else ""
             self.error(node, f"A {type_name(obj)} has no method '{node.name}'."
-                       + (suggest(node.name, names) or f" It has: {', '.join(names)}"))
+                       + (hint or suggest(node.name, names) or f" It has: {', '.join(names)}"))
         if hasattr(obj, "dsl_member"):
             try:
                 return obj.dsl_member(node.name)
@@ -1416,7 +1419,7 @@ TYPE_TESTS = {
     "set": lambda v: isinstance(v, DSLSet),
     "matrix": lambda v: isinstance(v, Matrix),
     "function": lambda v: isinstance(v, (Function, Builtin)),
-    "null": lambda v: v is None, "None": lambda v: v is None,
+    "null": lambda v: v is None,
 }
 
 

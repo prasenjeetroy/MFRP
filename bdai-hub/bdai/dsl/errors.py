@@ -127,6 +127,22 @@ class DSLLimitError(DSLRuntimeError):
         self.kind = "LimitError"
 
 
+# Names BDAI Script has one spelling for: what to write instead.
+RENAMED = {"True": "true", "False": "false", "None": "null", "reversed": "reverse",
+           "sorted": "sort", "input": '? "prompt"'}
+RENAMED_METHODS = {"append": "send", "add": "send", "remove": "delete"}
+
+
+def renamed(name: str, table=None) -> str:
+    """' Write true (BDAI Script's spelling).' for a name that has another spelling."""
+    better = (table or RENAMED).get(name)
+    if better is None:
+        return ""
+    if better.startswith("?"):
+        return " To ask for input, write ? \"prompt\", e.g. name = ? \"Your name: \"."
+    return f" BDAI Script writes '{better}' (one spelling for each thing)."
+
+
 def suggest(name: str, candidates) -> str:
     """'Did you mean ...?' using fuzzy string matching from the stdlib."""
     match = difflib.get_close_matches(name, list(candidates), n=1, cutoff=0.7)
