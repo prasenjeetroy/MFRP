@@ -52,6 +52,7 @@ positions, so older scripts that use them as variable names still work.
     and        := not ("and" not)*
     not        := "not" not | comparison
     comparison := sum (("==" | "!=" | "<" | ">" | "<=" | ">=" | "in") sum)*
+                  (a and b) < 0 is a < 0 and b < 0: a bracketed and/or group spreads
     sum        := product (("+" | "-" | "!") product)*     ! is set intersection
     product    := unary (("*" | "/" | "%" | "@") unary)*   @ is matrix product
     unary      := "-" unary | power
@@ -845,8 +846,26 @@ class Parser:
         while self.check_op(*COMPARISON_OPS) or self.check_kw("in"):
             t = self.advance()
             op = "in" if t.value == "in" else t.value
-            left = self.node(A.Binary, t, op, left, self.sum())
+            left = self.spread(t, op, left, self.sum())
         return left
+
+    def spread(self, t, op, left, right):
+        """A comparison with a bracketed and/or group spreads over the group:
+        `and` means both, `or` means either one.
+
+            (a and b) < 0    is   a < 0 and b < 0
+            (a or b) == 5    is   a == 5 or b == 5
+            x in (l1 or l2)  is   x in l1 or x in l2
+
+        (Python would compare the value of `a and b` instead.)  Only a group in
+        brackets spreads: `a and b < 0` is still a and (b < 0)."""
+        if isinstance(left, A.Logical):
+            return self.node(A.Logical, t, left.op, self.spread(t, op, left.left, right),
+                             self.spread(t, op, left.right, right))
+        if isinstance(right, A.Logical):
+            return self.node(A.Logical, t, right.op, self.spread(t, op, left, right.left),
+                             self.spread(t, op, left, right.right))
+        return self.node(A.Binary, t, op, left, right)
 
     def sum(self):
         left = self.product()

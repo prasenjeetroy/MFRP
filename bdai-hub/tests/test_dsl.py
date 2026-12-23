@@ -1291,3 +1291,22 @@ class RequestsTests(unittest.TestCase):
         interp.http.enabled = False
         r = interp.run('requests.get("https://example.com")')
         self.assertIn("turned off", r["error"]["message"])
+
+
+class GroupedComparisonTests(unittest.TestCase):
+    def test_and_means_both_or_means_either(self):
+        self.assertEqual(output('a = -1; b = 5\nprint((a and b) < 0, (a or b) < 0)'), ["false true"])
+        self.assertEqual(output('a = -1; b = -5\nprint((a and b) < 0, (a or b) < 0)'), ["true true"])
+        self.assertEqual(output('print((1 and 2 and 3) > 0, (1 and -2 and 3) > 0, 0 > (1 or -2))'),
+                         ["true false true"])
+        self.assertEqual(output('print(3 in ([1] or [3]), (1 or 2) == 2, (1 and (2 or -3)) > 0)'),
+                         ["true true true"])
+        self.assertEqual(output('print(1 and 2 < 0)'), ["false"])     # no brackets: 1 and (2 < 0)
+
+    def test_in_a_stored_check(self):
+        src = ('err_name Negative(a, b) {\n'
+               '   *{{if Error((a or b) < 0) print("Neither a nor b can be negative")}}*\n}\n'
+               'err_name BothNegative(a, b) { *{{if Error((a and b) < 0) print("Both negative")}}* }\n'
+               'print(Negative(-1, 5), Negative(0, 5), BothNegative(-1, 5), BothNegative(-1, -5))')
+        self.assertEqual(output(src), ["Neither a nor b can be negative", "Both negative",
+                                       "true false false true"])

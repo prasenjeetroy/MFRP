@@ -587,7 +587,8 @@ group Point {       # like a class
 }
 group Dog --> @constructor(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof")
                     # one-line group: @ is a method
-err_name Neg(a, b) { *{{if Error(a < 0 or b < 0) print("No negatives")}}* }
+err_name Neg(a, b) { *{{if Error((a or b) < 0) print("No negatives")}}* }
+(a and b) < 0       # both below 0; (a or b) < 0: either one
 Neg(x, 2)           # runs the stored check: true if it fired
 y = ? "N: " input_type = num *{{if Neg(y, 0)}}*
 r = requests.get(url, {params: {q: "cats"}})
