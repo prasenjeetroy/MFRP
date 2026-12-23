@@ -599,6 +599,8 @@ l |> map(sq)        # pipe = map(l, sq)
 -- after time(5000) clr_scrn
 -- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 5
 -- blink "...".char() after time(300)          # one by one
+-- blink "...".char() after time(300), clr_scrn, delay time(300), loop() while times <= 5
+                    # delay time(ms): a pause with nothing shown
 -- blink "abc".char() after time([100, 500, 900])  # a wait each
 dots = () ==> -- blink "...".char() after time(300)
 group Point {       # like a class

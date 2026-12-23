@@ -267,9 +267,11 @@ class Parser:
         return ms
 
     def blink(self, t):
-        """-- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 10, clr_scrn
+        """-- blink "." after time(300), "." after time(300), clr_scrn, delay time(300), loop() while times <= 10, clr_scrn
 
-        A clr_scrn after loop() clears once, when the whole animation is over."""
+        delay time(ms) waits with nothing shown (after a clr_scrn: a blank
+        screen).  A clr_scrn after loop() clears once, when the whole
+        animation is over."""
         parts, loop, clear_at_end = [], None, False
         while True:
             if self.check("IDENT", "loop") and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
@@ -296,6 +298,9 @@ class Parser:
                     self.advance()
                     self.expect_op(")", " after clr_scrn(")
                 parts.append(None)
+            elif self.check("IDENT", "delay") and self.peek_tok().type == "IDENT" and self.peek_tok().value == "time":
+                self.advance()
+                parts.append((None, self.time_call("delay")))     # a wait, nothing shown
             else:
                 if self.at_end_of_statement():
                     self.error('Say what to show, e.g. -- blink "." after time(300), clr_scrn')
@@ -306,6 +311,10 @@ class Parser:
                     ms = self.time_call("after")
                 parts.append((value, ms))
             if not self.check_op(","):
+                if not self.at_end_of_statement():
+                    self.error(f"Unexpected {self.describe(self.tok)} in -- blink: its parts are separated by "
+                               "commas, and each is something to show (with after time(ms)), clr_scrn, "
+                               "delay time(ms), or loop() while ... at the end")
                 break
             self.advance()
         return self.node(A.Blink, t, parts, loop, clear_at_end)

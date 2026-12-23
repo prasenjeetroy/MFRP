@@ -694,6 +694,21 @@ class BlinkTests(unittest.TestCase):
                else (o["type"], o["text"]) for o in r["output"]]
         self.assertEqual(got, one_round * 10 + [("text", "done")])
 
+    def test_delay_inside_a_blink(self):
+        r = run('-- blink "...".char() after time(1000/3), clr_scrn, delay time(1000/3), loop() while times <= 2')
+        self.assertTrue(r["ok"], r["error"])
+        third = 1000 / 3
+        one_round = [("text", "."), ("wait", third)] * 3 + [("clear",), ("wait", third)]   # blank for a third
+        got = [(o["type"], o["text"]) if o["type"] == "text" else (o["type"], o["ms"]) if o["type"] == "wait"
+               else (o["type"],) for o in r["output"]]
+        self.assertEqual(got, one_round * 2)
+        self.assertEqual(output('delay = 5\n-- blink delay'), ["5"])          # still a name otherwise
+
+    def test_blink_mistakes_say_what_goes_in_a_blink(self):
+        for src in ('-- blink "a" after time(10) "b"', '-- blink "a", delay 5'):
+            with self.subTest(src=src):
+                self.assertIn("in -- blink: its parts are separated by commas", error_of(src)["message"])
+
     def test_times_is_the_round_number_and_stays_inside(self):
         r = run('-- blink t"{times}", "-", loop() while times <= 3')
         self.assertEqual("".join(o["text"] for o in r["output"]), "1-2-3-")

@@ -680,6 +680,9 @@ class Interpreter:
                     self.emit({"type": "clear"})
                     continue
                 value, ms = part
+                if value is None:                   # delay time(ms): wait, show nothing
+                    self.pause(node, self.eval(ms, local))
+                    continue
                 value = self.eval(value, local)
                 ms = None if ms is None else self.eval(ms, local)
                 if isinstance(value, list):         # "...".char(): one item at a time

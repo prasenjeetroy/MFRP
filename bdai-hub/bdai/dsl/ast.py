@@ -336,8 +336,9 @@ class Delay(Node):
 class Blink(Node):
     """-- blink part, part, ..., loop() while cond
 
-    parts: (value_node, ms_node_or_None), or None for clr_scrn.  Each value is
-    shown on the same line, then the wait; `times` is the round number."""
+    parts: (value_node, ms_node_or_None), (None, ms_node) for delay time(ms), or
+    None for clr_scrn.  Each value is shown on the same line, then the wait;
+    `times` is the round number."""
     parts: list
     loop: object        # the loop() while condition, or None to run once
     clear_at_end: bool = False   # a clr_scrn after loop(): clear once the animation is over
