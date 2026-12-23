@@ -585,6 +585,13 @@ group Point {       # like a class
   let x = 0
   define __constructor__(x) { self.x = x }
 }
+group Dog --> @constructor(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof")
+                    # one-line group: @ is a method
+err_name Neg(a, b) { *{{if Error(a < 0 or b < 0) print("No negatives")}}* }
+Neg(x, 2)           # runs the stored check: true if it fired
+y = ? "N: " input_type = num *{{if Neg(y, 0)}}*
+r = requests.get(url, {params: {q: "cats"}})
+r.status_code; r.json(); r.text   # also post/put/delete
 module tools : start
   define twice(n) { return n * 2 }
 end                 # tools.twice(4), use tools

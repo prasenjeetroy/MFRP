@@ -79,6 +79,26 @@ class Function:
         return f"<function {self.name}({', '.join(self.params)})>"
 
 
+class ErrorCheck:
+    """err_name Negative(a, b) { *{{if Error(...) handler}}* }: a stored check.
+
+    Calling it runs the checks in order; the first whose condition is true runs
+    its handler, and the call gives true.  If none fires it gives false."""
+
+    dsl_type = "err_name"
+
+    def __init__(self, name, params, clauses, closure, checks=None, origin=None):
+        self.name = name
+        self.params = params
+        self.clauses = clauses
+        self.closure = closure
+        self.checks = checks or {}
+        self.origin = origin
+
+    def __repr__(self):
+        return f"<err_name {self.name}({', '.join(self.params)})>"
+
+
 class Group:
     """A group (BDAI Script's class): fields with defaults plus methods.
 
@@ -368,6 +388,8 @@ class Interpreter:
         self._modules: dict[str, Module] = {}   # saved name -> its module, imported once
         self._importing: list[str] = []     # imports in progress, to catch a cycle
         self._deadline = 0.0
+        from .http import HttpClient
+        self.http = HttpClient()            # requests.get(...): public addresses only
         from .builtins import install       # local import avoids a cycle
         install(self)
         self._builtins = dict(self.globals.vars)   # what an imported script starts with
@@ -384,6 +406,7 @@ class Interpreter:
         self._deadline = started + self.max_seconds
         self.steps = 0
         self.waited_ms = 0.0
+        self.http.reset()
         if isinstance(stdin, list):
             self.input_lines = list(stdin)
         else:
@@ -506,6 +529,28 @@ class Interpreter:
 
     def exec_ChainEnd(self, node, env):
         return None
+
+    def exec_ErrNameDecl(self, node, env):
+        env.define(node.name, ErrorCheck(node.name, node.params, node.clauses, env,
+                                         node.checks, self.file))
+
+    def run_check(self, check, args, node):
+        """Negative(x, y): the first check that fires runs its handler; true if one did."""
+        if len(args) != len(check.params):
+            self.error(node, f"{check.name}() takes {len(check.params)} arguments, got {len(args)}")
+        scope = Environment(check.closure)
+        for name, value in zip(check.params, args):
+            scope.define(name, value)
+        if check.checks:
+            caught = self.check_params(check, scope, node)
+            if caught is not None:
+                self.handle(*caught, scope)
+                return True
+        for _, arg, handler, _ in check.clauses:
+            if truthy(self.eval(arg, scope)):
+                self.handle(handler, f"{check.name}(...) check failed", scope)
+                return True
+        return False
 
     def exec_FnDecl(self, node, env):
         env.define(node.name, Function(node.name, node.params, node.body, env, self.file,
@@ -712,7 +757,12 @@ class Interpreter:
                 env.define(name, module.members[name])
 
     def import_module(self, node):
-        """Find, run (once) and return the saved script `node.module` names."""
+        """Find, run (once) and return the saved script `node.module` names.
+
+        `import requests` is the built-in web module, as in Python."""
+        builtin_module = self._builtins.get(node.module)
+        if isinstance(builtin_module, Module):
+            return builtin_module
         if self.importer is None:
             self.error(node, "import works with your saved scripts: run this in DSL Studio "
                              "(or, in the terminal, keep name.bdai next to this file)",
@@ -1247,6 +1297,8 @@ class Interpreter:
         """Run an error handler.  Inside it, `err` is the error message."""
         scope = Environment(env, block=True)
         scope.define("err", ErrorText(message))
+        if handler is None:                         # *{{if Negative(a, b)}}*: it said it already
+            return None
         if isinstance(handler, A.Terminate):        # ... -> terminate: run it, then stop
             if handler.handler is not None:
                 self.eval(handler.handler, scope)
@@ -1322,6 +1374,8 @@ class Interpreter:
                 self.file = caller_file
         if isinstance(callee, Group):
             return self.instantiate(callee, args, node)
+        if isinstance(callee, ErrorCheck):
+            return self.run_check(callee, args, node)
         self.error(node, f"{type_name(callee)} is not callable")
 
 
@@ -1337,6 +1391,7 @@ TYPE_TESTS = {
     "int": lambda v: isinstance(v, int) and not isinstance(v, bool),
     "float": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
     "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "num": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
     "bool": lambda v: isinstance(v, bool),
     "dict": lambda v: isinstance(v, dict),
     "set": lambda v: isinstance(v, DSLSet),
@@ -1394,7 +1449,9 @@ def same_value(a, b) -> bool:
 
 
 def convert_input(answer: str, kind: str, fail):
-    """Turn typed text into the input_type asked for (str, int, float, number, bool)."""
+    """Turn typed text into the input_type asked for (str, int, float, number or num, bool).
+
+    number and num are the same: any number, whole (5) or not (2.5)."""
     text = answer.strip()
     if kind == "str":
         return answer
@@ -1408,7 +1465,7 @@ def convert_input(answer: str, kind: str, fail):
         if kind == "int":
             return int(text)
         number = float(text)
-        if kind == "number" and number.is_integer() and "." not in text and "e" not in text.lower():
+        if kind in ("number", "num") and number.is_integer() and "." not in text and "e" not in text.lower():
             return int(text)
         return number
     except ValueError:

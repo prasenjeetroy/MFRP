@@ -35,6 +35,8 @@ class Context:
     static_dir: str = os.path.join(ROOT, "static")
     secure_cookies: bool = False
     dsl_timeout: float = 5.0
+    # requests.get(...) in BDAI Script: BDAI_DSL_WEB=0 turns web requests off.
+    dsl_web: bool = field(default_factory=lambda: os.environ.get("BDAI_DSL_WEB", "1") != "0")
     # Access control (all optional; see "Locking the Hub" in README.md).
     allow_registration: bool = True
     access_key: str | None = None      # normal users need it to register and log in

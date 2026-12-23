@@ -77,6 +77,9 @@ def _made_names(nodes) -> set:
         elif isinstance(node, A.FnDecl):
             made.add(node.name)
             made.update(node.params)
+        elif isinstance(node, A.ErrNameDecl):
+            made.add(node.name)
+            made.update(node.params)
         elif isinstance(node, A.FnLit):
             made.update(node.params)
         elif isinstance(node, (A.For, A.ListComp)):
@@ -106,7 +109,7 @@ def _star_names(module: str, importer, seen: set) -> set | None:
         return None
     names = set()
     for stmt in program.body:                          # top-level names only
-        if isinstance(stmt, A.FnDecl):
+        if isinstance(stmt, (A.FnDecl, A.ErrNameDecl)):
             names.add(stmt.name)                        # not its parameters
         elif isinstance(stmt, A.ExprStmt):
             names |= _made_names([stmt.expr])           # x = 1

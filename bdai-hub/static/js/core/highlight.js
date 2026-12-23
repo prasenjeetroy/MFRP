@@ -12,9 +12,9 @@ import { escapeHtml } from "./dom.js";
 
 const LANGS = {
   bdai: {
-    keywords: "let const define return if elif else while for in break continue and or not group module start end use import from as after delay blink loop input_type terminate try except finally",
+    keywords: "let const define return if elif else while for in break continue and or not group module start end use import from as after delay blink loop input_type terminate try except finally err_name",
     constants: "true false null None True False pi e self err",
-    builtins: "print warn clr_scrn time clock len range map filter reduce sort dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std sqrt str num int float bool list set dict matrix identity zeros sorted reversed any all chr ord divmod bin oct hex isinstance input help keys values push pop zip enumerate Error ZeroDivisionError ValueError TypeError IndexError KeyError NameError AttributeError EOFError AssertionError ImportError",
+    builtins: "print warn requests clr_scrn time clock len range map filter reduce sort dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std sqrt str num int float bool list set dict matrix identity zeros sorted reversed any all chr ord divmod bin oct hex isinstance input help keys values push pop zip enumerate Error ZeroDivisionError ValueError TypeError IndexError KeyError NameError AttributeError EOFError AssertionError ImportError ConnectionError TimeoutError HTTPError",
     comment: "#",
     longComment: "&#[^]*?(?:#&|$(?![^]))",     // &# ... #&, over several lines
   },
@@ -54,7 +54,7 @@ function compile(lang) {
     `(\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[+-]?\\d+)?\\b)`,  // 3 number
     `(@\\w+)`,                                        // 4 decorator
     `([A-Za-z_]\\w*)`,                                // 5 word
-    `(\\*\\{\\{|\\}\\}\\*|==>|\\|>|=>|==|!=|<=|>=|\\*\\*|[-+*/%=<>!?@])`,    // 6 operator
+    `(\\*\\{\\{|\\}\\}\\*|==>|-->|\\|>|=>|==|!=|<=|>=|\\*\\*|[-+*/%=<>!?@])`,    // 6 operator
   ].join("|"), "g" + (spec.caseInsensitive ? "i" : ""));
   const norm = (s) => (spec.caseInsensitive ? s.toLowerCase() : s);
   cache[lang] = {

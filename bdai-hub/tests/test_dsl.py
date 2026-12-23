@@ -1098,3 +1098,196 @@ class Part2Tests(unittest.TestCase):
                          ["hi", "2"])
         self.assertEqual(error_of('print(1)\n&# not closed')["line"], 2)
         self.assertEqual(error_of('&# one\ntwo #&\nprint(x)')["line"], 3)    # lines still count
+
+
+class Part3Tests(unittest.TestCase):
+    """One-line groups, err_name (stored checks), input_type = num, requests."""
+
+    def test_one_line_group(self):
+        src = ('group GroupName --> @constructor(name) ==> self.name=name; '
+               '@any_function() ==> print("any_function") # \'@\' denotes a function\n'
+               'g = GroupName("Asha")\nprint(g.name)\ng.any_function()\nprint(g)')
+        self.assertEqual(output(src), ["Asha", "any_function", '<GroupName name="Asha">'])
+
+    def test_one_line_methods_can_hold_several_statements(self):
+        src = ('group Point --> let y = 0; @constructor(x, y) ==> self.x = x; self.y = y; '
+               '@dist() ==> (self.x ** 2 + self.y ** 2) ** 0.5\n'
+               'print(Point(3, 4).dist())\nprint("after")')
+        self.assertEqual(output(src), ["5", "after"])
+
+    def test_at_members_in_a_group_block(self):
+        src = ('group Shape {\n  let sides = 0\n  @constructor(n: int) { self.sides = n }\n'
+               '  @describe() ==> t"{self.sides} sides"\n  define twice() { return self.sides * 2 }\n}\n'
+               'print(Shape(3).describe(), Shape(4).twice())')
+        self.assertEqual(output(src), ["3 sides 8"])
+        self.assertIn("'@name() ==> ...'", error_of('group G --> print("x")')["message"])
+        self.assertIn("already has a member", error_of("group G --> @a() ==> 1; @a() ==> 2")["message"])
+        self.assertIn("with brackets", error_of("group G --> @a ==> 1")["message"])
+
+    def test_err_name_called_like_a_function(self):
+        src = ('err_name Negative(a, b){ # for params\n'
+               '   *{{if Error(a <= 0 or b <= 0) print("Neither a nor b can be negative")}}*\n}\n'
+               'print(Negative(1, 2))\nprint(Negative(-1, 2))\n'
+               'define area(w, h) {\n  if Negative(w, h) { return null }\n  return w * h\n}\n'
+               'print(area(2, 3), area(-2, 3), type(Negative))')
+        self.assertEqual(output(src), ["false", "Neither a nor b can be negative", "true",
+                                       "Neither a nor b can be negative", "6 null err_name"])
+
+    def test_err_name_inside_a_handler(self):
+        base = 'err_name Negative(a, b) { *{{if Error(a < 0 or b < 0) print("No negatives")}}* }\n'
+        self.assertEqual(output(base + 'r = 10 / 2 *{{if Negative(-1, 5)}}*\nprint(r)'),
+                         ["No negatives", "null"])             # it fired: 10 / 2 didn't run
+        self.assertEqual(output(base + 'r = 10 / 2 *{{if Negative(1, 5)}}*\nprint(r)'), ["5"])
+        r = run_with(base + 'n = ? "Number: " input_type = num *{{if ValueError print("Enter a number") '
+                     'elif Negative(n, 1)}}*\nprint(n, type(n))', "abc\n-3\n2.5")
+        self.assertEqual([o["text"] for o in r["output"]],
+                         ["Number: abc", "Enter a number", "Number: -3", "No negatives", "Number: 2.5",
+                          "2.5 number"])
+        r = run(base + 'x = 1 *{{if Negative(-1, 0) -> terminate}}*\nprint("never")')
+        self.assertEqual(([o["text"] for o in r["output"]], r["terminated"]), (["No negatives"], {"line": 2}))
+        # any function that gives true/false works the same way
+        self.assertEqual(output('define big(x) { return x > 5 }\ny = 1 *{{if big(9) print("too big")}}*'),
+                         ["too big"])
+
+    def test_err_name_mistakes(self):
+        self.assertIn("use Error(condition)", error_of('err_name Bad(x) { *{{if ValueError print("x")}}* }')["message"])
+        self.assertIn("has no checks", error_of("err_name Bad(x) { }")["message"])
+        self.assertIn("takes 1 arguments", error_of("err_name A(x) { *{{if Error(x) -> terminate}}* }\nA()")["message"])
+        r = run('err_name Small(x) { *{{if Error(x < 10) print("Too small") -> terminate}}* }\n'
+                'Small(50)\nSmall(5)\nprint("never")')
+        self.assertEqual(([o["text"] for o in r["output"]], r["terminated"]), (["Too small"], {"line": 1}))
+
+    def test_input_type_num(self):
+        r = run_with('a = ? "N: " input_type = num\nb = ? "N: " input_type = num\nprint(a, type(a), b)', "4\n2.5")
+        self.assertEqual(r["output"][-1]["text"], "4 number 2.5")
+        self.assertEqual(output('define f(x: num) { print(x) }\nf(1.5)'), ["1.5"])
+
+    def test_lint_knows_the_new_names(self):
+        from bdai.dsl import lint
+        src = ('err_name Neg(a) { *{{if Error(a < 0) print("x")}}* }\nprint(Neg(1))\n'
+               'group G --> @constructor(v) ==> self.v = v\nprint(G(1).v, requests)')
+        self.assertEqual(lint.check(src), [])
+
+
+class RequestsTests(unittest.TestCase):
+    """requests.get/post: tried against a little local server.  Scripts normally
+    may only reach public addresses, so these tests allow local ones."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, status, payload, headers=()):
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                for key, value in headers:
+                    self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path.startswith("/redirect"):
+                    self.send_response(302)
+                    self.send_header("Location", "/moved")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if self.path == "/big":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"x" * 2_000_001)
+                    return
+                self.reply(404 if self.path == "/missing" else 200,
+                           {"path": self.path, "token": self.headers.get("X-Token")})
+
+            def do_POST(self):
+                data = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                self.reply(201, {"got": data, "type": self.headers["Content-Type"]})
+
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def run_web(self, source, private=True):
+        interp = Interpreter()
+        interp.http.allow_private = private
+        return interp.run(source.replace("BASE", self.base))
+
+    def texts(self, source):
+        result = self.run_web(source)
+        if not result["ok"]:
+            raise AssertionError(result["error"]["pretty"])
+        return [o["text"] for o in result["output"]]
+
+    def test_get_with_params_headers_and_json(self):
+        src = ('import requests\nr = requests.get("BASE/users", {params: {q: "cats", page: 2}, '
+               'headers: {"X-Token": "abc"}})\n'
+               'print(r, r.status_code, r.ok, r.json()["path"], r.json().token, r.headers["content-type"])')
+        self.assertEqual(self.texts(src),
+                         ["<Response [200]> 200 true /users?q=cats&page=2 abc application/json"])
+
+    def test_post_json_and_form(self):
+        src = ('p = requests.post("BASE/p", {json: {name: "Asha", tags: {1, 2}}})\n'
+               'print(p.status_code, p.json().got, p.json().type)\n'
+               'print(requests.post("BASE/p", {data: {a: 1, b: true}}).json().got)')
+        self.assertEqual(self.texts(src), ['201 {"name": "Asha", "tags": [1, 2]} application/json',
+                                           "a=1&b=true"])
+
+    def test_redirects_status_errors_and_from_import(self):
+        src = ('from requests import get\nr = get("BASE/redirect")\nprint(r.json().path)\n'
+               'm = get("BASE/missing")\nprint(m.ok)\n'
+               'try { m.raise_for_status() } except HTTPError { print("HTTPError") }\n'
+               'try { requests.head("BASE/x").json() } except ValueError { print(err) }')
+        self.assertEqual(self.texts(src), ["/moved", "false", "HTTPError", "The response is not JSON (it starts: '')"])
+
+    def test_limits(self):
+        self.assertIn("too big", self.run_web('requests.get("BASE/big")')["error"]["message"])
+        r = self.run_web('for i in range(25) { requests.get("BASE/") }')
+        self.assertIn("at most 20 per run", r["error"]["message"])
+        r = self.run_web('try { requests.get("http://127.0.0.1:1/") } except ConnectionError { print("down") }')
+        self.assertEqual([o["text"] for o in r["output"]], ["down"])
+        self.assertIn("Unknown option 'bogus'", self.run_web('requests.get("BASE/", {bogus: 1})')["error"]["message"])
+
+    def test_private_addresses_are_refused_by_default(self):
+        for url in ("BASE/", "http://localhost/", "http://169.254.169.254/latest/meta-data",
+                    "http://10.1.2.3/", "http://[::1]/", "http://[::ffff:127.0.0.1]/"):
+            error = self.run_web(f'requests.get("{url}")', private=False)["error"]
+            self.assertEqual(error["kind"], "ConnectionError", url)
+            self.assertIn("private or local address", error["message"])
+        for url in ("file:///etc/passwd", "ftp://example.com/", "http://user:pw@example.com/"):
+            self.assertEqual(self.run_web(f'requests.get("{url}")', private=False)["error"]["kind"], "ValueError")
+
+    def test_a_redirect_to_a_private_address_is_refused(self):
+        from bdai.dsl import http
+        client = http.HttpClient()
+        sent = []
+
+        def fake_send(method, url, headers, body, timeout):
+            sent.append(url)
+            if len(sent) == 1:                      # the public site redirects inward
+                return http.Response(302, "Found", http._Headers({"Location": "http://127.0.0.1/admin"}),
+                                     b"", url, 1)
+            return http.HttpClient._send(client, method, url, headers, body, timeout)
+        client._send = fake_send
+        with self.assertRaises(Exception) as caught:
+            client.request("GET", "http://example.com/")
+        self.assertIn("private or local address", str(caught.exception))
+
+    def test_switched_off(self):
+        interp = Interpreter()
+        interp.http.enabled = False
+        r = interp.run('requests.get("https://example.com")')
+        self.assertIn("turned off", r["error"]["message"])

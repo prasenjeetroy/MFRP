@@ -27,14 +27,17 @@ Grammar (EBNF-ish, lowest precedence first):
                 | "--" "after" "time" "(" expr ")" ( block | statement )
                 | "--" "blink" part ("," part)* ("," "loop" "(" ")" "while" expr ("," "clr_scrn")?)?
     part       := "clr_scrn" | expr ("after" "time" "(" expr ")")?
-    group      := "group" IDENT "{" ( "let" IDENT ("=" expr)? | fn_decl )* "}"
+    group      := "group" IDENT ( "{" member* "}" | "-->" member (";" member)* )
+    member     := "let" IDENT ("=" expr)? | fn_decl | "@" IDENT "(" params? ")" ( "==>" expr | block )
+                                            @constructor is __constructor__
+    err_name   := "err_name" IDENT "(" params? ")" "{" guard+ "}"   a stored, reusable check
     module     := "module" IDENT ":" "start" statement* "end"
     use        := "use" IDENT
     import     := "import" (IDENT | STRING "as" IDENT) ("as" IDENT)?
                 | "from" (IDENT | STRING) "import" ("*" | IDENT ("," IDENT)*)
 
 `group`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `const`, `define`,
-`try`, `except`, `finally`,
+`try`, `except`, `finally`, `err_name`,
 `input_type`, `row1`, `row2`, ... and `clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
 positions, so older scripts that use them as variable names still work.
 
@@ -72,7 +75,7 @@ from .lexer import Token, tokenize
 
 COMPARISON_OPS = ("==", "!=", "<", ">", "<=", ">=")
 ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=")
-INPUT_TYPES = ("str", "int", "float", "number", "bool")
+INPUT_TYPES = ("str", "int", "float", "number", "num", "bool")
 
 
 class Parser:
@@ -179,8 +182,11 @@ class Parser:
             if self.old_fn():
                 self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
             if t.value == "group" and nxt.type == "IDENT" and after_next.type == "OP" \
-                    and after_next.value == "{":
+                    and after_next.value in ("{", "-->"):
                 return self.group_stmt()
+            if t.value == "err_name" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == "(":
+                return self.err_name_stmt()
             if t.value == "module" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == ":":
                 return self.module_stmt()
@@ -332,39 +338,123 @@ class Parser:
         return self.node(A.Import, t, module, None, names)
 
     def group_stmt(self):
+        """group Name { ... }  or, on one line,
+        group Name --> @constructor(name) ==> self.name = name; @hi() ==> print("hi")"""
         t = self.advance()                       # "group"
         name = self.advance().value
-        self.expect_op("{", f" after the group name '{name}'")
         fields, methods, seen = [], [], set()
+
+        def member():
+            tok = self.tok
+            member_name = self.group_member(name, fields, methods)
+            if member_name in seen:
+                self.error(f"Group '{name}' already has a member called '{member_name}'", tok)
+            seen.add(member_name)
+
+        if self.check_op("-->"):                 # the one-line form
+            self.advance()
+            if self.at_end_of_statement():
+                self.error(f"Write the members after -->, e.g. group {name} --> "
+                           "@constructor(x) ==> self.x = x; @show() ==> print(self.x)")
+            member()
+            while self.check_op(";") and self.member_starts(1):
+                self.advance()
+                member()
+            return self.node(A.GroupDecl, t, name, fields, methods)
+        self.expect_op("{", f" after the group name '{name}'")
         self.skip_newlines()
         while not self.check_op("}"):
             if self.check("EOF"):
                 self.error(f"Group '{name}' is missing its closing '}}'", t)
-            member = self.tok
-            if self.old_fn():
-                self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
-            if self.check("IDENT", "define") and self.peek_tok().type == "IDENT":
-                method = self.fn_stmt()
-                member_name = method.name
-                methods.append(method)
-            elif self.check_kw("let"):
-                self.advance()
-                member_name = self.expect_ident(" after 'let'")
-                value = None
-                if self.check_op("="):
-                    self.advance()
-                    value = self.expression()
-                fields.append((member_name, value))
-            else:
-                self.error("Inside a group, write 'let field = value' or "
-                           f"'define name() {{ ... }}', not {self.describe(member)}")
-            if member_name in seen:
-                self.error(f"Group '{name}' already has a member called '{member_name}'", member)
-            seen.add(member_name)
+            member()
             self.end_statement()
             self.skip_newlines()
         self.advance()
         return self.node(A.GroupDecl, t, name, fields, methods)
+
+    def member_starts(self, offset=0) -> bool:
+        """Does a group member (@name, let, define name) start at this token?"""
+        t, nxt = self.peek_tok(offset), self.peek_tok(offset + 1)
+        return ((t.type == "OP" and t.value == "@") or (t.type == "KEYWORD" and t.value == "let")
+                or (t.type == "IDENT" and t.value == "define" and nxt.type == "IDENT"))
+
+    def group_member(self, group, fields, methods) -> str:
+        """One member: let field = value, define name() { }, or @name() ==> expr."""
+        member = self.tok
+        if self.old_fn():
+            self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
+        if self.check("IDENT", "define") and self.peek_tok().type == "IDENT":
+            method = self.fn_stmt()
+            methods.append(method)
+            return method.name
+        if self.check_op("@"):                   # @name(params) ==> expr  /  @name(params) { }
+            self.advance()
+            name = self.expect_ident(" after '@' (a method name, e.g. @show())")
+            if name == "constructor":
+                name = "__constructor__"
+            if not self.check_op("("):
+                self.error(f"Write @{name}(...) with brackets, even with no parameters: @{name}()")
+            params, checks = self.params()
+            if self.check_op("==>", "=>"):
+                arrow = self.advance()
+                if self.check_op("--"):          # @wave() ==> -- blink ...
+                    body = [self.timing_stmt()]
+                else:
+                    first = self.expression()
+                    body = [self.node(A.ExprStmt, arrow, first)]
+                    # ==> self.x = x; self.y = y: more statements, until the next member
+                    while self.check_op(";") and not self.member_starts(1):
+                        self.advance()
+                        body.append(self.statement())
+                    if isinstance(body[-1], A.ExprStmt):     # the last value is the result
+                        last = body[-1]
+                        body[-1] = A.Return(last.expr, line=last.line, col=last.col)
+            elif self.check_op("{"):
+                body = self.block(f"method '{name}'")
+            else:
+                self.error(f"After @{name}(...) write ==> and what it does, "
+                           f"e.g. @{name}() ==> print(\"hi\"), or a {{ block }}")
+            methods.append(self.node(A.FnDecl, member, name, params, body, checks))
+            return name
+        if self.check_kw("let"):
+            self.advance()
+            name = self.expect_ident(" after 'let'")
+            value = None
+            if self.check_op("="):
+                self.advance()
+                value = self.expression()
+            fields.append((name, value))
+            return name
+        self.error("Inside a group, write 'let field = value', 'define name() { ... }' or "
+                   f"'@name() ==> ...', not {self.describe(member)}")
+
+    def err_name_stmt(self):
+        """err_name Negative(a, b) { *{{if Error(a < 0 or b < 0) print("No negatives")}}* }"""
+        t = self.advance()                       # "err_name"
+        name = self.advance().value
+        params, checks = self.params()
+        self.expect_op("{", f" to start err_name {name}'s checks")
+        self.skip_newlines()
+        clauses = []
+        while self.check_op("*{{"):
+            self.advance()
+            got = self.catch_clauses()
+            if not got:
+                self.error("Inside *{{ }}* write a check, e.g. *{{if Error(a < 0) print(\"Negative\")}}*")
+            self.expect_op("}}*", " to close the checks")
+            clauses += got
+            self.skip_newlines()
+        if not self.check_op("}"):
+            self.error(f"err_name {name} {{ }} holds only *{{{{ }}}}* checks, e.g. "
+                       f"err_name {name}(a) {{ *{{{{if Error(a < 0) print(\"Negative\")}}}}* }}")
+        self.advance()
+        if not clauses:
+            self.error(f"err_name {name} has no checks: put *{{{{if Error(...) ...}}}}* inside", t)
+        for kind, arg, _, _ in clauses:
+            if arg is None:
+                self.error(f"Inside err_name, use Error(condition) checks; '{kind}' is caught where "
+                           f"the value is made, e.g. x = ? \"...\" input_type = int *{{{{if {kind} ...}}}}*", t)
+        return self.node(A.ErrNameDecl, t, name, params, clauses, checks)
 
     def module_stmt(self):
         t = self.advance()                       # "module"
@@ -621,7 +711,27 @@ class Parser:
             self.error("The first check starts with 'if'; 'elif' comes after it, e.g. "
                        "*{{if ValueError print(\"Not a number\") elif Error(n < 0) print(\"Negative\")}}*")
         while (self.check_kw("if") or (clauses and self.check_kw("elif"))) \
-                and self.peek_tok().type == "IDENT" and self.peek_tok().value in ERROR_TYPES:
+                and self.peek_tok().type == "IDENT":
+            if self.peek_tok().value not in ERROR_TYPES:
+                after = self.peek_tok(2)
+                if not (after.type == "OP" and after.value == "("):
+                    break
+                # if Negative(a, b): a stored check (err_name), or any function giving true/false
+                self.advance()
+                t = self.tok
+                arg = self.postfix()
+                handler = None
+                if not (self.at_end_of_statement() or self.check_op("}}*", "->")
+                        or self.check_kw("if", "elif")):
+                    handler = self.pipe()
+                if self.check_op("->"):
+                    arrow = self.advance()
+                    if not (self.tok.type == "IDENT" and self.tok.value == "terminate"):
+                        self.error("After -> write terminate, e.g. *{{if Negative(a, b) -> terminate}}*")
+                    self.advance()
+                    handler = self.node(A.Terminate, arrow, handler)
+                clauses.append(("Error", arg, handler, None))
+                continue
             self.advance()
             t = self.advance()
             arg = None

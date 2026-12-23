@@ -43,8 +43,16 @@ def builtin(name: str, min_args: int = 0, max_args: int | None = None, category:
 def install(interp):
     """Copy every registered built-in (and constant) into a fresh interpreter."""
     from . import ml_builtins  # noqa: F401  -- importing registers the ML functions
+    from .interpreter import Module
+    modules: dict[str, dict] = {}
     for name, fn, doc, lo, hi, cat in _REGISTRY:
-        interp.define_builtin(name, fn, doc, lo, hi, cat)
+        if "." in name:                        # requests.get lives in the requests module
+            module, member = name.split(".", 1)
+            modules.setdefault(module, {})[member] = Builtin(name, fn, doc, lo, hi, cat)
+        else:
+            interp.define_builtin(name, fn, doc, lo, hi, cat)
+    for module, members in modules.items():
+        interp.globals.define(module, Module(module, members))
     interp.globals.define("pi", math.pi)
     interp.globals.define("e", math.e)
     for name, value in (("None", None), ("True", True), ("False", False)):
@@ -761,3 +769,30 @@ def b_pct(interp, args, node):
     """pct(0.953, digits?) -- format a fraction as a percentage: "95.3%"."""
     digits = _int(args[1]) if len(args) > 1 else 1
     return f"{_num(args[0]) * 100:.{digits}f}%"
+
+
+# ---------------------------------------------------------------------------
+# Web requests, as in Python's requests library (the network code is in http.py)
+# ---------------------------------------------------------------------------
+
+def _request(method):
+    def fn(interp, args, node):
+        asked = time.perf_counter()
+        try:
+            return interp.http.request(method, args[0], args[1] if len(args) > 1 else None)
+        finally:                                # waiting for the network isn't running
+            interp._deadline += time.perf_counter() - asked
+    return fn
+
+
+for _method, _doc in [
+    ("get", 'requests.get(url, options?) -- fetch a web page or API, as in Python: r = requests.get("https://api.github.com/zen"); print(r.status_code, r.text). The options are a dict: {params: {q: "cats"}} adds ?q=cats, {headers: {...}}, {timeout: 5}. The answer has r.status_code, r.ok, r.text, r.json(), r.headers, r.url and r.raise_for_status(). The request comes from the server, so only public internet addresses work.'),
+    ("post", 'requests.post(url, options?) -- send data: requests.post(url, {json: {name: "Asha"}}) sends JSON; {data: {a: 1}} sends a form. Also headers, params, timeout.'),
+    ("put", "requests.put(url, options?) -- like requests.post, with PUT."),
+    ("patch", "requests.patch(url, options?) -- like requests.post, with PATCH."),
+    ("delete", "requests.delete(url, options?) -- send a DELETE request."),
+    ("head", "requests.head(url, options?) -- only the status and headers, no text."),
+]:
+    _fn = _request(_method.upper())
+    _fn.__doc__ = _doc
+    builtin(f"requests.{_method}", 1, 2, "web")(_fn)

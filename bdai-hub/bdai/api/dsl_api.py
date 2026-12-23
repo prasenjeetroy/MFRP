@@ -41,6 +41,7 @@ def register(app, ctx):
         source = _source(req)
         body = req.json_object()
         interp = Interpreter(max_seconds=ctx.dsl_timeout)
+        interp.http.enabled = ctx.dsl_web               # public addresses only (see dsl/http.py)
         if "answers" in body:
             # DSL Studio's console: the answers typed so far.  When the script
             # asks for one more, it stops and the result's "input" holds the

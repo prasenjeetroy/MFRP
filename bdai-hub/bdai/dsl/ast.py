@@ -232,6 +232,19 @@ class ParamCheck(Node):
 
 
 @dataclass
+class ErrNameDecl(Node):
+    """err_name Negative(a, b) { *{{if Error(a < 0 or b < 0) print("...")}}* }
+
+    A stored check: Negative(x, y) runs its checks (the first that fires runs
+    its handler) and gives true if one fired; *{{if Negative(x, y)}}* uses it
+    like an Error(...) check."""
+    name: str
+    params: list
+    clauses: list
+    checks: dict = field(default_factory=dict)   # {param: ParamCheck}
+
+
+@dataclass
 class FnDecl(Node):
     name: str
     params: list

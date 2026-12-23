@@ -182,6 +182,7 @@ def folder_importer(folder: str):
 
 def repl():
     interp = Interpreter(max_seconds=30)
+    interp.http.allow_private = True        # your own computer: localhost is fine
     interp.importer = folder_importer(".")
     print("BDAI Script REPL -- type help() for built-ins, exit or Ctrl+D to quit.")
     buffer = []
@@ -230,6 +231,7 @@ def main(argv=None) -> int:
         print(A.dump(parse(source)))
         return 0
     interp = Interpreter(max_seconds=args.timeout)
+    interp.http.allow_private = True        # your own computer: localhost is fine
     interp.importer = folder_importer(os.path.dirname(args.file) if args.execute is None else ".")
     return 0 if run_source(interp, source, pause=not args.fast) else 1
 
