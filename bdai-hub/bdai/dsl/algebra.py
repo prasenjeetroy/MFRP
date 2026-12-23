@@ -1,0 +1,613 @@
+"""
+bdai.dsl.algebra -- the algebra module: equations written as text, solved exactly.
+
+    algebra.solve("3x = 2")                        [0.666667]   (2/3)
+    algebra.solve("3x**2 + 4x + 3 = 0")            two complex solutions
+    algebra.solve(["x + y = 3", "x - y = 1"])      {x: 2, y: 1}
+    algebra.solve("2x + 3y = 6", "x")              ["3 - 3y/2"]  (x in terms of y)
+    algebra.steps("3x = 2")                        prints the working, gives the answer
+    algebra.expand("(x + 1)**2")                   "x**2 + 2x + 1"
+    algebra.factor("x**2 - 5x + 6")                "(x - 2)(x - 3)"
+
+The text is read like maths on paper: `3x` and `2(x + 1)` and `(x + 1)(x - 1)`
+multiply, `^` is a power like `**`.  Coefficients are kept as exact fractions
+(0.5 is 1/2), so 3x = 2 gives exactly 2/3, and a polynomial's rational roots
+are found exactly (the rational root theorem) before any rounding: only what
+is left after them, of degree 3 or more, is solved numerically.
+"""
+
+from __future__ import annotations
+
+import cmath
+import math
+import re
+from fractions import Fraction
+
+from .builtins import builtin
+from .errors import DSLRuntimeError
+from .interpreter import format_number, to_str, type_name
+from .mathlib import _poly_roots, _tidy
+
+MAX_TEXT = 2000
+MAX_POWER = 50
+MAX_TERMS = 2000
+
+
+def _fail(message, kind="ValueError"):
+    raise DSLRuntimeError(message, error_type=kind)
+
+
+# ---------------------------------------------------------------------------
+# Polynomials: {monomial: coefficient}, a monomial being ((var, power), ...)
+# ---------------------------------------------------------------------------
+
+class Poly:
+    __slots__ = ("terms",)
+
+    def __init__(self, terms=None):
+        self.terms = {m: c for m, c in (terms or {}).items() if c != 0}
+
+    @staticmethod
+    def const(c):
+        return Poly({(): c})
+
+    @staticmethod
+    def var(name):
+        return Poly({((name, 1),): Fraction(1)})
+
+    def is_const(self):
+        return all(m == () for m in self.terms)
+
+    def const_value(self):
+        return self.terms.get((), Fraction(0))
+
+    def variables(self):
+        return sorted({v for m in self.terms for v, _ in m})
+
+    def degree(self, var=None):
+        return max((sum(p for v, p in m if var is None or v == var) for m in self.terms), default=0)
+
+    def __add__(self, other):
+        out = dict(self.terms)
+        for m, c in other.terms.items():
+            out[m] = out.get(m, 0) + c
+        return Poly(out)
+
+    def __neg__(self):
+        return Poly({m: -c for m, c in self.terms.items()})
+
+    def __sub__(self, other):
+        return self + (-other)
+
+    def __mul__(self, other):
+        out = {}
+        for m1, c1 in self.terms.items():
+            for m2, c2 in other.terms.items():
+                powers = dict(m1)
+                for v, p in m2:
+                    powers[v] = powers.get(v, 0) + p
+                m = tuple(sorted(powers.items()))
+                out[m] = out.get(m, 0) + c1 * c2
+        if len(out) > MAX_TERMS:
+            _fail(f"That expands to more than {MAX_TERMS:,} terms")
+        return Poly(out)
+
+    def __pow__(self, n):
+        result = Poly.const(Fraction(1))
+        for _ in range(n):
+            result = result * self
+        return result
+
+    def coefficients(self, var):
+        """[a_n, ..., a_0] of a polynomial in `var` alone."""
+        out = [Fraction(0)] * (self.degree(var) + 1)
+        for m, c in self.terms.items():
+            out[len(out) - 1 - sum(p for _, p in m)] = c
+        return out
+
+
+# ---------------------------------------------------------------------------
+# Reading the text
+# ---------------------------------------------------------------------------
+
+_TOKEN = re.compile(r"\s*(?:(\d+\.?\d*|\.\d+)|([A-Za-z_]\w*)|(\*\*|==|[-+*/^()=×·]))")
+
+
+def _tokens(text):
+    out, pos = [], 0
+    text = text.rstrip()
+    while pos < len(text):
+        m = _TOKEN.match(text, pos)
+        if not m or m.end() == pos:
+            _fail(f"algebra can't read {text[pos:].strip()[:1]!r} in {text!r}: use numbers, letters, "
+                  "+ - * / ^ ** and brackets", "SyntaxError")
+        number, name, op = m.groups()
+        if number is not None:
+            out.append(("num", Fraction(number)))
+        elif name is not None:
+            out.append(("name", name))
+        else:
+            out.append(("op", {"^": "**", "×": "*", "·": "*", "==": "="}.get(op, op)))
+        pos = m.end()
+    # Maths on paper: 3x, 2(x + 1), (x + 1)(x - 1), x(x + 1) all multiply
+    joined = []
+    for tok in out:
+        if joined and tok[0] in ("num", "name") or (joined and tok == ("op", "(")):
+            prev = joined[-1]
+            if prev[0] == "num" and tok[0] == "num":
+                _fail(f"Two numbers in a row in {text!r}", "SyntaxError")
+            if prev[0] in ("num", "name") or prev == ("op", ")"):
+                joined.append(("op", "*"))
+        joined.append(tok)
+    return joined
+
+
+class _Reader:
+    """expr := term (+|- term)*   term := factor (*|/ factor)*
+    factor := (+|-) factor | atom (** factor)?   atom := number | name | ( expr )"""
+
+    def __init__(self, text):
+        self.text = text
+        self.toks = _tokens(text)
+        self.i = 0
+
+    def peek(self):
+        return self.toks[self.i] if self.i < len(self.toks) else (None, None)
+
+    def take(self, *ops):
+        if self.peek()[0] == "op" and self.peek()[1] in ops:
+            self.i += 1
+            return self.toks[self.i - 1][1]
+        return None
+
+    def whole(self):
+        if not self.toks:
+            _fail("algebra needs an expression, got empty text", "SyntaxError")
+        value = self.expr()
+        if self.i < len(self.toks):
+            kind, val = self.peek()
+            _fail(f"Unexpected {val if kind != 'num' else format_number(float(val))!r} in {self.text!r}",
+                  "SyntaxError")
+        return value
+
+    def expr(self):
+        value = self.term()
+        while (op := self.take("+", "-")):
+            value = value + self.term() if op == "+" else value - self.term()
+        return value
+
+    def term(self):
+        value = self.factor()
+        while (op := self.take("*", "/")):
+            right = self.factor()
+            if op == "*":
+                value = value * right
+            else:
+                if not right.is_const():
+                    _fail(f"algebra solves polynomial equations, and {self.text!r} divides by an expression "
+                          f"with {', '.join(right.variables())} in it. Multiply both sides by it first")
+                if right.const_value() == 0:
+                    _fail(f"{self.text!r} divides by zero", "ZeroDivisionError")
+                value = value * Poly.const(1 / right.const_value())
+        return value
+
+    def factor(self):
+        if self.take("-"):
+            return -self.factor()
+        if self.take("+"):
+            return self.factor()
+        base = self.atom()
+        if self.take("**"):
+            exponent = self.factor()
+            if not exponent.is_const():
+                _fail(f"A power must be a number in {self.text!r}, not an expression with "
+                      f"{', '.join(exponent.variables())}")
+            n = exponent.const_value()
+            if base.is_const() and (n.denominator == 1 if isinstance(n, Fraction) else float(n).is_integer()):
+                b = base.const_value()
+                if b == 0 and n < 0:
+                    _fail(f"0 can't be raised to a negative power in {self.text!r}", "ZeroDivisionError")
+                return Poly.const(b ** int(n))
+            if base.is_const():
+                return Poly.const(float(base.const_value()) ** float(n))
+            if n != int(n) or n < 0:
+                _fail(f"A variable's power must be a whole number 0 or more in {self.text!r}, not "
+                      f"{format_number(float(n))}")
+            if n > MAX_POWER:
+                _fail(f"algebra works with powers up to {MAX_POWER}")
+            return base ** int(n)
+        return base
+
+    def atom(self):
+        kind, value = self.peek()
+        if kind == "num":
+            self.i += 1
+            return Poly.const(value)
+        if kind == "name":
+            self.i += 1
+            if value == "pi":
+                return Poly.const(math.pi)
+            return Poly.var(value)
+        if self.take("("):
+            inner = self.expr()
+            if not self.take(")"):
+                _fail(f"A bracket isn't closed in {self.text!r}", "SyntaxError")
+            return inner
+        if kind is None:
+            _fail(f"{self.text!r} ends too soon", "SyntaxError")
+        _fail(f"Unexpected {value!r} in {self.text!r}", "SyntaxError")
+
+
+def _text(value, what):
+    if not isinstance(value, str):
+        _fail(f"{what} is text, like \"3x = 2\", not a {type_name(value)}", "TypeError")
+    if len(value) > MAX_TEXT:
+        _fail(f"{what} is longer than {MAX_TEXT:,} characters")
+    return value
+
+
+def _expression(text):
+    if "=" in text:
+        _fail(f"{text!r} is an equation; algebra.expand and algebra.factor take an expression "
+              "(no =). To solve it, use algebra.solve")
+    return _Reader(text).whole()
+
+
+def _equation(text):
+    """lhs = rhs as the polynomial lhs - rhs (which is 0); no = means "= 0"."""
+    parts = re.split(r"==|=", text)
+    if len(parts) > 2:
+        _fail(f"An equation has one '=', and {text!r} has {len(parts) - 1}", "SyntaxError")
+    if any(not p.strip() for p in parts):
+        _fail(f"{text!r} needs something on both sides of '='", "SyntaxError")
+    left = _Reader(parts[0].strip()).whole()
+    return left - _Reader(parts[1].strip()).whole() if len(parts) == 2 else left
+
+
+# ---------------------------------------------------------------------------
+# Writing polynomials and numbers
+# ---------------------------------------------------------------------------
+
+def _num_text(c):
+    if isinstance(c, Fraction):
+        return str(c.numerator) if c.denominator == 1 else f"{c.numerator}/{c.denominator}"
+    if isinstance(c, complex):
+        return to_str(c)
+    return format_number(c)
+
+
+def _mono_text(m):
+    return "*".join(v if p == 1 else f"{v}**{p}" for v, p in m)
+
+
+def _poly_text(poly):
+    if not poly.terms:
+        return "0"
+    names = poly.variables()                       # x**3 + 3x**2*y + 3x*y**2 + y**3
+    order = sorted(poly.terms, key=lambda m: (-sum(p for _, p in m), tuple(-dict(m).get(v, 0) for v in names)))
+    out = []
+    for m in order:
+        c = poly.terms[m]
+        negative = c < 0
+        c = -c if negative else c
+        mono = _mono_text(m)
+        if not mono:
+            body = _num_text(c)
+        elif isinstance(c, Fraction) and c.denominator != 1:
+            body = f"{'' if c.numerator == 1 else c.numerator}{mono}/{c.denominator}"
+        elif c == 1:
+            body = mono
+        else:
+            body = f"{_num_text(c)}{mono}"              # 3x**2, 3x*y
+        if not out:
+            out.append(f"-{body}" if negative else body)
+        else:
+            out.append(f"{'-' if negative else '+'} {body}")
+    return " ".join(out)
+
+
+def _value(r):
+    """An exact or rounded root as a BDAI number."""
+    if isinstance(r, Fraction):
+        return r.numerator if r.denominator == 1 else r.numerator / r.denominator
+    if isinstance(r, complex):
+        r = complex(_tidy(r.real, 10), _tidy(r.imag, 10))
+        return r.real if r.imag == 0 else r
+    return _tidy(float(r), 10)
+
+
+def _root_text(r):
+    if isinstance(r, Fraction):
+        exact = _num_text(r)
+        return exact if r.denominator == 1 else f"{exact} (about {format_number(r.numerator / r.denominator)})"
+    return _num_text(_value(r))
+
+
+# ---------------------------------------------------------------------------
+# Solving one polynomial in one variable
+# ---------------------------------------------------------------------------
+
+def _divisors(n, limit=10 ** 12):
+    n = abs(n)
+    if n == 0 or n > limit:
+        return None
+    small = [d for d in range(1, math.isqrt(n) + 1) if n % d == 0]
+    return small + [n // d for d in reversed(small) if d * d != n]
+
+
+def _horner_divide(coeffs, r):
+    """coeffs / (x - r): (quotient, remainder)."""
+    out, acc = [], 0
+    for c in coeffs:
+        acc = acc * r + c
+        out.append(acc)
+    return out[:-1], out[-1]
+
+
+def _rational_roots(coeffs):
+    """Exact rational roots (with repeats) and what is left: (roots, rest)."""
+    if not all(isinstance(c, Fraction) for c in coeffs):
+        return [], coeffs
+    scale = math.lcm(*(c.denominator for c in coeffs))
+    ints = [int(c * scale) for c in coeffs]
+    ps, qs = _divisors(ints[-1]), _divisors(ints[0])
+    if ps is None or qs is None or len(ps) * len(qs) > 20000:
+        return [], coeffs
+    candidates = sorted({Fraction(s * p, q) for p in ps for q in qs for s in (1, -1)})
+    roots = []
+    for r in candidates:
+        while len(coeffs) > 1:
+            quotient, rem = _horner_divide(coeffs, r)
+            if rem != 0:
+                break
+            roots.append(r)
+            coeffs = quotient
+    return roots, coeffs
+
+
+def _exact_sqrt(q):
+    """sqrt of a non-negative Fraction if it is rational, else None."""
+    n, d = q.numerator, q.denominator
+    rn, rd = math.isqrt(n), math.isqrt(d)
+    return Fraction(rn, rd) if rn * rn == n and rd * rd == d else None
+
+
+def _quadratic(a, b, c):
+    disc = b * b - 4 * a * c
+    if isinstance(disc, Fraction) and disc >= 0 and (s := _exact_sqrt(disc)) is not None:
+        return [(-b - s) / (2 * a), (-b + s) / (2 * a)], disc
+    d = cmath.sqrt(float(disc))
+    if disc >= 0:
+        d = d.real
+    return [(-float(b) - d) / (2 * float(a)), (-float(b) + d) / (2 * float(a))], disc
+
+
+def _numeric(coeffs):
+    lead = complex(coeffs[0])
+    found = _poly_roots([complex(c) / lead for c in coeffs])
+    return [r.real if abs(r.imag) < 1e-9 * max(1, abs(r)) else r for r in found]
+
+
+def _solve_one(coeffs):
+    """Every root of [a_n, ..., a_0] (a_n != 0): (rational roots, other roots)."""
+    zeros = 0
+    while len(coeffs) > 1 and coeffs[-1] == 0:      # x * (...): 0 is a root
+        coeffs = coeffs[:-1]
+        zeros += 1
+    exact, rest = _rational_roots(coeffs)
+    exact = [Fraction(0)] * zeros + exact
+    others = []
+    if len(rest) == 2:
+        r = -rest[1] / rest[0]
+        (exact if isinstance(r, Fraction) else others).append(r)
+    elif len(rest) == 3:
+        roots, _ = _quadratic(*rest)
+        for r in roots:
+            (exact if isinstance(r, Fraction) else others).append(r)
+    elif len(rest) > 3:
+        others = _numeric(rest)
+    return exact, others
+
+
+def _distinct(roots):
+    out = []
+    for r in roots:
+        v = _value(r)
+        if not any(abs(complex(v) - complex(_value(o))) <= 1e-9 * max(1, abs(v)) for o in out):
+            out.append(r)
+    return sorted(out, key=lambda r: (isinstance(_value(r), complex), complex(_value(r)).real,
+                                      complex(_value(r)).imag))
+
+
+# ---------------------------------------------------------------------------
+# The solver, with an optional record of the working
+# ---------------------------------------------------------------------------
+
+def _solve(target, variable, say):
+    if isinstance(target, list):
+        if variable is not None:
+            _fail("algebra.solve of several equations finds every variable; leave out the variable",
+                  "TypeError")
+        return _solve_system([_text(t, "Each equation") for t in target], say)
+    text = _text(target, "algebra.solve's equation")
+    poly = _equation(text)
+    say(f"Solve {text.strip()}")
+    names = poly.variables()
+    if variable is not None:
+        variable = _text(variable, "algebra.solve's variable")
+        if variable not in names:
+            _fail(f"{text!r} has no {variable} in it" + (f" (it has {', '.join(names)})" if names else ""))
+    elif len(names) > 1:
+        _fail(f"{text!r} has {', '.join(names)}. Say which to solve for, algebra.solve(equation, \"{names[0]}\"), "
+              "or give one equation per variable as a list")
+    else:
+        variable = names[0] if names else None
+    moved = f"{_poly_text(poly)} = 0"
+    if moved.replace(" ", "") != text.replace(" ", ""):
+        say(f"Everything on one side: {moved}")
+    if variable is None:
+        if poly.terms:
+            say("That is never true, so there is no solution")
+            return []
+        _fail("Both sides are the same, so every number solves it")
+    others = [v for v in names if v != variable]
+    if others:
+        return _make_subject(poly, variable, others, say)
+    coeffs = poly.coefficients(variable)
+    degree = len(coeffs) - 1
+    x = variable
+    if degree == 1:
+        a, b = coeffs
+        say(f"{_poly_text(Poly({((x, 1),): a}))} = {_num_text(-b)}")
+        root = -b / a
+        say(f"{x} = {_num_text(-b)} / {_num_text(a)}" if a != 1 else f"{x} = {_num_text(-b)}")
+        say(f"{x} = {_root_text(root)}")
+        return [_value(root)]
+    if degree == 2:
+        a, b, c = coeffs
+        say(f"A quadratic, a{x}**2 + b{x} + c = 0, with a = {_num_text(a)}, b = {_num_text(b)}, c = {_num_text(c)}")
+        roots, disc = _quadratic(a, b, c)
+        say(f"Discriminant b**2 - 4ac = {_num_text(disc)}: "
+            + ("positive, so two solutions" if disc > 0 else "zero, so one solution" if disc == 0
+               else "negative, so two complex solutions"))
+        say(f"{x} = (-b ± sqrt(b**2 - 4ac)) / 2a = ({_num_text(-b)} ± sqrt({_num_text(disc)})) / {_num_text(2 * a)}")
+        roots = _distinct(roots)
+        say(" or ".join(f"{x} = {_root_text(r)}" for r in roots))
+        return [_value(r) for r in roots]
+    exact, others = _solve_one(coeffs)
+    say(f"A polynomial of degree {degree}")
+    if exact:
+        say("Whole-number and fraction solutions (by trying ±p/q): "
+            + ", ".join(_num_text(r) for r in _distinct(exact)))
+    if others:
+        say(f"The rest, worked out numerically: " + ", ".join(_num_text(_value(r)) for r in _distinct(others)))
+    roots = _distinct(exact + others)
+    say(" or ".join(f"{x} = {_root_text(r)}" for r in roots))
+    return [_value(r) for r in roots]
+
+
+def _make_subject(poly, x, others, say):
+    """Solve a linear equation for x in terms of the other variables: a text answer."""
+    if poly.degree(x) != 1:
+        _fail(f"algebra can solve for {x} in terms of {', '.join(others)} when {x} appears only to the "
+              f"first power (here it has power {poly.degree(x)})")
+    with_x = Poly({tuple(t for t in m if t[0] != x): c for m, c in poly.terms.items() if any(v == x for v, _ in m)})
+    rest = Poly({m: c for m, c in poly.terms.items() if all(v != x for v, _ in m)})
+    if not with_x.is_const():
+        _fail(f"{x} is multiplied by {', '.join(with_x.variables())}, so algebra can't divide by it safely "
+              "(it might be 0)")
+    a = with_x.const_value()
+    answer = _poly_text(-rest * Poly.const(1 / a))
+    say(f"{_poly_text(Poly({((x, 1),): a}))} = {_poly_text(-rest)}")
+    say(f"{x} = {answer}")
+    return [answer]
+
+
+def _solve_system(texts, say):
+    if not texts:
+        _fail("algebra.solve needs at least one equation")
+    polys = [_equation(t) for t in texts]
+    names = sorted({v for p in polys for v in p.variables()})
+    say("Solve together: " + "; ".join(t.strip() for t in texts))
+    if any(p.degree() > 1 for p in polys):
+        _fail("algebra.solve solves several equations together when they are linear (no powers or "
+              "variables multiplied together)")
+    if len(polys) != len(names):
+        _fail(f"{len(polys)} equation{'s' if len(polys) != 1 else ''} with {len(names)} variable"
+              f"{'s' if len(names) != 1 else ''} ({', '.join(names) or 'none'}): give one equation per variable")
+    rows = [[p.terms.get(((v, 1),), Fraction(0)) for v in names] + [-p.const_value()] for p in polys]
+    n = len(names)
+    for col in range(n):                       # Gaussian elimination, exact with fractions
+        pivot = max(range(col, n), key=lambda r: abs(rows[r][col]))
+        if rows[pivot][col] == 0:
+            _fail("These equations have no single solution: either none, or infinitely many "
+                  "(one equation follows from the others)")
+        rows[col], rows[pivot] = rows[pivot], rows[col]
+        for r in range(n):
+            if r != col and rows[r][col] != 0:
+                f = rows[r][col] / rows[col][col]
+                rows[r] = [a - f * b for a, b in zip(rows[r], rows[col])]
+    answer = {}
+    for i, v in enumerate(names):
+        root = rows[i][n] / rows[i][i]
+        say(f"{v} = {_root_text(root)}")
+        answer[v] = _value(root)
+    return answer
+
+
+# ---------------------------------------------------------------------------
+# The module's functions
+# ---------------------------------------------------------------------------
+
+@builtin("algebra.solve", 1, 2, "algebra")
+def b_solve(interp, args, node):
+    """algebra.solve(equation, variable?) -- solve an equation written as text, the way you would on paper: algebra.solve("3x = 2") is [0.666667], algebra.solve("3x**2 + 4x + 3 = 0") gives its two complex solutions, algebra.solve("x**3 = 8x") is [-2.828427, 0, 2.828427]. Always a list: every solution, each once ([] if there is none). Several equations at once, if they are linear: algebra.solve(["x + y = 3", "x - y = 1"]) is {x: 2, y: 1}. With a variable, it makes that the subject: algebra.solve("2x + 3y = 6", "x") is ["3 - 3y/2"]. 3x and 2(x + 1) multiply; ^ is a power like **."""
+    return _solve(args[0], args[1] if len(args) > 1 else None, lambda line: None)
+
+
+@builtin("algebra.steps", 1, 2, "algebra")
+def b_steps(interp, args, node):
+    """algebra.steps(equation, variable?) -- like algebra.solve, but prints the working first: moving everything to one side, the quadratic formula and its discriminant, exact fractions (x = 2/3)."""
+    lines = []
+
+    def say(line):
+        if not lines or lines[-1] != line:           # x + 8 = 0 needs no "x = -8" twice
+            lines.append(line)
+    answer = _solve(args[0], args[1] if len(args) > 1 else None, say)
+    for line in lines:
+        interp.print(line)
+    return answer
+
+
+@builtin("algebra.expand", 1, 1, "algebra")
+def b_expand(interp, args, node):
+    """algebra.expand(expression) -- multiply out the brackets and collect like terms: algebra.expand("(x + 1)**2") is "x**2 + 2x + 1", algebra.expand("(a + b)(a - b)") is "a**2 - b**2"."""
+    return _poly_text(_expression(_text(args[0], "algebra.expand's expression")))
+
+
+@builtin("algebra.factor", 1, 1, "algebra")
+def b_factor(interp, args, node):
+    """algebra.factor(expression) -- break a polynomial in one variable into factors, as far as whole numbers and fractions allow: algebra.factor("x**2 - 5x + 6") is "(x - 2)(x - 3)", algebra.factor("2x**3 - 2x") is "2x(x - 1)(x + 1)". What can't be broken further stays in brackets: algebra.factor("x**2 + 1") is "x**2 + 1"."""
+    text = _text(args[0], "algebra.factor's expression")
+    poly = _expression(text)
+    names = poly.variables()
+    if len(names) > 1:
+        _fail(f"algebra.factor works with one variable; {text!r} has {', '.join(names)}")
+    if not names:
+        return _poly_text(poly)
+    x = names[0]
+    coeffs = poly.coefficients(x)
+    if not all(isinstance(c, Fraction) for c in coeffs):
+        return _poly_text(poly)
+    zeros = 0
+    while len(coeffs) > 1 and coeffs[-1] == 0:
+        coeffs = coeffs[:-1]
+        zeros += 1
+    roots, rest = _rational_roots(coeffs)
+    # (x - p/q) is (qx - p) / q: keep whole numbers inside the brackets
+    counts = {}
+    for r in roots:
+        counts[r] = counts.get(r, 0) + 1
+    scale = Fraction(1)
+    pieces = []
+    for r, k in sorted(counts.items()):
+        q, p = r.denominator, r.numerator
+        lin = Poly({((x, 1),): Fraction(q)}) - Poly.const(Fraction(p))
+        scale /= Fraction(q) ** k
+        pieces.append(f"({_poly_text(lin)})" + (f"**{k}" if k > 1 else ""))
+    rest_poly = Poly({((x, len(rest) - 1 - i),) if len(rest) - 1 - i else (): c for i, c in enumerate(rest)})
+    rest_poly = rest_poly * Poly.const(scale)
+    # pull the number in front out of the rest: 2x**2 + 4 is 2(x**2 + 2)
+    rc = list(rest_poly.terms.values())
+    content = Fraction(math.gcd(*(c.numerator for c in rc)), math.lcm(*(c.denominator for c in rc)))
+    if rest[0] < 0:
+        content = -content
+    rest_poly = rest_poly * Poly.const(1 / content)
+    head = "" if content == 1 else "-" if content == -1 else _num_text(content)
+    xs = "" if not zeros else (x if zeros == 1 else f"{x}**{zeros}")
+    if rest_poly.is_const():                            # every factor was found
+        return head + xs + "".join(pieces) if (pieces or xs) else _num_text(content)
+    rest_text = _poly_text(rest_poly)
+    if not pieces and not xs and not head:
+        return rest_text
+    return head + xs + "".join(pieces) + f"({rest_text})"

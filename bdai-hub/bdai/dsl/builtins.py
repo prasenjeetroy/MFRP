@@ -43,7 +43,7 @@ def builtin(name: str, min_args: int = 0, max_args: int | None = None, category:
 
 def install(interp):
     """Copy every registered built-in (and constant) into a fresh interpreter."""
-    from . import mathlib, ml_builtins  # noqa: F401  -- importing registers their functions
+    from . import algebra, mathlib, ml_builtins  # noqa: F401  -- importing registers their functions
     from .interpreter import Module
     modules: dict[str, dict] = {}
     for name, fn, doc, lo, hi, cat in _REGISTRY:
@@ -62,7 +62,7 @@ def install(interp):
 
 def catalog() -> list[dict]:
     """Documentation of all built-ins and methods (for the IDE side panel)."""
-    from . import ml_builtins  # noqa: F401
+    from . import algebra, mathlib, ml_builtins  # noqa: F401
     return ([{"name": n, "doc": d, "category": c} for n, _, d, _, _, c in _REGISTRY]
             + method_docs())
 
@@ -183,6 +183,11 @@ def b_help(interp, args, node):
             interp.print(fn.doc or f"{fn.name}: no documentation")
         elif isinstance(fn, Function):
             interp.print(f"define {fn.name}({', '.join(fn.params)}) -- user-defined function")
+        elif type_name(fn) == "module":            # help(algebra): what it has
+            interp.print(f"module {fn.name}:")
+            for name, member in fn.members.items():
+                doc = getattr(member, "doc", "") if isinstance(member, Builtin) else ""
+                interp.print(f"  {doc.split(' -- ')[0] if doc else name}")
         else:
             interp.print(f"{to_str(fn, True)} is a {type_name(fn)}, not a function")
         return None

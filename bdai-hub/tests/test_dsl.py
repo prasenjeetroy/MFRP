@@ -1675,3 +1675,73 @@ class MoreMathTests(unittest.TestCase):
         self.assertEqual(output("print(1.0001 ** 5000 > 1)"), ["true"])        # decimals may have big exponents
         self.assertEqual(error_of("print(2 ** 2000)")["message"], "Exponent too large")
         self.assertEqual(error_of("print(10.0 ** 400)")["kind"], "ValueError")
+
+
+class ChainedComparisonTests(unittest.TestCase):
+    def test_chains_like_python(self):
+        self.assertEqual(output("print(0 <= 5 <= 10, 0 <= 11 <= 10, 1 < 2 < 3 < 4, 3 > 2 > 1, 1 < 5 < 3, 1 == 1 == 1)"),
+                         ["true false true true false true"])
+        self.assertEqual(output("print(2 in [1, 2] == true)"), ["false"])     # (2 in l) and (l == true)
+
+    def test_middle_once_and_stops_early(self):
+        self.assertEqual(output("n = 0\ndefine bump() { n += 1\nreturn 5 }\nprint(0 < bump() < 10, n)"), ["true 1"])
+        self.assertEqual(output("define loud() { print(\"ran\")\nreturn 1 }\nprint(1 > 2 < loud())"), ["false"])
+
+    def test_in_piecewise_and_with_groups(self):
+        self.assertEqual(output("f = x ==> piecewise {\n  x < 0: x ** 2,\n  0 <= x <= 10: x,\n  else: 2*x\n}\n"
+                                "print(f(-2), f(5), f(20))"), ["4 5 40"])
+        self.assertEqual(output("a = -1\nb = -2\nprint((a and b) < 0 < 5, -5 < (a or b) < 0)"), ["true true"])
+
+
+class AlgebraTests(unittest.TestCase):
+    def solved(self, *exprs):
+        return output("\n".join(f"print({e})" for e in exprs))
+
+    def test_one_variable(self):
+        self.assertEqual(self.solved('algebra.solve("3x = 2")', 'algebra.solve("2x + 3 = x - 5")', 'algebra.solve("0.5x = 2")',
+                                     'algebra.solve("2(x + 1) = 3(x - 1)")', 'algebra.solve("x/3 + 1 = 2")'),
+                         ["[0.666667]", "[-8]", "[4]", "[5]", "[3]"])
+        self.assertEqual(self.solved('algebra.solve("x**2 - 5x + 6 = 0")', 'algebra.solve("x^2 = 2")', 'algebra.solve("x**2 - 2x + 1")',
+                                     'algebra.solve("3x**2 + 4x + 3 = 0")', 'algebra.solve("x + 1 = x + 2")'),
+                         ["[2, 3]", "[-1.414214, 1.414214]", "[1]", "[-0.666667 - 0.745356i, -0.666667 + 0.745356i]", "[]"])
+
+    def test_higher_degree(self):
+        self.assertEqual(self.solved('algebra.solve("x**3 - 6x**2 + 11x - 6 = 0")', 'algebra.solve("x**4 = 16")',
+                                     'algebra.solve("(x - 1)(x + 2)(2x - 3) = 0")', 'algebra.solve("x**3 = 8x")',
+                                     'algebra.solve("x**3 - x - 2 = 0")[0]'),
+                         ["[1, 2, 3]", "[-2, 2, -2i, 2i]", "[-2, 1, 1.5]", "[-2.828427, 0, 2.828427]", "1.52138"])
+
+    def test_systems_and_subjects(self):
+        self.assertEqual(self.solved('algebra.solve(["x + y = 3", "x - y = 1"])',
+                                     'algebra.solve(["2a + b - c = 8", "-3a - b + 2c = -11", "-2a + b + 2c = -3"])',
+                                     'algebra.solve("2x + 3y = 6", "x")'),
+                         ["{x: 2, y: 1}", "{a: 2, b: 3, c: -1}", '["-3y/2 + 3"]'])
+
+    def test_expand_and_factor(self):
+        self.assertEqual(self.solved('algebra.expand("(x + 1)**2")', 'algebra.expand("(a + b)(a - b)")', 'algebra.expand("(x + y)^3")',
+                                     'algebra.expand("x/2 + x/3")'),
+                         ["x**2 + 2x + 1", "a**2 - b**2", "x**3 + 3x**2*y + 3x*y**2 + y**3", "5x/6"])
+        self.assertEqual(self.solved('algebra.factor("x**2 - 5x + 6")', 'algebra.factor("2x**3 - 2x")', 'algebra.factor("x**2 + 1")',
+                                     'algebra.factor("6x**2 - x - 2")', 'algebra.factor("x**3 - 2x**2 + x")', 'algebra.factor("x**4 - 1")'),
+                         ["(x - 2)(x - 3)", "2x(x + 1)(x - 1)", "x**2 + 1", "(2x + 1)(3x - 2)", "x(x - 1)**2", "(x + 1)(x - 1)(x**2 + 1)"])
+
+    def test_steps_print_the_working(self):
+        self.assertEqual(output('r = algebra.steps("3x = 2")\nprint(r)'),
+                         ["Solve 3x = 2", "Everything on one side: 3x - 2 = 0", "3x = 2", "x = 2 / 3",
+                          "x = 2/3 (about 0.666667)", "[0.666667]"])
+        lines = output('r = algebra.steps("3x**2 + 4x + 3 = 0")')
+        self.assertIn("Discriminant b**2 - 4ac = -20: negative, so two complex solutions", lines)
+        self.assertNotIn("Everything on one side: 3x**2 + 4x + 3 = 0", lines)        # already = 0
+
+    def test_mistakes(self):
+        for src, kind in (('algebra.solve("3x**2+4x=3=0")', "SyntaxError"), ('algebra.solve("1/x = 2")', "ValueError"),
+                          ('algebra.solve("x + y = 2")', "ValueError"), ('algebra.solve("x = x")', "ValueError"),
+                          ('algebra.solve("3x $ 2")', "SyntaxError"), ("algebra.solve(5)", "TypeError"),
+                          ('algebra.solve(["x + y = 1", "2x + 2y = 2"])', "ValueError"),
+                          ('algebra.solve(["x*y = 1", "x = 2"])', "ValueError"), ('algebra.expand("x = 2")', "ValueError"),
+                          ('algebra.solve("(x + 1 = 2")', "SyntaxError"), ('algebra.solve("x = 2", "y")', "ValueError")):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(f"print({src})")["kind"], kind)
+
+    def test_help_lists_the_module(self):
+        self.assertEqual(output("help(algebra)")[:2], ["module algebra:", "  algebra.solve(equation, variable?)"])

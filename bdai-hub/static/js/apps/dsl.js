@@ -609,6 +609,7 @@ group Dog --> @constructor(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof
                     # one-line group: @ is a method
 err_name BothNeg(a, b) { *{{if Error((a and b) < 0) print("Both negative")}}* }
 (a and b) < 0       # both below 0; (a or b) < 0: either one
+0 <= x <= 10        # chained, as in Python: 0 <= x and x <= 10
 BothNeg(x, -2)      # runs the stored check: true if it fired
 y = ? "N: " input_type = num *{{if BothNeg(y, x)}}*
 z = 3 + 4i          # complex: i * i = -1; abs(z) is 5, conj(z), z.real
@@ -631,6 +632,10 @@ sigma((k) ==> k ** 2, 1, 4)     # 30 (Σ); product((k) ==> k, 1, 5) is 120
 asin acos atan atan2 sinh cosh asinh acosh atanh sec csc cot log2 log(x, b)
 factorial gcd lcm comb perm is_prime primes factors divisors gamma erf
 hypot degrees radians sign clamp linspace variance mode poly_roots
+algebra.solve("3x**2 + 4x - 3 = 0")   # equations as text: 3x and 2(x+1) multiply
+algebra.solve(["x + y = 3", "x - y = 1"])  # {x: 2, y: 1}
+algebra.steps("3x = 2")         # prints the working: x = 2/3
+algebra.expand("(x + 1)**2"); algebra.factor("x**2 - 5x + 6")
 html("<button onclick='this.textContent++'>0</button>")  # a live web page
 r = requests.get(url, {params: {q: "cats"}})
 r.status_code; r.json(); r.text   # also post/put/delete

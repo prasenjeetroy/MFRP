@@ -841,12 +841,26 @@ class Parser:
         return self.comparison()
 
     def comparison(self):
-        left = self.sum()
+        """a < b, and chains as in Python: 0 <= x <= 10 is 0 <= x and x <= 10,
+        with x worked out once."""
+        first = self.sum()
+        operands, ops, toks = [first], [], []
         while self.check_op(*COMPARISON_OPS) or self.check_kw("in"):
             t = self.advance()
-            op = "in" if t.value == "in" else t.value
-            left = self.spread(t, op, left, self.sum())
-        return left
+            ops.append("in" if t.value == "in" else t.value)
+            toks.append(t)
+            operands.append(self.sum())
+        if not ops:
+            return first
+        if len(ops) == 1 or any(isinstance(o, A.Logical) for o in operands):
+            # one comparison, or a chain with a bracketed and/or group in it:
+            # each link on its own (a group spreads), joined by and
+            result = None
+            for i, op in enumerate(ops):
+                link = self.spread(toks[i], op, operands[i], operands[i + 1])
+                result = link if result is None else self.node(A.Logical, toks[i], "and", result, link)
+            return result
+        return self.node(A.Chain, toks[0], ops, operands)
 
     def spread(self, t, op, left, right):
         """A comparison with a bracketed and/or group spreads over the group:

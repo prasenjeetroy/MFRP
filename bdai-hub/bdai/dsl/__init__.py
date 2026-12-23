@@ -181,6 +181,32 @@ plot3d({
 }, 0, 2 * pi, {title: "Lines in 3D"})
 """
 
+ALGEBRA = """\
+# The algebra module: write equations as text, the way you would on paper.
+
+print(algebra.solve("3x = 2"))                   # [0.666667]
+print(algebra.solve("x**2 - 5x + 6 = 0"))        # [2, 3]
+print(algebra.solve("3x**2 + 4x + 3 = 0"))       # two complex solutions
+
+# Show the working, then use the answer
+roots = algebra.steps("3x**2 + 4x - 3 = 0")
+print("The positive one:", [r for r in roots if r > 0])
+
+# Two equations, two unknowns
+print(algebra.solve(["x + y = 10", "x - y = 4"]))
+
+# Make a variable the subject
+print("x =", algebra.solve("2x + 3y = 6", "x")[0])
+
+print(algebra.expand("(x + 2)(x - 3)"))
+print(algebra.factor("2x**3 - 8x"))
+
+# Chained comparisons, as in Python
+for x in algebra.solve("x**3 - 6x**2 + 11x - 6 = 0") {
+  print(x, "is between 1 and 3:", 1 <= x <= 3)
+}
+"""
+
 EXAMPLES = {
     "hello": {
         "title": "1. Hello, BDAI",
@@ -419,5 +445,9 @@ print([[1, 5], [2, 8]] |> map(spread))
     "calculus": {
         "title": "16. Calculus, piecewise & 3D lines",
         "source": CALCULUS,
+    },
+    "algebra": {
+        "title": "17. Algebra: solving equations",
+        "source": ALGEBRA,
     },
 }

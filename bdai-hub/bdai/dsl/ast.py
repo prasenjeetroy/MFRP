@@ -142,6 +142,14 @@ class Binary(Node):
 
 
 @dataclass
+class Chain(Node):
+    """a < b <= c -- a chain of comparisons, as in Python: a < b and b <= c,
+    each value worked out once, stopping at the first false link."""
+    ops: list            # ["<", "<="]
+    operands: list       # [a, b, c]
+
+
+@dataclass
 class Logical(Node):
     op: str              # "and" / "or"  (short-circuit!)
     left: Node

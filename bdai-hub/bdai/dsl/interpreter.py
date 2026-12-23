@@ -953,6 +953,17 @@ class Interpreter:
         right = self.eval(node.right, env)
         return self.binary_op(node, node.op, left, right)
 
+    def eval_Chain(self, node, env):
+        left = self.eval(node.operands[0], env)
+        result = True
+        for op, operand in zip(node.ops, node.operands[1:]):
+            right = self.eval(operand, env)
+            result = self.binary_op(node, op, left, right)
+            if not truthy(result):
+                return result
+            left = right
+        return result
+
     def binary_op(self, node, op, a, b):
         num = (int, float)
         is_num = (isinstance(a, num) and not isinstance(a, bool)
