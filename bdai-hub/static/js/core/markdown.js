@@ -74,7 +74,7 @@ export function renderMarkdown(src, options = {}) {
       while (i < lines.length && !lines[i].startsWith("```")) body.push(lines[i++]);
       i++;
       const code = body.join("\n");
-      const runnable = ["bdai", "dsl"].includes(lang.toLowerCase());
+      const runnable = ["bdai", "dsl"].includes(lang.toLowerCase()) && !flags.includes("norun");
       if (options.pythonRun && lang.toLowerCase() === "python" && flags.includes("run")) {
         out.push(`<div class="py-block" data-py="${escapeHtml(encodeURIComponent(code))}">` +
           `<pre class="code" data-lang="python"><code>${highlight(code, lang)}</code></pre>` +
@@ -83,7 +83,7 @@ export function renderMarkdown(src, options = {}) {
         continue;
       }
       out.push(`<pre class="code" data-lang="${escapeHtml(lang)}"><code>${highlight(code, lang)}</code></pre>` +
-        (runnable ? `<div class="code-run"><button class="btn sm" data-run="${escapeHtml(encodeURIComponent(code))}">▶ Run in DSL Studio</button></div>` : ""));
+        (runnable ? `<div class="code-run"><button class="btn sm" data-run="${escapeHtml(encodeURIComponent(code))}">${escapeHtml(options.runLabel || "▶ Run in DSL Studio")}</button></div>` : ""));
       continue;
     }
 

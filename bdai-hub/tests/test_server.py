@@ -323,6 +323,12 @@ class FeatureTests(ServerTestCase):
     def test_unknown_algorithm(self):
         self.assertEqual(self.admin.post("/api/ml/train", {"algorithm": "magic"})[0], 400)
 
+    def test_dsl_course(self):
+        status, _, r = self.admin.get("/api/dsl/course")
+        self.assertEqual(status, 200)
+        self.assertEqual(r["lessons"][0]["title"], "First steps")
+        self.assertIn("```bdai", r["lessons"][0]["markdown"])
+
     def test_dsl_run(self):
         _, _, r = self.admin.post("/api/dsl/run", {"source": 'print("hi", 6 * 7)'})
         self.assertTrue(r["ok"])

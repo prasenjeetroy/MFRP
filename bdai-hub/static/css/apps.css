@@ -85,6 +85,27 @@
 /* ================================================================ DSL STUDIO */
 .studio { display: grid; grid-template-columns: 220px minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--gap); align-items: stretch; }
 .studio .side { display: flex; flex-direction: column; gap: 12px; }
+/* The BDAI Course: a reading column in place of the side cards */
+.studio.course-open { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.05fr) minmax(0, 0.9fr); }
+.course-panel { display: flex; flex-direction: column; min-height: 560px; max-height: calc(100vh - 150px); position: sticky; top: 72px; }
+.course-head { gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.course-head h3 { margin: 0; }
+.course-progress { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 110px; }
+.course-progress .progress { flex: 1; }
+.course-body { flex: 1; overflow: auto; padding: 4px 18px 18px; }
+.course-body .prose { font-size: 0.92rem; line-height: 1.65; max-width: none; }
+.course-body .prose h1 { font-size: 1.5rem; margin: 0.6em 0 0.5em; }
+.course-body .prose h2 { font-size: 1.15rem; margin: 1.4em 0 0.5em; }
+.course-body .prose table { display: block; overflow-x: auto; font-size: 0.85rem; }
+.course-body .prose pre.code { font-size: 0.8rem; }
+.course-foot { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); }
+.course-intro { padding-top: 12px; }
+.course-list { display: flex; flex-direction: column; gap: 6px; }
+.course-item { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; }
+.course-item:hover, .course-item:focus-visible { background: rgba(120, 150, 255, 0.07); border-color: rgba(120, 150, 255, 0.35); }
+.course-item > span:nth-child(2) { display: flex; flex-direction: column; gap: 2px; }
+.course-num { font: 600 0.85rem var(--mono); color: var(--text-3); text-align: center; }
+.course-item.done .course-num { color: #4ade80; }
 .editor-wrap { display: flex; flex-direction: column; min-height: 560px; }
 .editor-toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .editor { position: relative; flex: 1; display: flex; background: #060a1a; border-radius: 0 0 var(--radius) var(--radius); overflow: hidden; min-height: 480px; }
@@ -128,7 +149,7 @@
 .tokens { display: flex; flex-wrap: wrap; gap: 5px; font-family: var(--mono); font-size: 0.75rem; }
 .token-chip { padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel-2); }
 .token-chip small { color: var(--text-3); margin-right: 4px; }
-@media (max-width: 1200px) { .studio { grid-template-columns: minmax(0, 1fr); } .studio .side { flex-direction: row; flex-wrap: wrap; } .studio .side > * { flex: 1 1 260px; } }
+@media (max-width: 1200px) { .studio, .studio.course-open { grid-template-columns: minmax(0, 1fr); } .course-panel { position: static; max-height: 70vh; } .studio .side { flex-direction: row; flex-wrap: wrap; } .studio .side > * { flex: 1 1 260px; } }
 
 /* ================================================================ DATA EXPLORER */
 .dropzone {

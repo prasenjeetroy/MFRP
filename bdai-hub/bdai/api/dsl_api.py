@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 
 from ..dsl import EXAMPLES, DSLError, Interpreter, importer_for, parse, tokenize
+from ..dsl.course import lessons as course_lessons
 from ..dsl import ast as dsl_ast
 from ..dsl.builtins import catalog
 from ..dsl.lint import check
@@ -91,6 +92,10 @@ def register(app, ctx):
     @app.get("/api/dsl/examples", auth=True, summary="Example programs")
     def examples(req):
         return {"examples": [{"id": k, **v} for k, v in EXAMPLES.items()]}
+
+    @app.get("/api/dsl/course", auth=True, summary="The BDAI Course: BDAI Script lesson by lesson")
+    def course(req):
+        return {"lessons": course_lessons()}
 
     @app.get("/api/dsl/builtins", auth=True, summary="Documentation for every built-in function")
     def builtins(req):

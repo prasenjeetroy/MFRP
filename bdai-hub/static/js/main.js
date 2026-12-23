@@ -22,7 +22,7 @@ export const APPS = [
   { id: "cluster", path: "/cluster", title: "Cluster Lab", icon: "cluster", color: "#f472b6", tag: "unsupervised",
     desc: "k-means, the elbow method, silhouette scores and PCA projections of high-dimensional data." },
   { id: "dsl", path: "/dsl", title: "DSL Studio", icon: "code", color: "#fbbf24", tag: "BDAI Script",
-    desc: "Write data pipelines in our own programming language. Peek at its tokens and syntax tree." },
+    desc: "Write data pipelines in our own programming language, learn it with the built-in BDAI Course, and peek at its tokens and syntax tree." },
   { id: "play", path: "/play", title: "Code Playground", icon: "terminal", color: "#a3e635", tag: "Python · web · JS",
     desc: "Write and run Python, HTML + CSS + JS with a live preview, or plain JavaScript. input() asks in the console." },
   { id: "data", path: "/data", title: "Data Explorer", icon: "table", color: "#34d399", tag: "big data",

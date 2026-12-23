@@ -38,13 +38,16 @@ import { icon } from "../core/icons.js";
 import { highlight } from "../core/highlight.js";
 import { htmlFrame } from "../core/htmlframe.js";
 import { BarChart, Graph3D, LineChart, ScatterChart, legend } from "../core/charts.js";
+import { renderMarkdown } from "../core/markdown.js";
 
 const DRAFT_KEY = "dsl:draft";
+const COURSE_KEY = "dsl:course";      // {open, slug, done: [slug, ...]}
 const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
 const CLOSERS = ")]}";
 
 export async function mount(root) {
-  const [{ examples }, { builtins }] = await Promise.all([api.get("/api/dsl/examples"), api.get("/api/dsl/builtins")]);
+  const [{ examples }, { builtins }, { lessons }] = await Promise.all([api.get("/api/dsl/examples"),
+    api.get("/api/dsl/builtins"), api.get("/api/dsl/course")]);
   const pending = sessionStorage.getItem("dsl:pending");
   sessionStorage.removeItem("dsl:pending");
   let source = pending || localStorage.getItem(DRAFT_KEY) || examples[0].source;
@@ -241,22 +244,106 @@ export async function mount(root) {
 
   const scriptsHost = h("div", { class: "list" });
 
-  root.append(
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "DSL Studio"),
-      h("p", { class: "sub" }, "BDAI Script is a tiny language made for data pipelines. Your code is tokenised, parsed into a tree and interpreted by Python in a sandbox (step, time and recursion limits)."))),
-    h("div", { class: "studio" },
-      h("div", { class: "side" },
+  // ---------------------------------------------------------------- course
+  // The BDAI Course: lessons from /api/dsl/course, read beside the editor.
+  // "Try it" under a code sample puts it in the editor and runs it here.
+  let course = { open: false, slug: null, done: [] };
+  try { course = { ...course, ...JSON.parse(localStorage.getItem(COURSE_KEY) || "{}") }; } catch { /* a fresh start */ }
+  const saveCourse = () => localStorage.setItem(COURSE_KEY, JSON.stringify(course));
+  const courseBody = h("div", { class: "course-body" });
+  const courseHead = h("div", { class: "card-head course-head" });
+  const courseFoot = h("div", { class: "course-foot" });
+  const coursePanel = h("section", { class: "card flush course-panel" }, courseHead, courseBody, courseFoot);
+  const courseBtn = h("button", { class: "btn", onClick: () => showCourse(!course.open) });
+  courseBody.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-run]");
+    if (!btn) return;
+    e.stopPropagation();                // stay here: don't go to the studio from a lesson
+    textarea.value = decodeURIComponent(btn.dataset.run);
+    edited();
+    currentName = null;
+    sync();
+    run();
+    if (window.innerWidth <= 1200) editor.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  function showCourse(open) {
+    course.open = open;
+    saveCourse();
+    studio.classList.toggle("course-open", open);
+    coursePanel.hidden = !open;
+    side.hidden = open;
+    fill(courseBtn, icon("book"), open ? "Close the course" : "BDAI Course");
+    if (open) paintCourse();
+  }
+
+  function paintCourse() {
+    const lesson = lessons.find((l) => l.slug === course.slug);
+    const done = lessons.filter((l) => course.done.includes(l.slug)).length;
+    const progress = h("div", { class: "course-progress", title: `${done} of ${lessons.length} lessons complete` },
+      h("div", { class: "progress" }, h("div", { style: { width: `${(done / lessons.length) * 100}%` } })),
+      h("span", { class: "faint small" }, `${done}/${lessons.length}`));
+    courseBody.scrollTop = 0;
+    if (!lesson) {                                       // the contents
+      const minutes = lessons.reduce((a, l) => a + l.minutes, 0);
+      fill(courseHead, h("h3", {}, "BDAI Course"), progress);
+      fill(courseBody, h("div", { class: "course-intro" },
+        h("p", {}, "An overview of BDAI Script, from your first print to calculus, 3D graphs and machine learning. Read a lesson here and press ", h("b", {}, "▶ Try it"), " under any code to run it in the editor."),
+        h("p", { class: "faint small" }, `${lessons.length} lessons · about ${Math.round(minutes / 6) / 10} hours`)),
+      h("div", { class: "course-list" }, lessons.map((l) => h("button", {
+        class: `course-item ${course.done.includes(l.slug) ? "done" : ""}`, onClick: () => openLesson(l.slug) },
+      h("span", { class: "course-num" }, course.done.includes(l.slug) ? icon("check", 16) : String(l.number).padStart(2, "0")),
+      h("span", {}, h("b", {}, l.title), h("span", { class: "faint small" }, l.summary)),
+      h("span", { class: "badge" }, `${l.minutes} min`)))));
+      const next = lessons.find((l) => !course.done.includes(l.slug));
+      fill(courseFoot, next ? h("button", { class: "btn primary", onClick: () => openLesson(next.slug) },
+        course.done.length ? `Continue: ${next.title}` : "Start the course", icon("arrowRight")) : h("span", { class: "ok small" }, "✓ Course complete"));
+      return;
+    }
+    const idx = lessons.indexOf(lesson);
+    const isDone = course.done.includes(lesson.slug);
+    fill(courseHead,
+      h("button", { class: "btn sm ghost", title: "All lessons", onClick: () => openLesson(null) }, icon("arrowLeft"), "Contents"),
+      h("span", { class: "faint small" }, `Lesson ${lesson.number} of ${lessons.length} · ${lesson.minutes} min`), progress);
+    fill(courseBody, h("article", { class: "prose", html: renderMarkdown(lesson.markdown, { runLabel: "▶ Try it" }).html }));
+    const prev = lessons[idx - 1], next = lessons[idx + 1];
+    fill(courseFoot,
+      h("button", { class: "btn sm", disabled: !prev, onClick: () => openLesson(prev.slug) }, icon("arrowLeft"), "Previous"),
+      h("button", { class: `btn sm ${isDone ? "" : "primary"}`, onClick: () => {
+        course.done = isDone ? course.done.filter((s) => s !== lesson.slug) : [...course.done, lesson.slug];
+        saveCourse();
+        if (!isDone && next) { toast(`Lesson ${lesson.number} complete!`, "success"); openLesson(next.slug); }
+        else paintCourse();
+      } }, icon(isDone ? "check" : "book"), isDone ? "Completed" : (next ? "Complete & next" : "Complete")),
+      h("button", { class: "btn sm", disabled: !next, onClick: () => openLesson(next.slug) }, "Next", icon("arrowRight")));
+  }
+
+  function openLesson(slug) {
+    course.slug = slug;
+    saveCourse();
+    paintCourse();
+  }
+
+  const side = h("div", { class: "side" },
         h("section", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "My scripts")), scriptsHost),
         h("section", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "Built-ins"), h("span", { class: "hint" }, builtins.length)),
           builtinPanel(builtins)),
         h("section", { class: "card small muted" }, h("div", { class: "card-head" }, h("h3", {}, "Cheat sheet")),
-          h("pre", { class: "code", style: { fontSize: "0.72rem" }, html: highlight(CHEAT, "bdai") }))),
+          h("pre", { class: "code", style: { fontSize: "0.72rem" }, html: highlight(CHEAT, "bdai") })));
+  const studio = h("div", { class: "studio" }, side, coursePanel,
       h("section", { class: "card flush editor-wrap" },
         h("div", { class: "editor-toolbar" }, runBtn, stopBtn, inspectBtn, saveBtn, h("div", { class: "grow" }), exampleSel),
         editor, problemsBar),
       h("section", { class: "card flush console" },
         h("div", { style: { padding: "0 12px" } }, tabsHost),
-        consoleBody, consoleMeta)));
+        consoleBody, consoleMeta));
+
+  root.append(
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "DSL Studio"),
+      h("p", { class: "sub" }, "BDAI Script is a tiny language made for data pipelines. Your code is tokenised, parsed into a tree and interpreted by Python in a sandbox (step, time and recursion limits).")),
+      courseBtn),
+    studio);
+  showCourse(course.open);
 
   function setTabs() {
     fill(tabsHost, [["output", "Output"], ["tokens", "Tokens"], ["ast", "Syntax tree"]].map(([id, label]) =>

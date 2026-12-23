@@ -443,17 +443,31 @@ def b_gradient(interp, args, node):
 
 
 def _tanh_sinh(g, a, b):
-    """The integral of g over [a, b] (finite) by tanh-sinh quadrature."""
+    """The integral of g over [a, b] (finite) by tanh-sinh quadrature.  An area
+    that is 0 up to rounding (x³ - 2x from 0 to 2) comes out as exactly 0: the
+    integral of |g| is added up alongside, to tell a crumb from a real area."""
+    value, size = _tanh_sinh_pair(g, a, b)
+    return 0.0 if abs(value) <= 1e-13 * size else value
+
+
+def _tanh_sinh_pair(g, a, b):
     c, d = (a + b) / 2, (b - a) / 2
     half_pi = math.pi / 2
     t_max = 3.2                                    # past this the weights are below 1e-17
+
+    sizes = [0.0]
 
     def term(t):
         u = half_pi * math.sinh(t)
         x = c + d * math.tanh(u)
         if x <= a or x >= b:                       # rounded onto an end: skip it
             return 0.0
-        return d * half_pi * math.cosh(t) / math.cosh(u) ** 2 * g(x)
+        value = d * half_pi * math.cosh(t) / math.cosh(u) ** 2 * g(x)
+        sizes[0] += abs(value)
+        return value
+
+    def size():
+        return h * sizes[0]
 
     h = 0.5
     total = term(0.0) + sum(term(k * h) + term(-k * h) for k in range(1, int(t_max / h) + 1))
@@ -462,10 +476,11 @@ def _tanh_sinh(g, a, b):
         h /= 2
         total += sum(term(k * h) + term(-k * h) for k in range(1, int(t_max / h) + 1, 2))
         new = h * total
-        if level >= 3 and abs(new - estimate) <= 1e-13 * max(1.0, abs(new)):
-            return new
-        if level == 8 and abs(new - estimate) <= 1e-7 * max(1.0, abs(new)):
-            return new                             # close enough
+        scale = max(1.0, abs(new), 1e-3 * size())
+        if level >= 3 and abs(new - estimate) <= 1e-13 * scale:
+            return new, size()
+        if level == 8 and abs(new - estimate) <= 1e-7 * scale:
+            return new, size()                     # close enough
         estimate = new
     raise DSLRuntimeError("integral(): the area doesn't settle to a number; it is probably infinite "
                           "(like 1 / x from 0 to 1)", error_type="ValueError")

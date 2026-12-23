@@ -1790,3 +1790,43 @@ class AlgebraTests(unittest.TestCase):
 
     def test_help_lists_the_module(self):
         self.assertEqual(output("help(algebra)")[:2], ["module algebra:", "  algebra.solve(equation, variable?)"])
+
+
+class CourseTests(unittest.TestCase):
+    """The BDAI Course in DSL Studio: every code sample must still do what its lesson says."""
+
+    def test_lessons_in_order(self):
+        from bdai.dsl.course import lessons
+        found = lessons()
+        self.assertGreaterEqual(len(found), 14)
+        self.assertEqual([l["number"] for l in found], list(range(1, len(found) + 1)))
+        for lesson in found:
+            with self.subTest(lesson=lesson["slug"]):
+                self.assertTrue(lesson["title"] and lesson["summary"] and lesson["minutes"] > 0)
+                self.assertTrue(lesson["markdown"].startswith("# "), "a lesson starts with its title")
+                self.assertNotIn("---\ntitle:", lesson["markdown"])
+
+    def test_every_sample_runs(self):
+        from bdai.dsl.course import lessons, samples
+        count = 0
+        for lesson in lessons():
+            for i, sample in enumerate(samples(lesson["markdown"])):
+                if "norun" in sample["flags"]:
+                    continue
+                count += 1
+                with self.subTest(lesson=lesson["slug"], sample=i, code=sample["code"][:60]):
+                    result = run(sample["code"], sample["answers"])
+                    if "error" in sample["flags"]:
+                        self.assertFalse(result["ok"], "this sample shows an error on purpose")
+                        self.assertNotEqual(result["error"]["kind"], "SyntaxError", "it must run, then fail")
+                    else:
+                        self.assertTrue(result["ok"], result["error"] and result["error"]["pretty"])
+        self.assertGreater(count, 50)
+
+    def test_norun_samples_still_parse(self):
+        from bdai.dsl.course import lessons, samples
+        for lesson in lessons():
+            for sample in samples(lesson["markdown"]):
+                if "norun" in sample["flags"]:
+                    with self.subTest(code=sample["code"][:60]):
+                        parse(sample["code"])

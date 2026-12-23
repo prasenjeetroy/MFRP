@@ -345,6 +345,16 @@ FUNCTIONS = {
 }
 
 
+def _tidy_complex(z):
+    """Drop rounding crumbs: exp(i pi) is -1 + 0i, not -1 + 1.2e-16i, and no -0."""
+    if not isinstance(z, complex):
+        return z
+    size = abs(z)
+    re = 0.0 if abs(z.real) <= 1e-15 * size else z.real
+    im = 0.0 if abs(z.imag) <= 1e-15 * size else z.imag
+    return complex(re + 0.0, im + 0.0)
+
+
 def apply(name, z):
     """sqrt(z), exp(z), ... for a complex, hyperbolic or dual z."""
     fn, derivative, complex_fn = FUNCTIONS[name]
@@ -353,7 +363,7 @@ def apply(name, z):
             raise DSLRuntimeError(f"{name}() works on real, hyperbolic and dual numbers, "
                                   "not complex ones", error_type="TypeError")
         try:
-            return complex_fn(z)
+            return _tidy_complex(complex_fn(z))
         except (ValueError, OverflowError, ZeroDivisionError):
             raise DSLRuntimeError(f"{name}() is undefined for {complex_text(z)}",
                                   error_type="ValueError") from None
