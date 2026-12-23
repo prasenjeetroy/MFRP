@@ -179,6 +179,9 @@ plot3d({
   helix: (t) ==> [cos(t), sin(t), t / 6],
   knot: (t) ==> [sin(t) + 2 * sin(2 * t), cos(t) - 2 * cos(2 * t), -sin(3 * t)]
 }, 0, 2 * pi, {title: "Lines in 3D"})
+
+# A vector field: an arrow at each point, here swirling round the z axis
+plot3d((x, y, z) ==> [-y, x, 0.3], -2, 2, {points: 5, title: "A whirl"})
 """
 
 ALGEBRA = """\
@@ -443,7 +446,7 @@ print([[1, 5], [2, 8]] |> map(spread))
         "source": WEB_PAGE,
     },
     "calculus": {
-        "title": "16. Calculus, piecewise & 3D lines",
+        "title": "16. Calculus, piecewise & 3D graphs",
         "source": CALCULUS,
     },
     "algebra": {

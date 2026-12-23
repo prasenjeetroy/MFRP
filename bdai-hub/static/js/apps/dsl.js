@@ -514,9 +514,10 @@ function renderItem(item) {
         const names = Object.keys(spec.series);
         if (names.length > 1) wrap.append(legend(names, { shapes: false }));
       }
-      else if (["surface", "points3d", "line3d"].includes(spec.kind)) {   // plot3d(...)
+      else if (["surface", "points3d", "line3d", "field3d"].includes(spec.kind)) {   // plot3d(...)
         el.style.maxWidth = "560px";
         new Graph3D(el, { x: spec.x, y: spec.y, z: spec.z, points: spec.points, curves: spec.curves, t: spec.t,
+          field: spec.kind === "field3d" ? { arrows: spec.arrows, ranges: spec.ranges, normalize: spec.normalize } : null,
           zRange: spec.z_range, labels: { x: spec.x_label, y: spec.y_label, z: spec.z_label } });
         const names = spec.curves ? Object.keys(spec.curves) : [];
         if (names.length > 1) wrap.append(legend(names, { shapes: false }));
@@ -624,6 +625,7 @@ plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})
 plot3d((x, y) ==> sin(x) * cos(y), -3, 3)   # 3D: drag to turn
 plot3d((t) ==> [cos(t), sin(t), t / 5], 0, 6 * pi)  # a 3D line (a helix)
 plot3d([[0, 0, 0], [1, 2, 3]])              # points in 3D; {line: true} joins them
+plot3d((x, y, z) ==> [-y, x, 0], -2, 2)     # a vector field: an arrow at each point
 f = (x) ==> piecewise { x < 0: -x, x < 2: x ** 2, else: 4 }
 derivative((x) ==> x ** 2, 3)   # 6, exactly; derivative(f, x, 2): the 2nd
 integral((x) ==> x ** 2, 0, 3)  # 9; ends can be inf: integral(f, 0, inf)

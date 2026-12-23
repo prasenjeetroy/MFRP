@@ -329,25 +329,37 @@ function rampColor(t) {
 }
 
 /** A 3D graph on a 2D canvas: a surface z = f(x, y) on a grid (z[j][i] is the
- *  value at x[i], y[j]; null is a hole), a cloud of [x, y, z] points, or 3D
+ *  value at x[i], y[j]; null is a hole), a cloud of [x, y, z] points, 3D
  *  lines (curves: { name: [[x, y, z] or null, ...] }, with t the parameter of
- *  each point).  Drag to turn it, hover to read a point.  Faces and line
+ *  each point), or a vector field (field: { arrows: [[x, y, z, u, v, w], ...],
+ *  ranges: { x, y, z }, normalize }): an arrow at each point, coloured by its
+ *  size, the longest as long as the grid spacing.  Drag to turn it, hover to read a point.  Faces and line
  *  pieces are drawn far to near (the painter's method).  One surface or line is
  *  coloured by height, with a colour bar as the key; several lines each get a
  *  series colour (and a legend, from the caller). */
 export class Graph3D extends Chart {
   constructor(container, { x = null, y = null, z = null, points = null, curves = null, t = null,
-    zRange = null, labels = {}, height = 360 }) {
+    field = null, zRange = null, labels = {}, height = 360 }) {
     super(container, { height, padding: { left: 0, right: 0, top: 0, bottom: 0 } });
+    this.field = field;
     this.grid = z ? { x, y, z } : null;
     this.curves = curves ? Object.entries(curves) : null;
     this.t = t;
     const cloud = points || (this.curves ? this.curves.flatMap(([, pts]) => pts.filter(Boolean)) : null);
     this.points = points;
-    const xs = cloud ? cloud.map((p) => p[0]) : x, ys = cloud ? cloud.map((p) => p[1]) : y;
-    const zs = cloud ? cloud.map((p) => p[2]) : z.flat().filter((v) => v != null);
     const widen = ([a, b]) => (a === b ? [a - 1, b + 1] : [a, b]);
-    this.range = { x: widen(extent(xs)), y: widen(extent(ys)), z: widen(zRange || extent(zs)) };
+    if (field) {
+      this.range = { x: field.ranges.x, y: field.ranges.y, z: field.ranges.z };
+      const sizes = field.arrows.map((a) => Math.hypot(a[3], a[4], a[5]));
+      this.sizeRange = widen(extent(sizes));
+      // the grid spacing, in the [-1, 1] cube: how long the longest arrow may be
+      const n = Math.max(2, Math.round(Math.cbrt(field.arrows.length)));
+      this.spacing = 2 / (n - 1);
+    } else {
+      const xs = cloud ? cloud.map((p) => p[0]) : x, ys = cloud ? cloud.map((p) => p[1]) : y;
+      const zs = cloud ? cloud.map((p) => p[2]) : z.flat().filter((v) => v != null);
+      this.range = { x: widen(extent(xs)), y: widen(extent(ys)), z: widen(zRange || extent(zs)) };
+    }
     this.labels = { x: labels.x ?? "x", y: labels.y ?? "y", z: labels.z ?? "z" };
     this.yaw = -0.75;          // turn around the vertical axis
     this.pitch = 0.55;         // tilt: 0 looks from the side, pi / 2 from above
@@ -389,17 +401,20 @@ export class Graph3D extends Chart {
     const c = this.ctx;
     this.cx = (this.w - 70) / 2;
     this.cy = this.h / 2 + 8;
-    this.scale = Math.min(this.w - 70, this.h) * 0.3;
+    this.scale = Math.min(this.w - 70, this.h) * (this.field ? 0.27 : 0.3);   // arrows reach past the box
     this.drawBox();
     this.marks = [];
     if (this.grid) this.drawSurface();
     else if (this.curves) this.drawCurves();
+    else if (this.field) this.drawField();
     else this.drawPoints();
     if (this.hover) {
       const m = this.hover;
-      drawMarker(c, "circle", m.X, m.Y, 5, rampColor((m.z - this.range.z[0]) / (this.range.z[1] - this.range.z[0])));
+      drawMarker(c, "circle", m.X, m.Y, 5, m.color
+        || rampColor((m.z - this.range.z[0]) / (this.range.z[1] - this.range.z[0])));
     }
-    if (!this.curves || this.curves.length === 1) this.drawColorBar();
+    if (this.field) this.drawColorBar(this.sizeRange, "size");
+    else if (!this.curves || this.curves.length === 1) this.drawColorBar(this.range.z);
     c.font = FONT;
     c.fillStyle = TEXT_2;
     c.textAlign = "left";
@@ -516,8 +531,47 @@ export class Graph3D extends Chart {
     }
   }
 
-  drawColorBar() {
-    const c = this.ctx, [zLo, zHi] = this.range.z;
+  drawField() {
+    const c = this.ctx, [sLo, sHi] = this.sizeRange, { arrows, normalize } = this.field;
+    const k = { x: 2 / (this.range.x[1] - this.range.x[0]), y: 2 / (this.range.y[1] - this.range.y[0]),
+      z: 2 / (this.range.z[1] - this.range.z[0]) };
+    // each arrow in the cube's units; the longest is 0.85 of the grid spacing
+    const dirs = arrows.map(([, , , u, v, w]) => [u * k.x, v * k.y, w * k.z]);
+    const longest = Math.max(...dirs.map((d) => Math.hypot(...d)), 1e-300);
+    const items = arrows.map(([x, y, z, u, v, w], i) => {
+      const d = dirs[i], len = Math.hypot(...d);
+      const f = (normalize ? (len ? 1 / len : 0) : 1 / longest) * this.spacing * 0.85;
+      const nx = this.norm("x", x), ny = this.norm("y", y), nz = this.norm("z", z), h = f / 2;
+      // centred on its point (so the outer arrows stay near the box)
+      const a = this.project(nx - d[0] * h, ny - d[1] * h, nz - d[2] * h);
+      const b = this.project(nx + d[0] * h, ny + d[1] * h, nz + d[2] * h);
+      const size = Math.hypot(u, v, w);
+      return { ...this.project(nx, ny, nz), tail: a, tip: b, x, y, z, u, v, w, size,
+        color: rampColor((size - sLo) / (sHi - sLo)) };
+    });
+    items.sort((p, q) => q.depth - p.depth);                   // far first
+    c.lineWidth = 1.8;
+    c.lineCap = "round";
+    for (const m of items) {
+      const dx = m.tip.X - m.tail.X, dy = m.tip.Y - m.tail.Y, len = Math.hypot(dx, dy);
+      c.strokeStyle = c.fillStyle = m.color;
+      if (len < 1.5) {                                          // no length to show: a dot
+        c.beginPath(); c.arc(m.X, m.Y, 1.6, 0, Math.PI * 2); c.fill();
+        continue;
+      }
+      c.beginPath(); c.moveTo(m.tail.X, m.tail.Y); c.lineTo(m.tip.X, m.tip.Y); c.stroke();
+      const head = Math.min(7, len * 0.4), ux = dx / len, uy = dy / len;
+      c.beginPath();                                            // a filled arrowhead
+      c.moveTo(m.tip.X, m.tip.Y);
+      c.lineTo(m.tip.X - head * (ux * 0.9 - uy * 0.45), m.tip.Y - head * (uy * 0.9 + ux * 0.45));
+      c.lineTo(m.tip.X - head * (ux * 0.9 + uy * 0.45), m.tip.Y - head * (uy * 0.9 - ux * 0.45));
+      c.closePath(); c.fill();
+    }
+    this.marks = items;
+  }
+
+  drawColorBar([zLo, zHi], caption = null) {
+    const c = this.ctx;
     const x = this.w - 52, top = this.cy - this.scale, bottom = this.cy + this.scale, bw = 10;
     const g = c.createLinearGradient(0, bottom, 0, top);
     DEPTH_RAMP.forEach((_, k) => g.addColorStop(k / (DEPTH_RAMP.length - 1), rampColor(k / (DEPTH_RAMP.length - 1))));
@@ -530,6 +584,11 @@ export class Graph3D extends Chart {
     for (const t of niceTicks(zLo, zHi, 4)) {
       const yy = bottom - ((t - zLo) / (zHi - zLo)) * (bottom - top);
       if (yy >= top - 1 && yy <= bottom + 1) c.fillText(fmt.num(t, 2), x + bw + 5, yy);
+    }
+    if (caption) {
+      c.textAlign = "center";
+      c.textBaseline = "bottom";
+      c.fillText(caption, x + bw / 2, top - 6);
     }
   }
 
@@ -544,6 +603,12 @@ export class Graph3D extends Chart {
     if (best !== this.hover) { this.hover = best; this.draw(); }
     if (!best) { this.tooltip.hidden = true; return; }
     const L = this.labels;
+    if (this.field) {
+      const n = (v) => esc(fmt.num(v));
+      this.showTip(best.X, best.Y - 10, `at (${n(best.x)}, ${n(best.y)}, ${n(best.z)})<br>`
+        + `arrow: <b>[${n(best.u)}, ${n(best.v)}, ${n(best.w)}]</b><br>size: <b>${n(best.size)}</b>`);
+      return;
+    }
     const head = (this.curves && this.curves.length > 1 ? `<b>${esc(best.name)}</b><br>` : "")
       + (best.t != null ? `t: <b>${esc(fmt.num(best.t))}</b><br>` : "");
     this.showTip(best.X, best.Y - 10, `${head}${esc(L.x)}: <b>${esc(fmt.num(best.x))}</b><br>${esc(L.y)}: <b>${esc(fmt.num(best.y))}</b><br>${esc(L.z)}: <b>${esc(fmt.num(best.z))}</b>`);

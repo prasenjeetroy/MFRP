@@ -1587,6 +1587,36 @@ class Plot3DTests(unittest.TestCase):
                 self.assertEqual(error_of(src)["kind"], kind)
 
 
+class VectorFieldTests(unittest.TestCase):
+    def spec(self, src):
+        r = run(src)
+        self.assertTrue(r["ok"], r.get("error"))
+        return r["output"][0]["spec"]
+
+    def test_an_arrow_at_each_grid_point(self):
+        s = self.spec('plot3d((x, y, z) ==> [-y, x, 0], -2, 2, {points: 3, title: "Whirl"})')
+        self.assertEqual((s["kind"], len(s["arrows"]), s["title"], s["normalize"]), ("field3d", 27, "Whirl", False))
+        self.assertEqual(s["arrows"][0], [-2, -2, -2, 2, -2, 0])             # [x, y, z, u, v, w]
+        self.assertEqual(s["ranges"], {"x": [-2, 2], "y": [-2, 2], "z": [-2, 2]})
+        s = self.spec("plot3d((x, y, z) ==> [x, y, z])")                    # -5 to 5, 7 a side
+        self.assertEqual((len(s["arrows"]), s["ranges"]["x"]), (343, [-5, 5]))
+        s = self.spec("plot3d((x, y, z) ==> [1, 0, 0], 0, 1, {points: 2, z_from: 5, z_to: 6, normalize: true})")
+        self.assertEqual((s["ranges"]["z"], s["arrows"][0][:3], s["normalize"]), ([5, 6], [0, 0, 5], True))
+
+    def test_no_arrow_where_there_is_no_value(self):
+        s = self.spec("plot3d((x, y, z) ==> [1 / x, 0, 0], -1, 1, {points: 3})")
+        self.assertEqual(len(s["arrows"]), 18)                               # none at x = 0
+
+    def test_mistakes(self):
+        for src, kind in (("plot3d((x, y, z) ==> [x, y], -1, 1)", "TypeError"),
+                          ("plot3d((x, y, z) ==> [1 / 0, 0, 0])", "ZeroDivisionError"),
+                          ("plot3d((x, y, z) ==> [x, y, z], 0, 1, {points: 20})", "ValueError"),
+                          ("plot3d((x, y, z) ==> [x, y, z], 0, 1, {z_from: 5, z_to: 3})", "ValueError"),
+                          ("plot3d((x, y, z) ==> [x, y, z], 1)", "TypeError")):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(src)["kind"], kind)
+
+
 class PiecewiseTests(unittest.TestCase):
     def test_first_true_piece(self):
         self.assertEqual(output("f = (x) ==> piecewise { x < 0: -x, x < 2: x ** 2, else: 4 }\n"

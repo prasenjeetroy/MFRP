@@ -283,7 +283,7 @@ def b_plot(interp, args, node):
 
 @builtin("plot3d", 1, 4, "io")
 def b_plot3d(interp, args, node):
-    """plot3d(f, from?, to?, options?) -- a 3D graph. A function of x and y draws the surface z = f(x, y): plot3d((x, y) ==> sin(x) * cos(y), -3, 3) (x and y from -5 to 5 unless you say; y_from and y_to give y its own range). A function of one value t that gives [x, y, z] draws a 3D line: plot3d((t) ==> [cos(t), sin(t), t / 5], 0, 6 * pi) (t from 0 to 2 pi unless you say); several lines: plot3d({a: f, b: g}, ...). plot3d([[x, y, z], ...]) draws points; add {line: true} to join them. Drag the graph to turn it; hover to read values. options: {title, points, y_from, y_to, line, x_label, y_label, z_label}."""
+    """plot3d(f, from?, to?, options?) -- a 3D graph. A function of x and y draws the surface z = f(x, y): plot3d((x, y) ==> sin(x) * cos(y), -3, 3) (x and y from -5 to 5 unless you say; y_from and y_to give y its own range). A function of one value t that gives [x, y, z] draws a 3D line: plot3d((t) ==> [cos(t), sin(t), t / 5], 0, 6 * pi) (t from 0 to 2 pi unless you say); several lines: plot3d({a: f, b: g}, ...). A function of x, y and z that gives [u, v, w] draws a vector field, an arrow at each point of a grid: plot3d((x, y, z) ==> [-y, x, 0], -2, 2) ({points: n} arrows along each side, 2 to 12, default 7; {normalize: true} makes them all one length; y_from, y_to, z_from, z_to). plot3d([[x, y, z], ...]) draws points; add {line: true} to join them. Drag the graph to turn it; hover to read values. options: {title, points, y_from, y_to, line, x_label, y_label, z_label}."""
     target = args[0]
     rest = list(args[1:])
     options = rest.pop() if rest and isinstance(rest[-1], dict) else {}
@@ -346,6 +346,8 @@ def b_plot3d(interp, args, node):
     if not isinstance(target, (Function, Builtin)):
         raise DSLRuntimeError(f"plot3d() draws a function of x and y, like plot3d((x, y) ==> x * y), "
                               f"or a list of [x, y, z] points; not {type_name(target)}", error_type="TypeError")
+    if _param_count(target) == 3:                      # a vector field F(x, y, z) = [u, v, w]
+        return _plot_field(interp, target, rest, options, title, labels, node)
     if len(rest) == 1:
         raise DSLRuntimeError("plot3d() needs both ends of x: plot3d(f, from, to)", error_type="TypeError")
     x_lo = _num(rest[0], "plot3d()'s from") if rest else -5
@@ -395,6 +397,60 @@ def _takes_one(fn):
     if isinstance(fn, Function):
         return len(fn.params) == 1
     return fn.max_args == 1
+
+
+def _param_count(fn):
+    if isinstance(fn, Function):
+        return len(fn.params)
+    return fn.min_args if fn.min_args == fn.max_args else None
+
+
+def _plot_field(interp, fn, rest, options, title, labels, node):
+    """plot3d((x, y, z) ==> [u, v, w]): an arrow at every point of a 3D grid."""
+    if len(rest) == 1:
+        raise DSLRuntimeError("plot3d() needs both ends: plot3d(F, from, to)", error_type="TypeError")
+    lo = _num(rest[0], "plot3d()'s from") if rest else -5
+    hi = _num(rest[1], "plot3d()'s to") if rest else 5
+    ranges = {"x": (lo, hi)}
+    for axis in ("y", "z"):
+        ranges[axis] = (_num(options.get(f"{axis}_from", lo), f"{axis}_from"),
+                        _num(options.get(f"{axis}_to", hi), f"{axis}_to"))
+    for axis, (a, b) in ranges.items():
+        if not (math.isfinite(a) and math.isfinite(b)) or a >= b:
+            raise DSLRuntimeError(f"plot3d() needs {axis} from < to, got {format_number(a)} and "
+                                  f"{format_number(b)}", error_type="ValueError")
+    n = _int(options.get("points", 7), "points")
+    if not 2 <= n <= 12:
+        raise DSLRuntimeError("plot3d()'s points is between 2 and 12 for a vector field "
+                              "(that many arrows along each side)", error_type="ValueError")
+    axes = {k: [N._clean(a + (b - a) * i / (n - 1)) for i in range(n)] for k, (a, b) in ranges.items()}
+    arrows, failures = [], []
+    for z in axes["z"]:
+        for y in axes["y"]:
+            for x in axes["x"]:
+                call = f"F({format_number(x)}, {format_number(y)}, {format_number(z)})"
+                try:
+                    v = interp.call(fn, [x, y, z], node)
+                except DSLLimitError:
+                    raise
+                except DSLRuntimeError as exc:         # no arrow here
+                    failures.append(exc)
+                    continue
+                if not (isinstance(v, list) and len(v) == 3):
+                    raise DSLRuntimeError(f"plot3d() needs a vector field to give [u, v, w]; {call} gave "
+                                          f"{to_str(v, True)}", error_type="TypeError")
+                uvw = [_plot_value(c, "plot3d()", call) for c in v]
+                if None not in uvw:
+                    arrows.append([x, y, z, *uvw])
+    if not arrows:
+        why = failures[0].message if failures else "it gave no real vector"
+        raise DSLRuntimeError(f"plot3d(): the vector field failed at every point; {why}",
+                              error_type=failures[0].error_type if failures else "ValueError")
+    interp.emit({"type": "chart", "spec": {"kind": "field3d", "arrows": arrows,
+                                           "ranges": {k: list(v) for k, v in ranges.items()},
+                                           "normalize": truthy(options.get("normalize", False)),
+                                           "title": title, **labels}})
+    return None
 
 
 def _curve_functions(value):
