@@ -489,12 +489,15 @@ function fmtSeconds(ms) {
 }
 
 // ------------------------------------------------------------------ output items
+// warn() lines are yellow; err(True, ...) lines are red (and the script goes on).
+const TEXT_LEVEL = { warn: "warn", error: "stderr" };
+
 function renderItem(item) {
   if (item.type === "text" && item.answer !== undefined) {   // a prompt and the answer typed after it
     const prompt = item.text.slice(0, item.text.length - item.answer.length);
     return h("div", { class: "console-line" }, prompt, h("span", { class: "typed" }, item.answer));
   }
-  if (item.type === "text") return h("div", { class: item.level === "warn" ? "console-line warn" : "console-line" }, item.text);
+  if (item.type === "text") return h("div", { class: `console-line ${TEXT_LEVEL[item.level] || ""}` }, item.text);
   if (item.type === "html") return htmlFrame(item.html, { height: item.height });
   if (item.type === "code") return h("pre", { class: "code", style: { fontSize: "0.75rem" } }, item.text);
   if (item.type === "table") return h("div", {}, item.title ? h("div", { class: "chart-title" }, item.title) : null, table(item.columns, item.rows));
@@ -563,6 +566,7 @@ try { x = 1 / 0 } except ZeroDivisionError { print(err) }
 try { } except ValueError as e { } finally { }
 warn("Careful")     # yellow, carries on
 err("Bad input")    # red, stops (try/except can catch it)
+err(True, "Odd")    # red, but carries on
 num(n"pi")          # 3.14159...; also n"e", n"tau"
 &# a long comment,
    over several lines #&

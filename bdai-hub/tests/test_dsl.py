@@ -1438,3 +1438,18 @@ class PythonDisplayTests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         png = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()[:11]     # every PNG starts so
         self.assertEqual(out.stdout.split("\n"), [f"image {png}", f"image {png}", "module://bdai_mpl_backend", ""])
+
+
+class ErrKeepGoingTests(unittest.TestCase):
+    def test_err_true_shows_red_and_carries_on(self):
+        r = run('# error but doesn\'t terminate\nerr(True, "this is an error...")\nprint("Hi")')
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["output"], [{"type": "text", "text": "this is an error...", "level": "error"},
+                                       {"type": "text", "text": "Hi"}])
+        self.assertEqual(output('err(True, "bad", "ValueError")\nprint(1)'), ["bad", "1"])
+        # err(False, ...) and plain err(...) still stop
+        for src in ('err(False, "stop")\nprint("never")', 'err("stop")\nprint("never")'):
+            r = run(src)
+            self.assertEqual((r["output"], r["error"]["kind"], r["error"]["message"]), ([], "Error", "stop"))
+        self.assertEqual(error_of('err(True)')["kind"], "TypeError")
+        self.assertEqual(error_of('err("a", "ValueError", 3)')["kind"], "TypeError")

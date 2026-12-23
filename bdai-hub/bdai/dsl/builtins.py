@@ -125,15 +125,26 @@ def b_warn(interp, args, node):
     interp.print(" ".join(to_str(a) for a in args), level="warn")
 
 
-@builtin("err", 1, 2, "io")
+@builtin("err", 1, 3, "io")
 def b_err(interp, args, node):
-    """err(message, type?) -- raise an error: the script stops and the console shows the message in red, e.g. if b == 0 { err("Cannot divide by zero") }. try { } except { } or *{{if Error ...}}* can catch it. The type is "Error" unless you give one: err("Not a list", "ValueError")."""
+    """err(message, type?) -- raise an error: the script stops and the console shows the message in red, e.g. if b == 0 { err("Cannot divide by zero") }. try { } except { } or *{{if Error ...}}* can catch it. The type is "Error" unless you give one: err("Not a list", "ValueError"). err(True, message) shows the message in red but does NOT stop: the script carries on (err(False, message) stops, like err(message))."""
+    keep_going = False
+    if isinstance(args[0], bool):              # err(True, "...") / err(False, "...")
+        keep_going, args = args[0], args[1:]
+        if not args:
+            raise DSLRuntimeError("err(True, message) needs a message after True", error_type="TypeError")
+    elif len(args) > 2:
+        raise DSLRuntimeError("err() takes a message and an error type; to carry on after it, "
+                              "write err(True, message)", error_type="TypeError")
     kind = "Error"
     if len(args) == 2:
         kind = args[1]
         if kind not in ERROR_TYPES:
-            raise DSLRuntimeError(f"err()'s second value is an error type: {', '.join(ERROR_TYPES)}; "
+            raise DSLRuntimeError(f"err()'s type is an error type: {', '.join(ERROR_TYPES)}; "
                                   f"not {to_str(kind, True)}", error_type="ValueError")
+    if keep_going:
+        interp.print(to_str(args[0]), level="error")    # red, and the script goes on
+        return None
     raise RaisedError(to_str(args[0]), node.line, node.col, kind)
 
 
