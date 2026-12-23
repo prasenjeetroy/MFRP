@@ -74,6 +74,14 @@ def render_chart(spec: dict) -> str:
         for name, values in (spec.get("series") or {}).items():
             vals = [float(v) for v in values]
             lines.append(f"  {name}: {sparkline(vals)}  ({vals[0]:.4g} → {vals[-1]:.4g})")
+    elif kind == "plot":
+        xs = spec.get("x") or [0]
+        for name, values in (spec.get("series") or {}).items():
+            vals = [float(v) for v in values if v is not None]
+            gaps = len(values) - len(vals)
+            lines.append(f"  {name}(x), x from {xs[0]:.4g} to {xs[-1]:.4g}: {sparkline(vals)}"
+                         + (f"  ({gaps} points with no value)" if gaps else ""))
+        lines.append("  (open DSL Studio to see the graph)")
     elif kind == "bar":
         labels, values = spec.get("labels", []), [float(v) for v in spec.get("values", [])]
         top = max([abs(v) for v in values] or [1]) or 1

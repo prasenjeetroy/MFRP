@@ -507,6 +507,13 @@ function renderItem(item) {
     const wrap = h("div", {}, spec.title ? h("div", { class: "chart-title" }, spec.title) : null, el);
     requestAnimationFrame(() => {
       if (spec.kind === "line") new LineChart(el, { series: spec.series, height: 200 });
+      else if (spec.kind === "plot") {          // plot(f, from, to): a graph with real x values
+        const [yMin, yMax] = spec.y_range || [null, null];
+        new LineChart(el, { series: spec.series, x: spec.x, breaks: spec.breaks, yMin, yMax, zeroLines: true,
+          xLabel: spec.x_label, yLabel: spec.y_label, height: 260 });
+        const names = Object.keys(spec.series);
+        if (names.length > 1) wrap.append(legend(names, { shapes: false }));
+      }
       else if (spec.kind === "bar") new BarChart(el, { labels: spec.labels, values: spec.values, height: 210 });
       else if (spec.kind === "scatter") {
         el.style.maxWidth = "420px";
@@ -602,6 +609,8 @@ h = 3 + 4j          # hyperbolic: j * j = +1
 d = 3 + 1@e         # dual: @e * @e = 0 (@e is epsilon)
 sqrt(-4)            # 2i; also exp, log, sin, cos... of any of them
 root(27, 3)         # 3: any root, root(x, n); root(-8, 3) is -2
+plot((x) ==> x ** 2, -3, 3)     # the graph of a function
+plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})
 derivative((x) ==> x ** 2, 3)   # 6, worked out with dual numbers
 html("<button onclick='this.textContent++'>0</button>")  # a live web page
 r = requests.get(url, {params: {q: "cats"}})

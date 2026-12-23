@@ -20,7 +20,7 @@ import random
 import time
 
 from .datatypes import DSLSet, Matrix, items_of, method_docs
-from .errors import ERROR_TYPES, DSLRuntimeError, RaisedError
+from .errors import ERROR_TYPES, DSLLimitError, DSLRuntimeError, RaisedError
 from .interpreter import (Builtin, Function, NumberText, convert_input, format_number, to_str,
                           truthy, type_name)
 from . import numbers as N
@@ -225,6 +225,116 @@ def b_chart(interp, args, node):
     kind = _str(args[0], "chart kind")
     options = args[2] if len(args) > 2 and isinstance(args[2], dict) else {}
     interp.emit({"type": "chart", "spec": chart_spec(kind, args[1], options)})
+
+
+@builtin("plot", 1, 4, "io")
+def b_plot(interp, args, node):
+    """plot(f, from?, to?, options?) -- draw the graph of a function: plot((x) ==> x ** 2, -3, 3), plot(sin, 0, 2 * pi). Several at once: plot({sin: sin, cos: cos}, 0, 2 * pi) or plot([f, g]). x goes from -10 to 10 unless you say. Where f(x) has no real value (sqrt of a negative, 1 / 0) the line has a gap. options: {title, points (default 200), x_label, y_label}."""
+    fns = _plot_functions(args[0])
+    rest = list(args[1:])
+    options = rest.pop() if rest and isinstance(rest[-1], dict) else {}
+    if len(rest) == 1:
+        raise DSLRuntimeError("plot() needs both ends of x: plot(f, from, to)", error_type="TypeError")
+    lo = _num(rest[0], "plot()'s from") if rest else -10
+    hi = _num(rest[1], "plot()'s to") if rest else 10
+    if not (math.isfinite(lo) and math.isfinite(hi)) or lo >= hi:
+        raise DSLRuntimeError(f"plot() needs from < to, got {format_number(lo)} and {format_number(hi)}",
+                              error_type="ValueError")
+    count = _int(options.get("points", 200), "points")
+    if not 2 <= count <= 2000:
+        raise DSLRuntimeError("plot()'s points is between 2 and 2000", error_type="ValueError")
+    xs = [lo + (hi - lo) * i / (count - 1) for i in range(count)]
+    series, breaks = {}, {}
+    for name, fn in fns:
+        failures = []
+
+        def at(x):
+            try:
+                y = interp.call(fn, [x], node)
+            except DSLLimitError:
+                raise                                  # out of steps or time: stop
+            except DSLRuntimeError as exc:             # no value here: a gap
+                failures.append(exc)
+                return None
+            return _plot_value(y, name, x)
+
+        ys = [at(x) for x in xs]
+        if failures and all(v is None for v in ys):
+            raise DSLRuntimeError(f"plot(): {name}(x) failed at every x; at x = {format_number(xs[0])}: "
+                                  f"{failures[0].message}", error_type=failures[0].error_type)
+        series[name] = ys
+        breaks[name] = _plot_breaks(xs, ys, at)
+    y_range = _plot_range([v for ys in series.values() for v in ys if v is not None])
+    title = options.get("title")
+    interp.emit({"type": "chart", "spec": {
+        "kind": "plot", "x": xs, "series": series,
+        "title": to_str(title) if title is not None else None,
+        "x_label": to_str(options.get("x_label", "x")),
+        "y_label": to_str(options["y_label"]) if options.get("y_label") is not None else None,
+        "y_range": y_range, "breaks": {k: v for k, v in breaks.items() if v},
+    }})
+
+
+def _plot_functions(value):
+    """[(name, function)] from a function, a list of functions or a dict name -> function."""
+    def name_of(fn, i):
+        name = getattr(fn, "name", None)
+        return name if name and name != "<lambda>" else ("f" if i is None else f"f{i + 1}")
+    if isinstance(value, (Function, Builtin)):
+        return [(name_of(value, None), value)]
+    if isinstance(value, dict) and value:
+        return [(to_str(k), _callable(v, f"plot()'s {to_str(k)}")) for k, v in value.items()]
+    if isinstance(value, list) and value:
+        fns = [_callable(v, "each item of plot()'s list") for v in value]
+        names = [name_of(fn, i) for i, fn in enumerate(fns)]
+        return [(n if names.count(n) == 1 else f"f{i + 1}", fn) for i, (n, fn) in enumerate(zip(names, fns))]
+    raise DSLRuntimeError(f"plot() draws a function, like plot((x) ==> x ** 2), not {type_name(value)}",
+                          error_type="TypeError")
+
+
+def _plot_value(y, name, x):
+    """f(x) as a real number for the graph, or None (a gap) when it has none."""
+    if isinstance(y, complex):
+        y = y.real if y.imag == 0 else None            # sqrt(-1) is 1i: no point on a real graph
+    elif N.is_special(y):
+        y = y.re if y.im == 0 else None
+    elif isinstance(y, bool) or not isinstance(y, (int, float)):
+        raise DSLRuntimeError(f"plot() needs {name}(x) to give a number; {name}({format_number(x)}) "
+                              f"gave {type_name(y)}", error_type="TypeError")
+    if y is None or not math.isfinite(y) or abs(y) > 1e300:
+        return None
+    return float(y)
+
+
+def _plot_range(values):
+    """A y range that ignores spikes (tan near pi / 2, 1 / x near 0), or None to fit everything."""
+    if len(values) < 10:
+        return None
+    ordered = sorted(values)
+    low, high = ordered[int(len(ordered) * 0.05)], ordered[int(len(ordered) * 0.95) - 1]
+    if ordered[-1] - ordered[0] <= 4 * ((high - low) or 1):
+        return None                                    # no spikes: fit all of it
+    pad = (high - low) * 0.25 or 1
+    return [max(ordered[0], low - pad), min(ordered[-1], high + pad)]
+
+
+def _plot_breaks(xs, ys, at):
+    """Indexes i where the line from point i to i + 1 jumps across a break (tan at
+    pi / 2, 1 / x at 0) and must not be drawn.  A big jump is a break when f at
+    the midpoint isn't between the two ends; a steep but smooth curve passes."""
+    known = sorted(v for v in ys if v is not None)
+    if len(known) < 2:
+        return []
+    span = (known[int(len(known) * 0.95) - 1] - known[int(len(known) * 0.05)]) or (known[-1] - known[0]) or 1
+    out = []
+    for i in range(len(ys) - 1):
+        a, b = ys[i], ys[i + 1]
+        if a is None or b is None or abs(b - a) < 0.5 * span:
+            continue
+        mid = at((xs[i] + xs[i + 1]) / 2)
+        if mid is None or not min(a, b) <= mid <= max(a, b):
+            out.append(i)
+    return out
 
 
 # ---------------------------------------------------------------------------

@@ -1483,3 +1483,42 @@ class RootTests(unittest.TestCase):
                           ("root(8)", "TypeError"), ("root(3 + 4j, 2)", "ValueError")):
             with self.subTest(src=src):
                 self.assertEqual(error_of(src)["kind"], kind)
+
+
+class PlotTests(unittest.TestCase):
+    def spec(self, src):
+        r = run(src)
+        self.assertTrue(r["ok"], r.get("error"))
+        charts = [o["spec"] for o in r["output"] if o["type"] == "chart"]
+        self.assertEqual(len(charts), 1)
+        return charts[0]
+
+    def test_a_function_over_a_range(self):
+        s = self.spec('plot((x) ==> x ** 2, -3, 3, {title: "Squares", points: 7})')
+        self.assertEqual((s["kind"], s["x"], s["series"], s["title"], s["x_label"]),
+                         ("plot", [-3, -2, -1, 0, 1, 2, 3], {"f": [9, 4, 1, 0, 1, 4, 9]}, "Squares", "x"))
+        s = self.spec('define sq(x) { return x * x }\nplot(sq)')
+        self.assertEqual((s["x"][0], s["x"][-1], len(s["x"]), list(s["series"])), (-10, 10, 200, ["sq"]))
+
+    def test_several_functions(self):
+        self.assertEqual(list(self.spec('plot({sin: sin, cos: cos}, 0, 2 * pi)')["series"]), ["sin", "cos"])
+        self.assertEqual(list(self.spec('f = (x) ==> x\nplot([f, (x) ==> 2 * x, sin])')["series"]), ["f1", "f2", "sin"])
+
+    def test_gaps_breaks_and_spikes(self):
+        s = self.spec('plot(sqrt, -1, 1, {points: 5})')        # sqrt of a negative: no point
+        self.assertEqual(s["series"]["sqrt"][:2], [None, None])
+        s = self.spec('plot((x) ==> 1 / x, -1, 1, {points: 5})')  # 1 / 0: a gap, not an error
+        self.assertEqual(s["series"]["f"][2], None)
+        s = self.spec('plot(tan, -3, 3)')
+        self.assertEqual(len(s["breaks"]["tan"]), 2)             # at -pi / 2 and pi / 2
+        self.assertLess(s["y_range"][1], 20)                     # the spikes are cut off
+        s = self.spec('plot(exp, -10, 10)')
+        self.assertEqual((s["breaks"], s["y_range"]), ({}, None))  # smooth: nothing cut or broken
+
+    def test_mistakes(self):
+        for src, kind in (('plot((x) ==> "a")', "TypeError"), ("plot(5)", "TypeError"), ("plot(sin, 3)", "TypeError"),
+                          ("plot(sin, 3, 1)", "ValueError"), ("plot(sin, 0, 1, {points: 1})", "ValueError"),
+                          ("plot((x, y) ==> x)", "TypeError")):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(src)["kind"], kind)
+        self.assertIn("failed at every x", error_of('plot((x) ==> err("no"))')["message"])

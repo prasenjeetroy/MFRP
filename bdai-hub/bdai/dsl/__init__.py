@@ -125,6 +125,7 @@ sqrt_rule(-1, -1)
 # Dual numbers carry a derivative: f(x + 1@e) = f(x) + f'(x)@e
 f = (x) ==> 3 * x ** 2 + 2 * x
 print(t"f(2 + 1@e) = {f(2 + 1@e)}, so f'(2) = {derivative(f, 2)}")
+plot({f: f, slope: (x) ==> derivative(f, x)}, -3, 3, {title: "f and its slope"})
 """
 
 WEB_PAGE = """\

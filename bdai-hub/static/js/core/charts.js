@@ -215,13 +215,19 @@ function esc(s) {
 // ------------------------------------------------------------------ line chart
 export class LineChart extends Chart {
   /** series: { name: [y0, y1, ...] }  (x = index, or opts.x array).
-   *  xLabels: optional text for each index, e.g. ["2024-01", "2024-02", ...]. */
-  constructor(container, { series, x = null, xLabels = null, xLabel, yLabel, height = 260, yMin = null, format = (v) => fmt.num(v, 4) }) {
+   *  xLabels: optional text for each index, e.g. ["2024-01", "2024-02", ...].
+   *  For graphs of functions (plot() in BDAI Script): a null y is a gap,
+   *  breaks: { name: [i, ...] } leaves out the segment from point i to i + 1,
+   *  yMax with yMin fixes the y range (the line is clipped to it), and
+   *  zeroLines draws the x and y axes through 0. */
+  constructor(container, { series, x = null, xLabels = null, xLabel, yLabel, height = 260, yMin = null, yMax = null,
+    breaks = {}, zeroLines = false, format = (v) => (v == null ? "—" : fmt.num(v, 4)) }) {
     super(container, { height });
     this.series = Object.entries(series).filter(([, v]) => v && v.length);
     this.x = x;
     this.xLabels = xLabels;
-    this.opts = { xLabel, yLabel, yMin, format };
+    this.breaks = Object.fromEntries(Object.entries(breaks || {}).map(([k, v]) => [k, new Set(v)]));
+    this.opts = { xLabel, yLabel, yMin, yMax, zeroLines, format };
     if (xLabels) {
       const n = xLabels.length, step = Math.max(1, Math.ceil(n / 6));
       this.opts.xTicks = [...Array(n).keys()].filter((i) => i % step === 0);
@@ -236,29 +242,48 @@ export class LineChart extends Chart {
     if (!this.series.length) return;
     const n = Math.max(...this.series.map(([, v]) => v.length));
     const xs = this.x || [...Array(n).keys()];
-    const [y0, y1] = extent(this.series.flatMap(([, v]) => v), 0.06);
+    let [y0, y1] = extent(this.series.flatMap(([, v]) => v), 0.06);
+    if (this.opts.yMax != null) y1 = this.opts.yMax;
     this.fitY(this.opts.yMin ?? y0, y1, this.opts.yLabel);
     const c = this.ctx, p = this.plot;
     this.xs = linearScale(xs[0], xs[xs.length - 1], p.x, p.x + p.w);
     this.ys = linearScale(this.opts.yMin ?? y0, y1, p.y + p.h, p.y);
     this.axes(this.xs, this.ys, this.opts);
+    if (this.opts.zeroLines) {                    // the axes through 0, when 0 is in view
+      c.strokeStyle = AXIS;
+      c.lineWidth = 1;
+      const Y = this.ys(0), X = this.xs(0);
+      if (Y >= p.y && Y <= p.y + p.h) { c.beginPath(); c.moveTo(p.x, Y); c.lineTo(p.x + p.w, Y); c.stroke(); }
+      if (X >= p.x && X <= p.x + p.w) { c.beginPath(); c.moveTo(X, p.y); c.lineTo(X, p.y + p.h); c.stroke(); }
+    }
+    c.save();
+    c.beginPath(); c.rect(p.x, p.y, p.w, p.h); c.clip();   // a fixed y range cuts off spikes
     this.series.forEach(([name, values], si) => {
+      const breaks = this.breaks[name];
       c.strokeStyle = color(si);
       c.lineWidth = 2;
       c.lineJoin = "round";
       c.beginPath();
+      let pen = false;                            // is the pen down (drawing)?
       values.forEach((v, i) => {
+        if (v == null || !Number.isFinite(v)) { pen = false; return; }   // a gap
         const X = this.xs(xs[i]), Y = this.ys(v);
-        i ? c.lineTo(X, Y) : c.moveTo(X, Y);
+        pen ? c.lineTo(X, Y) : c.moveTo(X, Y);
+        pen = !breaks?.has(i);                    // a break: don't join i to i + 1
       });
       c.stroke();
+    });
+    c.restore();
+    this.series.forEach(([name, values], si) => {
       // direct label at the line end when there are few series
       if (this.series.length > 1 && this.series.length <= 4) {
-        const last = values.length - 1;
+        let last = values.length - 1;
+        while (last > 0 && values[last] == null) last--;
+        const ly = Math.min(Math.max(this.ys(values[last] ?? 0), p.y + 10), p.y + p.h);
         c.fillStyle = TEXT;
         c.font = FONT;
         c.textAlign = "right";
-        c.fillText(name, this.xs(xs[last]) - 4, this.ys(values[last]) - 8);
+        c.fillText(name, this.xs(xs[last]) - 4, ly - 8);
       }
     });
     if (this.hover !== undefined) {
@@ -267,7 +292,8 @@ export class LineChart extends Chart {
       c.lineWidth = 1;
       c.beginPath(); c.moveTo(X, p.y); c.lineTo(X, p.y + p.h); c.stroke();
       this.series.forEach(([, v], si) => {
-        if (v[this.hover] !== undefined) drawMarker(c, "circle", X, this.ys(v[this.hover]), 4, color(si));
+        const y = v[this.hover];
+        if (y != null && Number.isFinite(y) && this.ys(y) >= p.y && this.ys(y) <= p.y + p.h) drawMarker(c, "circle", X, this.ys(y), 4, color(si));
       });
     }
   }
@@ -284,7 +310,8 @@ export class LineChart extends Chart {
     const rows = this.series.map(([name, v], si) =>
       `<span style="color:${color(si)}">●</span> ${esc(name)}: <b>${esc(this.opts.format(v[best]))}</b>`).join("<br>");
     const head = this.xLabels ? esc(this.xLabels[best]) : `${esc(this.opts.xLabel || "x")} ${esc(fmt.num(xs[best]))}`;
-    this.showTip(this.xs(xs[best]), this.ys(this.series[0][1][best] ?? 0), `${head}<br>${rows}`);
+    const tipY = Math.min(Math.max(this.ys(this.series[0][1][best] ?? 0), this.plot.y), this.plot.y + this.plot.h);
+    this.showTip(this.xs(xs[best]), tipY, `${head}<br>${rows}`);
   }
 }
 
