@@ -970,6 +970,8 @@ class Parser:
             if t.value == "null":
                 self.advance()
                 return self.node(A.Null, t)
+            if t.value == "piecewise":
+                return self.piecewise()
         if self.check_op("(") and self.arrow_after_parens():
             params, checks = self.params()
             return self.arrow(params, t, checks)   # (a, b) ==> a + b
@@ -1012,6 +1014,37 @@ class Parser:
                 self.expect_op(",", " between list items")
         self.advance()
         return self.node(A.ListLit, t, items)
+
+    def piecewise(self):
+        """piecewise { x < 0: -x, x < 2: x ** 2, else: 4 } -- one piece per
+        line, or separated by , or ;"""
+        t = self.advance()
+        self.skip_newlines()
+        self.expect_op("{", " after piecewise: piecewise { x < 0: -x, else: x }")
+        pieces, other = [], None
+        self.skip_newlines()
+        while not self.check_op("}"):
+            if other is not None:
+                self.error("The else piece comes last in a piecewise")
+            if self.check_kw("else"):
+                self.advance()
+                self.expect_op(":", " after else in a piecewise")
+                other = self.expression()
+            else:
+                cond = self.expression()
+                self.expect_op(":", " after a piecewise condition: condition: value")
+                pieces.append((cond, self.expression()))
+            had_gap = self.check("NEWLINE") or self.check_op(";")   # skip_newlines eats ; too
+            self.skip_newlines()
+            if self.check_op(","):
+                self.advance()
+                self.skip_newlines()
+            elif not had_gap and not self.check_op("}"):
+                self.error("Put each piecewise piece on its own line, or separate them with , or ;")
+        self.advance()
+        if not pieces:
+            self.error("A piecewise needs at least one piece: condition: value")
+        return self.node(A.Piecewise, t, pieces, other)
 
     def brace_literal(self):
         """{a: 1} is a dict, {1, 2} is a set, {} is an empty dict."""

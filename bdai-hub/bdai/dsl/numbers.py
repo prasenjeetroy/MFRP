@@ -261,6 +261,12 @@ def number_op(op, a, b):
         names = sorted(kind_of(v) for v in (a, b))
         raise DSLRuntimeError(f"Can't mix {names[0]} and {names[1]} numbers in {op}: they have "
                               "different units (i² = -1, j² = 1, @e² = 0)", error_type="TypeError")
+    if op in ("<", ">", "<=", ">=") and kinds == {Dual}:
+        # Dual numbers compare by their real part, so a function with an if
+        # (or a piecewise) still has a derivative: derivative(f, x) follows
+        # the branch f takes at x.
+        left, right = _parts(a)[0], _parts(b)[0]
+        return {"<": left < right, ">": left > right, "<=": left <= right, ">=": left >= right}[op]
     if op in ("<", ">", "<=", ">="):
         kind = kind_of(a if is_special(a) else b)
         raise DSLRuntimeError(f"{kind.capitalize()} numbers have no order, so {op} can't compare "
@@ -323,6 +329,19 @@ FUNCTIONS = {
     "tan": (math.tan, lambda x: 1 / math.cos(x) ** 2, cmath.tan),
     "tanh": (math.tanh, lambda x: 1 - math.tanh(x) ** 2, cmath.tanh),
     "sigmoid": (_sigmoid, lambda x: _sigmoid(x) * (1 - _sigmoid(x)), None),
+    "log2": (math.log2, lambda x: 1 / (x * math.log(2)), lambda z: cmath.log(z) / math.log(2)),
+    "asin": (math.asin, lambda x: 1 / math.sqrt(1 - x * x), cmath.asin),
+    "acos": (math.acos, lambda x: -1 / math.sqrt(1 - x * x), cmath.acos),
+    "atan": (math.atan, lambda x: 1 / (1 + x * x), cmath.atan),
+    "sinh": (math.sinh, math.cosh, cmath.sinh),
+    "cosh": (math.cosh, math.sinh, cmath.cosh),
+    "asinh": (math.asinh, lambda x: 1 / math.sqrt(x * x + 1), cmath.asinh),
+    "acosh": (math.acosh, lambda x: 1 / math.sqrt(x * x - 1), cmath.acosh),
+    "atanh": (math.atanh, lambda x: 1 / (1 - x * x), cmath.atanh),
+    "sec": (lambda x: 1 / math.cos(x), lambda x: math.sin(x) / math.cos(x) ** 2, lambda z: 1 / cmath.cos(z)),
+    "csc": (lambda x: 1 / math.sin(x), lambda x: -math.cos(x) / math.sin(x) ** 2, lambda z: 1 / cmath.sin(z)),
+    "cot": (lambda x: 1 / math.tan(x), lambda x: -1 / math.sin(x) ** 2, lambda z: 1 / cmath.tan(z)),
+    "erf": (math.erf, lambda x: 2 / math.sqrt(math.pi) * math.exp(-x * x), None),
 }
 
 
@@ -344,9 +363,11 @@ def apply(name, z):
 
 
 def size(z):
-    """abs(z): |z| for complex, sqrt(|a² - b²|) for hyperbolic, |a| for dual."""
+    """abs(z): |z| for complex, sqrt(|a² - b²|) for hyperbolic.  For a dual
+    number it is |a| with the derivative part carried along (a + b@e when
+    a >= 0, else -a - b@e), so derivative((x) ==> abs(x), -2) is -1."""
     if isinstance(z, complex):
         return abs(z)
     if isinstance(z, Hyperbolic):
         return math.sqrt(abs(z.norm()))
-    return abs(z.re)
+    return z if z.re >= 0 else -z

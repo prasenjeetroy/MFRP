@@ -87,6 +87,10 @@ def render_chart(spec: dict) -> str:
         zs = [v for row in spec.get("z") or [] for v in row if v is not None]
         lines.append(f"  z = f(x, y) for x {xs[0]:.4g} to {xs[-1]:.4g}, y {ys[0]:.4g} to {ys[-1]:.4g}: "
                      f"z from {min(zs):.4g} to {max(zs):.4g}  (open DSL Studio to see it in 3D)")
+    elif kind == "line3d":
+        for name, pts in (spec.get("curves") or {}).items():
+            known = [p for p in pts if p]
+            lines.append(f"  {name}: a 3D line of {len(known)} points (open DSL Studio to see it)")
     elif kind == "points3d":
         lines.append(f"  {len(spec.get('points', []))} points in 3D (open DSL Studio to see them)")
     elif kind == "bar":

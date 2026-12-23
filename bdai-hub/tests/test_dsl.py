@@ -3,6 +3,7 @@ tests/test_dsl.py -- Lexer, parser, interpreter and sandbox tests for BDAI Scrip
 """
 
 import glob
+import math
 import os
 import unittest
 
@@ -1554,3 +1555,123 @@ class Plot3DTests(unittest.TestCase):
                           ("plot3d([])", "ValueError")):
             with self.subTest(src=src):
                 self.assertEqual(error_of(src)["kind"], kind)
+
+    def test_3d_lines(self):
+        s = self.spec('plot3d((t) ==> [t, 2 * t, 3], 0, 1, {points: 3, title: "L"})')
+        self.assertEqual((s["kind"], s["t"], s["curves"], s["title"]),
+                         ("line3d", [0, 0.5, 1], {"f": [[0, 0, 3], [0.5, 1, 3], [1, 2, 3]]}, "L"))
+        s = self.spec("plot3d((t) ==> [cos(t), sin(t), t])")             # t from 0 to 2 pi, 300 points
+        self.assertEqual((len(s["t"]), s["t"][-1]), (300, 2 * math.pi))
+        s = self.spec("plot3d({a: (t) ==> [t, 0, 0], b: (t) ==> [0, t, sqrt(t)]}, -1, 1, {points: 3})")
+        self.assertEqual(s["curves"], {"a": [[-1, 0, 0], [0, 0, 0], [1, 0, 0]], "b": [None, [0, 0, 0], [0, 1, 1]]})
+        s = self.spec("plot3d([[0, 0, 0], [1, 1, 1]], {line: true})")    # points joined
+        self.assertEqual((s["kind"], s["t"], s["curves"]), ("line3d", None, {"line": [[0, 0, 0], [1, 1, 1]]}))
+        for src, kind in (("plot3d((t) ==> [t, t])", "TypeError"), ("plot3d((t) ==> [t, 1 / 0, t])", "ZeroDivisionError"),
+                          ("plot3d((t) ==> [t, t, t], 0, 1, {points: 1})", "ValueError")):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(src)["kind"], kind)
+
+
+class PiecewiseTests(unittest.TestCase):
+    def test_first_true_piece(self):
+        self.assertEqual(output("f = (x) ==> piecewise { x < 0: -x, x < 2: x ** 2, else: 4 }\n"
+                                "print(f(-3), f(1.5), f(5))"), ["3 2.25 4"])
+        self.assertEqual(output("define tax(n) {\n  return piecewise {\n    n <= 100: 0\n    n <= 500: (n - 100) * 0.2\n"
+                                "    else: 80 + (n - 500) * 0.4\n  }\n}\nprint(tax(50), tax(300), tax(600))"), ["0 40 120"])
+        self.assertEqual(output("g = (x) ==> piecewise { x < 0: 0; else: x }\nprint(g(-1), g(2))"), ["0 2"])
+
+    def test_only_the_chosen_piece_runs(self):
+        self.assertEqual(output("h = (x) ==> piecewise { x != 0: 1 / x, else: 0 }\nprint(h(0), h(4))"), ["0 0.25"])
+
+    def test_no_piece_fits(self):
+        self.assertEqual(error_of("s = (x) ==> piecewise { x > 0: 1 }\nprint(s(-1))")["kind"], "ValueError")
+        spec = run("plot((x) ==> piecewise { x > 0: x }, -1, 1, {points: 5})")["output"][0]["spec"]
+        self.assertEqual(spec["series"]["f"][:2], [None, None])            # a gap in the plot
+
+    def test_mistakes(self):
+        for src in ("f = piecewise { else: 1, 1 > 0: 2 }", "f = piecewise { }", "f = piecewise { 1 > 0: 1 2 > 0: 2 }",
+                    "piecewise = 3"):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(src)["kind"], "SyntaxError")
+
+
+class CalculusTests(unittest.TestCase):
+    def value(self, expr):
+        return output(f"print({expr})")[0]
+
+    def check(self, cases):
+        for expr, want in cases:
+            with self.subTest(expr=expr):
+                self.assertEqual(self.value(expr), want)
+
+    def test_derivative(self):
+        self.check([("derivative((x) ==> x ** 2, 3)", "6"), ("derivative(sin, 0)", "1"), ("derivative(asin, 0.5)", "1.154701"),
+                    ("derivative((x) ==> x ** 3, 1, 2)", "6"), ("derivative((x) ==> x ** 3, 1, 3)", "6"),
+                    ("derivative((x) ==> x ** 4, 1, 4)", "24"), ("derivative(exp, 1, 2)", "2.718282"),
+                    ("derivative((x) ==> abs(x), -2)", "-1"), ("derivative(floor, 0.5)", "0"),
+                    ("derivative((x) ==> piecewise { x < 0: -x, else: x * x }, 3)", "6"),
+                    ("derivative((x) ==> 7, 1)", "0")])
+        self.assertEqual(error_of("print(derivative(sin, 0, 5))")["kind"], "ValueError")
+        self.assertIn("no slope at -1", error_of("print(derivative(sqrt, -1))")["message"])
+
+    def test_gradient(self):
+        self.check([("gradient((x, y) ==> x * x * y, [3, 2])", "[12, 9]"),
+                    ("gradient((x, y) ==> floor(x) + y * y, [0.5, 3])", "[0, 6]")])
+
+    def test_integral(self):
+        self.check([("integral((x) ==> x ** 2, 0, 3)", "9"), ("integral(sin, 0, pi)", "2"),
+                    ("integral((x) ==> 1 / sqrt(x), 0, 1)", "2"), ("integral(log, 0, 1)", "-1"),
+                    ("integral((x) ==> exp(-x), 0, inf)", "1"), ("abs(integral((x) ==> 1 / (1 + x * x), -inf, inf) - pi) < 1e-9", "true"),
+                    ("integral((x) ==> exp(-x * x), -inf, inf) - sqrt(pi) < 1e-9", "true"),
+                    ("integral((x) ==> x, 3, 0)", "-4.5"), ("integral(cos, 1, 1)", "0")])
+        self.assertEqual(error_of("print(integral((x) ==> 1 / x, 0, 1))")["kind"], "ValueError")
+        self.assertEqual(error_of("print(integral(sqrt, -1, 1))")["kind"], "ValueError")
+
+    def test_limit(self):
+        self.check([("limit((x) ==> sin(x) / x, 0)", "1"), ("limit((x) ==> (x * x - 1) / (x - 1), 1)", "2"),
+                    ("limit((x) ==> (1 + 1 / x) ** x, inf)", "2.718282"), ('limit((x) ==> 1 / x, 0, "right")', "inf"),
+                    ('limit((x) ==> 1 / x, 0, "left")', "-inf"), ('limit(sqrt, 0, "right")', "0"),
+                    ("limit((x) ==> 1 / x, inf)", "0"), ("limit((x) ==> x ** 2, inf)", "inf"),
+                    ("limit((x) ==> x * sin(1 / x), 0)", "0"), ("limit((x) ==> (exp(x) - 1) / x, 0)", "1")])
+        self.assertIn("from the left", error_of("print(limit((x) ==> 1 / x, 0))")["message"])
+        self.assertEqual(error_of("print(limit((x) ==> sin(1 / x), 0))")["kind"], "ValueError")
+        self.assertEqual(error_of('print(limit(sin, 0, "up"))')["kind"], "ValueError")
+
+    def test_solve(self):
+        self.check([("solve((x) ==> x ** 2 - 2, 1)", "1.414214"), ("abs(solve(cos, 0, 3) - pi / 2) < 1e-11", "true"),
+                    ("solve((x) ==> x ** 3 - x - 2, 1)", "1.52138"), ("abs(solve((x) ==> exp(x) - 5, 0, 5) - log(5)) < 1e-11", "true")])
+        self.assertEqual(error_of("print(solve((x) ==> x * x + 1, 0))")["kind"], "ValueError")
+        self.assertIn("opposite", error_of("print(solve(sin, 1, 2))")["message"])
+
+    def test_sigma_and_product(self):
+        self.check([("sigma((k) ==> k ** 2, 1, 4)", "30"), ("product((k) ==> k, 1, 5)", "120"),
+                    ("sigma((k) ==> 1 / 2 ** k, 0, 50)", "2"), ("sigma((k) ==> k, 5, 1)", "0")])
+        self.assertEqual(error_of('print(sigma((k) ==> "a", 1, 2))')["kind"], "TypeError")
+
+
+class MoreMathTests(unittest.TestCase):
+    def test_functions(self):
+        got = output("print(asin(1) == pi / 2, acos(1), atan2(1, -1) == 3 * pi / 4, cosh(0), atanh(0.5), sec(0), cot(pi / 4))\n"
+                     "print(erf(1), gamma(5), log2(8), log(8, 2), log(100, 10), log(e), degrees(pi), radians(180) == pi)\n"
+                     "print(sign(-3), sign(0), clamp(15, 0, 10), hypot(3, 4), hypot([1, 2, 2]), inf > 10 ** 300, -inf)")
+        self.assertEqual(got, ["true 0 true 1 0.549306 1 1", "0.842701 24 3 3 2 1 180 true", "-1 0 10 5 3 true -inf"])
+        self.assertEqual(error_of("print(asin(2))")["kind"], "ValueError")     # sine never reaches 2
+
+    def test_whole_numbers(self):
+        got = output("print(factorial(5), factorial(0), gcd(12, 18), gcd([8, 12, 20]), lcm(4, 6), comb(5, 2), perm(5, 2))\n"
+                     "print(is_prime(97), is_prime(1), primes(20), factors(60), divisors(12))")
+        self.assertEqual(got, ["120 1 6 4 12 10 20", "true false [2, 3, 5, 7, 11, 13, 17, 19] [2, 2, 3, 5] [1, 2, 3, 4, 6, 12]"])
+        for src, kind in (("factorial(-1)", "ValueError"), ("factorial(2.5)", "TypeError"), ("primes(10 ** 7)", "ValueError")):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(f"print({src})")["kind"], kind)
+
+    def test_lists_and_polynomials(self):
+        got = output("print(linspace(0, 1, 5), variance([1, 2, 3, 4]), mode([1, 2, 2, 3]), mode([\"a\", \"b\", \"b\"]))\n"
+                     "print(poly_roots([1, 0, -4]), poly_roots([1, 0, 1]), poly_roots([1, -6, 11, -6]), poly_roots([2, -3]))")
+        self.assertEqual(got, ["[0, 0.25, 0.5, 0.75, 1] 1.25 2 b", "[-2, 2] [-1i, 1i] [1, 2, 3] [1.5]"])
+        self.assertEqual(error_of("print(poly_roots([0, 5]))")["kind"], "ValueError")
+
+    def test_power_of_decimals(self):
+        self.assertEqual(output("print(1.0001 ** 5000 > 1)"), ["true"])        # decimals may have big exponents
+        self.assertEqual(error_of("print(2 ** 2000)")["message"], "Exponent too large")
+        self.assertEqual(error_of("print(10.0 ** 400)")["kind"], "ValueError")

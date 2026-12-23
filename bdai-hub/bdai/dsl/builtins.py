@@ -43,7 +43,7 @@ def builtin(name: str, min_args: int = 0, max_args: int | None = None, category:
 
 def install(interp):
     """Copy every registered built-in (and constant) into a fresh interpreter."""
-    from . import ml_builtins  # noqa: F401  -- importing registers the ML functions
+    from . import mathlib, ml_builtins  # noqa: F401  -- importing registers their functions
     from .interpreter import Module
     modules: dict[str, dict] = {}
     for name, fn, doc, lo, hi, cat in _REGISTRY:
@@ -56,6 +56,7 @@ def install(interp):
         interp.globals.define(module, Module(module, members))
     interp.globals.define("pi", math.pi)
     interp.globals.define("e", math.e)
+    interp.globals.define("inf", math.inf)       # for integral(f, 0, inf), limit(f, inf)
     interp._rng = random.Random(42)
 
 
@@ -277,12 +278,46 @@ def b_plot(interp, args, node):
 
 @builtin("plot3d", 1, 4, "io")
 def b_plot3d(interp, args, node):
-    """plot3d(f, from?, to?, options?) -- a 3D graph: the surface z = f(x, y), e.g. plot3d((x, y) ==> sin(x) * cos(y), -3, 3). x and y both go from -5 to 5 unless you say; options y_from and y_to give y its own range. plot3d([[x, y, z], ...]) draws points in 3D instead. Drag the graph to turn it; hover to read values. options: {title, points (grid size, default 40), y_from, y_to, x_label, y_label, z_label}."""
+    """plot3d(f, from?, to?, options?) -- a 3D graph. A function of x and y draws the surface z = f(x, y): plot3d((x, y) ==> sin(x) * cos(y), -3, 3) (x and y from -5 to 5 unless you say; y_from and y_to give y its own range). A function of one value t that gives [x, y, z] draws a 3D line: plot3d((t) ==> [cos(t), sin(t), t / 5], 0, 6 * pi) (t from 0 to 2 pi unless you say); several lines: plot3d({a: f, b: g}, ...). plot3d([[x, y, z], ...]) draws points; add {line: true} to join them. Drag the graph to turn it; hover to read values. options: {title, points, y_from, y_to, line, x_label, y_label, z_label}."""
     target = args[0]
     rest = list(args[1:])
     options = rest.pop() if rest and isinstance(rest[-1], dict) else {}
     labels = {k: to_str(options.get(k, k[0])) for k in ("x_label", "y_label", "z_label")}
     title = to_str(options["title"]) if options.get("title") is not None else None
+    curves = _curve_functions(target)
+    if curves:                                         # 3D lines: t -> [x, y, z]
+        if len(rest) == 1:
+            raise DSLRuntimeError("plot3d() needs both ends of t: plot3d(f, from, to)", error_type="TypeError")
+        lo = _num(rest[0], "plot3d()'s from") if rest else 0
+        hi = _num(rest[1], "plot3d()'s to") if rest else 2 * math.pi
+        if not (math.isfinite(lo) and math.isfinite(hi)) or lo >= hi:
+            raise DSLRuntimeError(f"plot3d() needs from < to, got {format_number(lo)} and {format_number(hi)}",
+                                  error_type="ValueError")
+        count = _int(options.get("points", 300), "points")
+        if not 2 <= count <= 5000:
+            raise DSLRuntimeError("plot3d()'s points is between 2 and 5000 for a line", error_type="ValueError")
+        ts = [lo + (hi - lo) * i / (count - 1) for i in range(count)]
+        lines = {}
+        for name, fn in curves:
+            pts, failures = [], []
+            for t in ts:
+                try:
+                    p = interp.call(fn, [t], node)
+                except DSLLimitError:
+                    raise
+                except DSLRuntimeError as exc:         # no point here: a gap in the line
+                    failures.append(exc)
+                    pts.append(None)
+                    continue
+                pts.append(_point3d(p, f"{name}({format_number(t)})"))
+            if all(p is None for p in pts):
+                why = failures[0].message if failures else "it gave no real point"
+                raise DSLRuntimeError(f"plot3d(): {name}(t) failed for every t; at t = {format_number(ts[0])}: {why}",
+                                      error_type=failures[0].error_type if failures else "ValueError")
+            lines[name] = pts
+        interp.emit({"type": "chart", "spec": {"kind": "line3d", "t": ts, "curves": lines,
+                                               "title": title, **labels}})
+        return None
     if isinstance(target, list):                       # points in 3D
         if rest:
             raise DSLRuntimeError("plot3d() of points takes no range: plot3d([[x, y, z], ...], options?)",
@@ -297,7 +332,11 @@ def b_plot3d(interp, args, node):
             raise DSLRuntimeError("plot3d() needs at least one point", error_type="ValueError")
         if len(points) > 5000:
             raise DSLRuntimeError("plot3d() draws up to 5,000 points", error_type="ValueError")
-        interp.emit({"type": "chart", "spec": {"kind": "points3d", "points": points, "title": title, **labels}})
+        if truthy(options.get("line", False)):        # join them into a line
+            interp.emit({"type": "chart", "spec": {"kind": "line3d", "t": None, "curves": {"line": points},
+                                                   "title": title, **labels}})
+        else:
+            interp.emit({"type": "chart", "spec": {"kind": "points3d", "points": points, "title": title, **labels}})
         return None
     if not isinstance(target, (Function, Builtin)):
         raise DSLRuntimeError(f"plot3d() draws a function of x and y, like plot3d((x, y) ==> x * y), "
@@ -346,6 +385,33 @@ def b_plot3d(interp, args, node):
     }})
 
 
+def _takes_one(fn):
+    """Is fn a function of one value (a 3D line's t) rather than two (a surface's x, y)?"""
+    if isinstance(fn, Function):
+        return len(fn.params) == 1
+    return fn.max_args == 1
+
+
+def _curve_functions(value):
+    """[(name, fn)] when plot3d() was given 3D-line functions, else []."""
+    if isinstance(value, (Function, Builtin)):
+        return _plot_functions(value) if _takes_one(value) else []
+    if isinstance(value, dict) and value and all(isinstance(v, (Function, Builtin)) for v in value.values()):
+        return _plot_functions(value)
+    if isinstance(value, list) and value and all(isinstance(v, (Function, Builtin)) for v in value):
+        return _plot_functions(value)
+    return []
+
+
+def _point3d(p, call):
+    """f(t) as an [x, y, z] point, or None (a gap) where it has no real value."""
+    if not (isinstance(p, list) and len(p) == 3):
+        raise DSLRuntimeError(f"plot3d() needs a line's function to give [x, y, z]; {call} gave "
+                              f"{to_str(p, True)}", error_type="TypeError")
+    out = [_plot_value(v, "plot3d()", call) for v in p]
+    return None if None in out else out
+
+
 def _plot_functions(value):
     """[(name, function)] from a function, a list of functions or a dict name -> function."""
     def name_of(fn, i):
@@ -392,8 +458,10 @@ def _plot_range(values):
 
 def _plot_breaks(xs, ys, at):
     """Indexes i where the line from point i to i + 1 jumps across a break (tan at
-    pi / 2, 1 / x at 0) and must not be drawn.  A big jump is a break when f at
-    the midpoint isn't between the two ends; a steep but smooth curve passes."""
+    pi / 2, 1 / x at 0, a step in a piecewise function) and must not be drawn.
+    A big jump is halved again and again, keeping the half where f changes
+    most: across a break the change stays big however close the ends get, but
+    a steep, smooth curve's change shrinks away."""
     known = sorted(v for v in ys if v is not None)
     if len(known) < 2:
         return []
@@ -403,9 +471,21 @@ def _plot_breaks(xs, ys, at):
         a, b = ys[i], ys[i + 1]
         if a is None or b is None or abs(b - a) < 0.5 * span:
             continue
-        mid = at((xs[i] + xs[i + 1]) / 2)
-        if mid is None or not min(a, b) <= mid <= max(a, b):
-            out.append(i)
+        lo, hi, flo, fhi = xs[i], xs[i + 1], a, b
+        for _ in range(40):
+            mid_x = (lo + hi) / 2
+            mid = at(mid_x)
+            if mid is None or not min(flo, fhi) <= mid <= max(flo, fhi):
+                out.append(i)                      # a hole or a pole in between
+                break
+            if abs(mid - flo) >= abs(fhi - mid):
+                hi, fhi = mid_x, mid
+            else:
+                lo, flo = mid_x, mid
+            if abs(fhi - flo) < 0.1 * span:        # it shrinks: smooth after all
+                break
+        else:
+            out.append(i)                          # still a jump at a hair's width
     return out
 
 
@@ -471,8 +551,8 @@ def _math1(name, fn, doc):
                                   error_type="TypeError")
         try:
             return fn(_num(x))
-        except (ValueError, OverflowError):
-            if name in ("sqrt", "log", "log10") and isinstance(x, (int, float)) and x < 0:
+        except (ValueError, OverflowError, ZeroDivisionError):
+            if name in ("sqrt", "log", "log10", "log2") and isinstance(x, (int, float)) and x < 0:
                 return N.apply(name, complex(x))  # sqrt(-4) is 2i: a complex number
             raise DSLRuntimeError(f"{name}() is undefined for {format_number(x)}") from None
     impl.__doc__ = doc
@@ -481,7 +561,23 @@ def _math1(name, fn, doc):
 
 _math1("sqrt", math.sqrt, "sqrt(x) -- square root. sqrt(-4) is 2i, a complex number; it also works on complex, hyperbolic and dual numbers.")
 _math1("exp", math.exp, "exp(x) -- e to the power x. Works on complex, hyperbolic and dual numbers too.")
-_math1("log", math.log, "log(x) -- natural logarithm. log(-1) is a complex number (pi times i).")
+_math1("log", math.log, "log(x, base?) -- logarithm: natural (base e) unless you give a base, e.g. log(8, 2) is 3. log(-1) is a complex number (pi times i).")
+_log1 = _REGISTRY.pop()[1]           # the one-value log, kept as a helper
+
+
+@builtin("log", 1, 2, "math")
+def b_log(interp, args, node):
+    """log(x, base?) -- logarithm: natural (base e) unless you give a base, e.g. log(8, 2) is 3, log(100, 10) is 2. log(-1) is a complex number (pi times i)."""
+    if len(args) == 1:
+        return _log1(interp, args, node)
+    base = _num(args[1], "log()'s base")
+    if base <= 0 or base == 1:
+        raise DSLRuntimeError(f"log()'s base is a positive number other than 1, not {format_number(base)}",
+                              error_type="ValueError")
+    value = interp.binary_op(node, "/", _log1(interp, args[:1], node), math.log(base))
+    if isinstance(value, float) and abs(value - round(value)) < 1e-12:
+        return round(value)                        # log(8, 2) is 3, not 2.9999999999999996
+    return value
 _math1("log10", math.log10, "log10(x) -- base-10 logarithm.")
 _math1("sin", math.sin, "sin(x) -- sine (radians). Works on complex, hyperbolic and dual numbers too.")
 _math1("cos", math.cos, "cos(x) -- cosine (radians).")
@@ -559,17 +655,6 @@ def b_arg(interp, args, node):
     return cmath.phase(complex(_num(z) if not isinstance(z, complex) else z))
 
 
-@builtin("derivative", 2, 2, "numbers")
-def b_derivative(interp, args, node):
-    """derivative(f, x) -- the slope of f at x, worked out exactly with dual numbers: derivative((x) ==> x ** 2, 3) is 6."""
-    fn = _callable(args[0], "derivative()'s first value")
-    x = _num(args[1], "derivative()'s second value")
-    result = interp.call(fn, [N.Dual(x, 1)], node)
-    if isinstance(result, N.Dual):
-        return N._clean(result.im)
-    if N.is_real(result):
-        return 0                                   # f doesn't depend on x
-    raise DSLRuntimeError(f"derivative() needs a function that gives a number, got {type_name(result)}")
 _math1("relu", lambda z: max(0.0, z), "relu(x) -- max(0, x); the modern default activation.")
 
 

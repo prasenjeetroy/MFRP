@@ -141,6 +141,46 @@ html("<h3 style='font-family: sans-serif'>Vote!</h3><ul>" + rows + "</ul>" + scr
 print("Click the buttons above")
 """
 
+CALCULUS = """\
+# Calculus, piecewise functions and 3D lines.
+
+# A piecewise function: the first piece whose condition is true
+f = (x) ==> piecewise {
+  x < 0: -x
+  x < 2: x ** 2
+  else: 4
+}
+print("f(-3), f(1.5), f(5):", f(-3), f(1.5), f(5))
+
+# Slopes (exact, with dual numbers) and the second derivative
+print("slope of x³ at 2:", derivative((x) ==> x ** 3, 2))
+print("2nd derivative of x³ at 2:", derivative((x) ==> x ** 3, 2, 2))
+print("slope of f at 1:", derivative(f, 1))
+
+# Areas, with an infinite end
+print("area under x² from 0 to 3:", integral((x) ==> x ** 2, 0, 3))
+print("area under e^-x² everywhere:", integral((x) ==> exp(-x * x), -inf, inf), "= sqrt(pi):", sqrt(pi))
+
+# Limits, where f itself has no value
+print("sin(x) / x as x -> 0:", limit((x) ==> sin(x) / x, 0))
+print("(1 + 1/x)^x as x -> inf:", limit((x) ==> (1 + 1 / x) ** x, inf))
+print("1/x from the right of 0:", limit((x) ==> 1 / x, 0, "right"))
+
+# Where is x³ - x - 2 zero?
+r = solve((x) ==> x ** 3 - x - 2, 1)
+print("x³ - x - 2 = 0 at x =", r)
+print("Σ k² for k = 1..10:", sigma((k) ==> k ** 2, 1, 10))
+print("primes up to 30:", primes(30), " 360 =", factors(360))
+
+plot({f: f, slope: (x) ==> derivative(f, x)}, -3, 4, {title: "A piecewise f and its slope"})
+
+# A 3D line: a helix, and a knot
+plot3d({
+  helix: (t) ==> [cos(t), sin(t), t / 6],
+  knot: (t) ==> [sin(t) + 2 * sin(2 * t), cos(t) - 2 * cos(2 * t), -sin(3 * t)]
+}, 0, 2 * pi, {title: "Lines in 3D"})
+"""
+
 EXAMPLES = {
     "hello": {
         "title": "1. Hello, BDAI",
@@ -375,5 +415,9 @@ print([[1, 5], [2, 8]] |> map(spread))
     "webpage": {
         "title": "15. An interactive web page",
         "source": WEB_PAGE,
+    },
+    "calculus": {
+        "title": "16. Calculus, piecewise & 3D lines",
+        "source": CALCULUS,
     },
 }

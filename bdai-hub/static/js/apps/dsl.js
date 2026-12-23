@@ -514,10 +514,12 @@ function renderItem(item) {
         const names = Object.keys(spec.series);
         if (names.length > 1) wrap.append(legend(names, { shapes: false }));
       }
-      else if (spec.kind === "surface" || spec.kind === "points3d") {   // plot3d(...)
+      else if (["surface", "points3d", "line3d"].includes(spec.kind)) {   // plot3d(...)
         el.style.maxWidth = "560px";
-        new Graph3D(el, { x: spec.x, y: spec.y, z: spec.z, points: spec.points, zRange: spec.z_range,
-          labels: { x: spec.x_label, y: spec.y_label, z: spec.z_label } });
+        new Graph3D(el, { x: spec.x, y: spec.y, z: spec.z, points: spec.points, curves: spec.curves, t: spec.t,
+          zRange: spec.z_range, labels: { x: spec.x_label, y: spec.y_label, z: spec.z_label } });
+        const names = spec.curves ? Object.keys(spec.curves) : [];
+        if (names.length > 1) wrap.append(legend(names, { shapes: false }));
       }
       else if (spec.kind === "bar") new BarChart(el, { labels: spec.labels, values: spec.values, height: 210 });
       else if (spec.kind === "scatter") {
@@ -617,8 +619,18 @@ root(27, 3)         # 3: any root, root(x, n); root(-8, 3) is -2
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function
 plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})
 plot3d((x, y) ==> sin(x) * cos(y), -3, 3)   # 3D: drag to turn
-plot3d([[0, 0, 0], [1, 2, 3]])              # points in 3D
-derivative((x) ==> x ** 2, 3)   # 6, worked out with dual numbers
+plot3d((t) ==> [cos(t), sin(t), t / 5], 0, 6 * pi)  # a 3D line (a helix)
+plot3d([[0, 0, 0], [1, 2, 3]])              # points in 3D; {line: true} joins them
+f = (x) ==> piecewise { x < 0: -x, x < 2: x ** 2, else: 4 }
+derivative((x) ==> x ** 2, 3)   # 6, exactly; derivative(f, x, 2): the 2nd
+integral((x) ==> x ** 2, 0, 3)  # 9; ends can be inf: integral(f, 0, inf)
+limit((x) ==> sin(x) / x, 0)    # 1; limit(f, 0, "right"), limit(f, inf)
+solve((x) ==> x ** 2 - 2, 1)    # 1.414214 (from a guess); solve(cos, 0, 3)
+gradient((x, y) ==> x * x * y, [3, 2])  # [12, 9]
+sigma((k) ==> k ** 2, 1, 4)     # 30 (Σ); product((k) ==> k, 1, 5) is 120
+asin acos atan atan2 sinh cosh asinh acosh atanh sec csc cot log2 log(x, b)
+factorial gcd lcm comb perm is_prime primes factors divisors gamma erf
+hypot degrees radians sign clamp linspace variance mode poly_roots
 html("<button onclick='this.textContent++'>0</button>")  # a live web page
 r = requests.get(url, {params: {q: "cats"}})
 r.status_code; r.json(); r.text   # also post/put/delete

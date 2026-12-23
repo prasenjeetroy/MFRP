@@ -1012,11 +1012,16 @@ class Interpreter:
                     self.error(node, "Modulo by zero")
                 return a % b
             elif op == "**" and is_num:
-                if abs(b) > 1000 and abs(a) > 1:
+                # Whole numbers can grow without limit (2 ** 10000000 would eat
+                # the memory); decimals just overflow, which is caught below.
+                if isinstance(a, int) and isinstance(b, int) and abs(b) > 1000 and abs(a) > 1:
                     self.error(node, "Exponent too large")
                 if a == 0 and b < 0:
                     self.error(node, "0 can't be raised to a negative power", "ZeroDivisionError")
-                result = a ** b
+                try:
+                    result = a ** b
+                except OverflowError:
+                    self.error(node, f"{format_number(a)} ** {format_number(b)} is too large", "ValueError")
                 if isinstance(result, complex):
                     self.error(node, f"{format_number(a)} ** {format_number(b)} has no real answer",
                                      "ValueError")
@@ -1168,6 +1173,15 @@ class Interpreter:
             else:
                 self.error(node, f"Cannot set field on a {type_name(obj)}")
         return value
+
+    def eval_Piecewise(self, node, env):
+        for cond, value in node.pieces:
+            if truthy(self.eval(cond, env)):
+                return self.eval(value, env)
+        if node.other is not None:
+            return self.eval(node.other, env)
+        self.error(node, "No piece of the piecewise fits here; add an else: piece for the rest",
+                   "ValueError")
 
     def eval_Conditional(self, node, env):
         return self.eval(node.then if truthy(self.eval(node.cond, env)) else node.other, env)

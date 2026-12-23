@@ -329,17 +329,23 @@ function rampColor(t) {
 }
 
 /** A 3D graph on a 2D canvas: a surface z = f(x, y) on a grid (z[j][i] is the
- *  value at x[i], y[j]; null is a hole) or a cloud of [x, y, z] points.  Drag to
- *  turn it, hover to read a point.  Faces are drawn far to near (the painter's
- *  method), coloured by height, with a colour bar as the key. */
+ *  value at x[i], y[j]; null is a hole), a cloud of [x, y, z] points, or 3D
+ *  lines (curves: { name: [[x, y, z] or null, ...] }, with t the parameter of
+ *  each point).  Drag to turn it, hover to read a point.  Faces and line
+ *  pieces are drawn far to near (the painter's method).  One surface or line is
+ *  coloured by height, with a colour bar as the key; several lines each get a
+ *  series colour (and a legend, from the caller). */
 export class Graph3D extends Chart {
-  constructor(container, { x = null, y = null, z = null, points = null, zRange = null,
-    labels = {}, height = 360 }) {
+  constructor(container, { x = null, y = null, z = null, points = null, curves = null, t = null,
+    zRange = null, labels = {}, height = 360 }) {
     super(container, { height, padding: { left: 0, right: 0, top: 0, bottom: 0 } });
     this.grid = z ? { x, y, z } : null;
+    this.curves = curves ? Object.entries(curves) : null;
+    this.t = t;
+    const cloud = points || (this.curves ? this.curves.flatMap(([, pts]) => pts.filter(Boolean)) : null);
     this.points = points;
-    const xs = points ? points.map((p) => p[0]) : x, ys = points ? points.map((p) => p[1]) : y;
-    const zs = points ? points.map((p) => p[2]) : z.flat().filter((v) => v != null);
+    const xs = cloud ? cloud.map((p) => p[0]) : x, ys = cloud ? cloud.map((p) => p[1]) : y;
+    const zs = cloud ? cloud.map((p) => p[2]) : z.flat().filter((v) => v != null);
     const widen = ([a, b]) => (a === b ? [a - 1, b + 1] : [a, b]);
     this.range = { x: widen(extent(xs)), y: widen(extent(ys)), z: widen(zRange || extent(zs)) };
     this.labels = { x: labels.x ?? "x", y: labels.y ?? "y", z: labels.z ?? "z" };
@@ -386,12 +392,14 @@ export class Graph3D extends Chart {
     this.scale = Math.min(this.w - 70, this.h) * 0.3;
     this.drawBox();
     this.marks = [];
-    if (this.grid) this.drawSurface(); else this.drawPoints();
+    if (this.grid) this.drawSurface();
+    else if (this.curves) this.drawCurves();
+    else this.drawPoints();
     if (this.hover) {
       const m = this.hover;
       drawMarker(c, "circle", m.X, m.Y, 5, rampColor((m.z - this.range.z[0]) / (this.range.z[1] - this.range.z[0])));
     }
-    this.drawColorBar();
+    if (!this.curves || this.curves.length === 1) this.drawColorBar();
     c.font = FONT;
     c.fillStyle = TEXT_2;
     c.textAlign = "left";
@@ -484,6 +492,30 @@ export class Graph3D extends Chart {
     this.marks = marks;
   }
 
+  drawCurves() {
+    const c = this.ctx, [zLo, zHi] = this.range.z, several = this.curves.length > 1;
+    const pieces = [];
+    this.marks = [];
+    this.curves.forEach(([name, pts], si) => {
+      const proj = pts.map((p, i) => (p ? { ...this.project(this.norm("x", p[0]), this.norm("y", p[1]), this.norm("z", p[2])),
+        x: p[0], y: p[1], z: p[2], t: this.t ? this.t[i] : null, name } : null));
+      for (let i = 0; i + 1 < proj.length; i++) {
+        const a = proj[i], b = proj[i + 1];
+        if (a && b) pieces.push({ a, b, depth: (a.depth + b.depth) / 2,
+          color: several ? color(si) : rampColor(((a.z + b.z) / 2 - zLo) / (zHi - zLo)) });
+      }
+      if (proj.length === 1 && proj[0]) drawMarker(c, "circle", proj[0].X, proj[0].Y, 4, several ? color(si) : rampColor(0.5));
+      this.marks.push(...proj.filter(Boolean));
+    });
+    pieces.sort((p, q) => q.depth - p.depth);          // far first
+    c.lineWidth = 2.5;
+    c.lineCap = "round";
+    for (const p of pieces) {
+      c.strokeStyle = p.color;
+      c.beginPath(); c.moveTo(p.a.X, p.a.Y); c.lineTo(p.b.X, p.b.Y); c.stroke();
+    }
+  }
+
   drawColorBar() {
     const c = this.ctx, [zLo, zHi] = this.range.z;
     const x = this.w - 52, top = this.cy - this.scale, bottom = this.cy + this.scale, bw = 10;
@@ -512,7 +544,9 @@ export class Graph3D extends Chart {
     if (best !== this.hover) { this.hover = best; this.draw(); }
     if (!best) { this.tooltip.hidden = true; return; }
     const L = this.labels;
-    this.showTip(best.X, best.Y - 10, `${esc(L.x)}: <b>${esc(fmt.num(best.x))}</b><br>${esc(L.y)}: <b>${esc(fmt.num(best.y))}</b><br>${esc(L.z)}: <b>${esc(fmt.num(best.z))}</b>`);
+    const head = (this.curves && this.curves.length > 1 ? `<b>${esc(best.name)}</b><br>` : "")
+      + (best.t != null ? `t: <b>${esc(fmt.num(best.t))}</b><br>` : "");
+    this.showTip(best.X, best.Y - 10, `${head}${esc(L.x)}: <b>${esc(fmt.num(best.x))}</b><br>${esc(L.y)}: <b>${esc(fmt.num(best.y))}</b><br>${esc(L.z)}: <b>${esc(fmt.num(best.z))}</b>`);
   }
 }
 

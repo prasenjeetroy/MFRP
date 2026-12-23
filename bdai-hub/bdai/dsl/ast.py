@@ -157,6 +157,14 @@ class Conditional(Node):
 
 
 @dataclass
+class Piecewise(Node):
+    """piecewise { cond: value, cond: value, else: value } -- the value of the
+    first piece whose condition is true; only that value is worked out."""
+    pieces: list            # [(cond, value), ...]
+    other: Node | None      # the else piece
+
+
+@dataclass
 class Guard(Node):
     """expr if ZeroDivisionError handler  /  expr *{{if Error print("...")}}*
 
