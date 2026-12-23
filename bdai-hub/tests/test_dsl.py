@@ -1522,3 +1522,35 @@ class PlotTests(unittest.TestCase):
             with self.subTest(src=src):
                 self.assertEqual(error_of(src)["kind"], kind)
         self.assertIn("failed at every x", error_of('plot((x) ==> err("no"))')["message"])
+
+
+class Plot3DTests(unittest.TestCase):
+    def spec(self, src):
+        r = run(src)
+        self.assertTrue(r["ok"], r.get("error"))
+        return r["output"][0]["spec"]
+
+    def test_a_surface(self):
+        s = self.spec('plot3d((x, y) ==> x * y, -1, 1, {points: 5, title: "Saddle", z_label: "height"})')
+        self.assertEqual((s["kind"], s["x"], s["y"], s["title"], s["x_label"], s["z_label"]),
+                         ("surface", [-1, -0.5, 0, 0.5, 1], [-1, -0.5, 0, 0.5, 1], "Saddle", "x", "height"))
+        self.assertEqual((s["z"][0], s["z"][4][4]), ([1, 0.5, 0, -0.5, -1], 1))   # z[j][i] is f(x[i], y[j])
+        s = self.spec('plot3d((x, y) ==> x, 0, 1, {y_from: 5, y_to: 6, points: 5})')
+        self.assertEqual((s["y"][0], s["y"][-1], len(s["x"])), (5, 6, 5))
+        self.assertEqual((self.spec('plot3d((x, y) ==> 0)')["x"][0], len(self.spec('plot3d((x, y) ==> 0)')["x"])), (-5, 40))
+
+    def test_holes_and_points(self):
+        s = self.spec('plot3d((x, y) ==> sqrt(1 - x * x - y * y), -1, 1, {points: 5})')
+        self.assertIsNone(s["z"][0][0])                          # outside the circle: a hole
+        self.assertEqual(s["z"][2][2], 1)
+        s = self.spec('plot3d([[0, 0, 0], [1, 2, 3]], {title: "P"})')
+        self.assertEqual((s["kind"], s["points"], s["title"]), ("points3d", [[0, 0, 0], [1, 2, 3]], "P"))
+
+    def test_mistakes(self):
+        for src, kind in (("plot3d(5)", "TypeError"), ("plot3d([[1, 2]])", "TypeError"),
+                          ("plot3d(sin, 1)", "TypeError"), ("plot3d((x, y) ==> x, 1, 0)", "ValueError"),
+                          ("plot3d((x, y) ==> x, 0, 1, {points: 200})", "ValueError"),
+                          ('plot3d((x, y) ==> "a")', "TypeError"), ("plot3d((x) ==> x)", "TypeError"),
+                          ("plot3d([])", "ValueError")):
+            with self.subTest(src=src):
+                self.assertEqual(error_of(src)["kind"], kind)

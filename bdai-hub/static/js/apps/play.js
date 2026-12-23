@@ -107,6 +107,13 @@ plt.title("Waves")
 plt.legend()
 plt.show()
 
+# 3D: a surface z = f(x, y)
+X, Y = np.meshgrid(np.linspace(-3, 3, 40), np.linspace(-3, 3, 40))
+ax = plt.figure().add_subplot(projection="3d")
+ax.plot_surface(X, Y, np.sin(X) * np.cos(Y), cmap="Blues")
+ax.set_title("sin(x) cos(y)")
+plt.show()
+
 # display(HTML(...)) shows a web page, and its JavaScript runs.
 # (No import needed here; in a notebook: from IPython.display import HTML, display)
 display(HTML("""

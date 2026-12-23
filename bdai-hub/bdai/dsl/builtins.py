@@ -256,7 +256,7 @@ def b_plot(interp, args, node):
             except DSLRuntimeError as exc:             # no value here: a gap
                 failures.append(exc)
                 return None
-            return _plot_value(y, name, x)
+            return _plot_value(y, "plot()", f"{name}({format_number(x)})")
 
         ys = [at(x) for x in xs]
         if failures and all(v is None for v in ys):
@@ -272,6 +272,77 @@ def b_plot(interp, args, node):
         "x_label": to_str(options.get("x_label", "x")),
         "y_label": to_str(options["y_label"]) if options.get("y_label") is not None else None,
         "y_range": y_range, "breaks": {k: v for k, v in breaks.items() if v},
+    }})
+
+
+@builtin("plot3d", 1, 4, "io")
+def b_plot3d(interp, args, node):
+    """plot3d(f, from?, to?, options?) -- a 3D graph: the surface z = f(x, y), e.g. plot3d((x, y) ==> sin(x) * cos(y), -3, 3). x and y both go from -5 to 5 unless you say; options y_from and y_to give y its own range. plot3d([[x, y, z], ...]) draws points in 3D instead. Drag the graph to turn it; hover to read values. options: {title, points (grid size, default 40), y_from, y_to, x_label, y_label, z_label}."""
+    target = args[0]
+    rest = list(args[1:])
+    options = rest.pop() if rest and isinstance(rest[-1], dict) else {}
+    labels = {k: to_str(options.get(k, k[0])) for k in ("x_label", "y_label", "z_label")}
+    title = to_str(options["title"]) if options.get("title") is not None else None
+    if isinstance(target, list):                       # points in 3D
+        if rest:
+            raise DSLRuntimeError("plot3d() of points takes no range: plot3d([[x, y, z], ...], options?)",
+                                  error_type="TypeError")
+        points = []
+        for p in target:
+            if not (isinstance(p, list) and len(p) == 3):
+                raise DSLRuntimeError(f"plot3d() points are [x, y, z] lists; got {to_str(p, True)}",
+                                      error_type="TypeError")
+            points.append([float(_num(v, "a point's value")) for v in p])
+        if not points:
+            raise DSLRuntimeError("plot3d() needs at least one point", error_type="ValueError")
+        if len(points) > 5000:
+            raise DSLRuntimeError("plot3d() draws up to 5,000 points", error_type="ValueError")
+        interp.emit({"type": "chart", "spec": {"kind": "points3d", "points": points, "title": title, **labels}})
+        return None
+    if not isinstance(target, (Function, Builtin)):
+        raise DSLRuntimeError(f"plot3d() draws a function of x and y, like plot3d((x, y) ==> x * y), "
+                              f"or a list of [x, y, z] points; not {type_name(target)}", error_type="TypeError")
+    if len(rest) == 1:
+        raise DSLRuntimeError("plot3d() needs both ends of x: plot3d(f, from, to)", error_type="TypeError")
+    x_lo = _num(rest[0], "plot3d()'s from") if rest else -5
+    x_hi = _num(rest[1], "plot3d()'s to") if rest else 5
+    y_lo = _num(options.get("y_from", x_lo), "y_from")
+    y_hi = _num(options.get("y_to", x_hi), "y_to")
+    for lo, hi, axis in ((x_lo, x_hi, "x"), (y_lo, y_hi, "y")):
+        if not (math.isfinite(lo) and math.isfinite(hi)) or lo >= hi:
+            raise DSLRuntimeError(f"plot3d() needs {axis} from < to, got {format_number(lo)} and "
+                                  f"{format_number(hi)}", error_type="ValueError")
+    count = _int(options.get("points", 40), "points")
+    if not 5 <= count <= 80:
+        raise DSLRuntimeError("plot3d()'s points (the grid size) is between 5 and 80", error_type="ValueError")
+    xs = [x_lo + (x_hi - x_lo) * i / (count - 1) for i in range(count)]
+    ys = [y_lo + (y_hi - y_lo) * i / (count - 1) for i in range(count)]
+    name = getattr(target, "name", None)
+    name = name if name and name != "<lambda>" else "f"
+    failures = []
+    grid = []                                          # grid[j][i] is f(xs[i], ys[j])
+    for y in ys:
+        row = []
+        for x in xs:
+            try:
+                z = interp.call(target, [x, y], node)
+            except DSLLimitError:
+                raise
+            except DSLRuntimeError as exc:             # no value here: a hole
+                failures.append(exc)
+                row.append(None)
+                continue
+            row.append(_plot_value(z, "plot3d()", f"{name}({format_number(x)}, {format_number(y)})"))
+        grid.append(row)
+    known = [v for row in grid for v in row if v is not None]
+    if not known:
+        first = failures[0].message if failures else "it gave no real number"
+        raise DSLRuntimeError(f"plot3d(): {name}(x, y) failed everywhere; at ({format_number(xs[0])}, "
+                              f"{format_number(ys[0])}): {first}",
+                              error_type=failures[0].error_type if failures else "ValueError")
+    interp.emit({"type": "chart", "spec": {
+        "kind": "surface", "x": xs, "y": ys, "z": grid, "z_range": _plot_range(known),
+        "title": title, **labels,
     }})
 
 
@@ -292,15 +363,16 @@ def _plot_functions(value):
                           error_type="TypeError")
 
 
-def _plot_value(y, name, x):
-    """f(x) as a real number for the graph, or None (a gap) when it has none."""
+def _plot_value(y, who, call):
+    """f(x) as a real number for the graph, or None (a gap) when it has none.
+    who and call name the graph and the call for an error: "plot()", "f(2)"."""
     if isinstance(y, complex):
         y = y.real if y.imag == 0 else None            # sqrt(-1) is 1i: no point on a real graph
     elif N.is_special(y):
         y = y.re if y.im == 0 else None
     elif isinstance(y, bool) or not isinstance(y, (int, float)):
-        raise DSLRuntimeError(f"plot() needs {name}(x) to give a number; {name}({format_number(x)}) "
-                              f"gave {type_name(y)}", error_type="TypeError")
+        raise DSLRuntimeError(f"{who} needs the function to give a number; {call} gave {type_name(y)}",
+                              error_type="TypeError")
     if y is None or not math.isfinite(y) or abs(y) > 1e300:
         return None
     return float(y)

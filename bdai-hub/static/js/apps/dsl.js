@@ -37,7 +37,7 @@ import { h, mount as fill, fmt, toast, busy, table, confirmDialog, modal, field 
 import { icon } from "../core/icons.js";
 import { highlight } from "../core/highlight.js";
 import { htmlFrame } from "../core/htmlframe.js";
-import { BarChart, LineChart, ScatterChart, legend } from "../core/charts.js";
+import { BarChart, Graph3D, LineChart, ScatterChart, legend } from "../core/charts.js";
 
 const DRAFT_KEY = "dsl:draft";
 const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
@@ -514,6 +514,11 @@ function renderItem(item) {
         const names = Object.keys(spec.series);
         if (names.length > 1) wrap.append(legend(names, { shapes: false }));
       }
+      else if (spec.kind === "surface" || spec.kind === "points3d") {   // plot3d(...)
+        el.style.maxWidth = "560px";
+        new Graph3D(el, { x: spec.x, y: spec.y, z: spec.z, points: spec.points, zRange: spec.z_range,
+          labels: { x: spec.x_label, y: spec.y_label, z: spec.z_label } });
+      }
       else if (spec.kind === "bar") new BarChart(el, { labels: spec.labels, values: spec.values, height: 210 });
       else if (spec.kind === "scatter") {
         el.style.maxWidth = "420px";
@@ -611,6 +616,8 @@ sqrt(-4)            # 2i; also exp, log, sin, cos... of any of them
 root(27, 3)         # 3: any root, root(x, n); root(-8, 3) is -2
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function
 plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})
+plot3d((x, y) ==> sin(x) * cos(y), -3, 3)   # 3D: drag to turn
+plot3d([[0, 0, 0], [1, 2, 3]])              # points in 3D
 derivative((x) ==> x ** 2, 3)   # 6, worked out with dual numbers
 html("<button onclick='this.textContent++'>0</button>")  # a live web page
 r = requests.get(url, {params: {q: "cats"}})

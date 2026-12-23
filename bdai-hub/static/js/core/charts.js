@@ -315,6 +315,207 @@ export class LineChart extends Chart {
   }
 }
 
+// ------------------------------------------------------------------ 3D graph
+// One blue, dark (low z) to light (high z): height is a magnitude, so a single
+// hue ramp, with the low end receding into the dark surface.
+const DEPTH_RAMP = ["#0e3d7e", "#0f4a96", "#1757ac", "#1b64be", "#2370cd", "#257de0", "#338ced",
+  "#519ced", "#6aabf1", "#84b9f3", "#9dc8f7", "#b6d5f8", "#cce3fd"].map(hexToRgb);
+
+function rampColor(t) {
+  const u = Math.min(1, Math.max(0, t)) * (DEPTH_RAMP.length - 1);
+  const i = Math.min(DEPTH_RAMP.length - 2, Math.floor(u)), f = u - i;
+  const [a, b] = [DEPTH_RAMP[i], DEPTH_RAMP[i + 1]];
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(",")})`;
+}
+
+/** A 3D graph on a 2D canvas: a surface z = f(x, y) on a grid (z[j][i] is the
+ *  value at x[i], y[j]; null is a hole) or a cloud of [x, y, z] points.  Drag to
+ *  turn it, hover to read a point.  Faces are drawn far to near (the painter's
+ *  method), coloured by height, with a colour bar as the key. */
+export class Graph3D extends Chart {
+  constructor(container, { x = null, y = null, z = null, points = null, zRange = null,
+    labels = {}, height = 360 }) {
+    super(container, { height, padding: { left: 0, right: 0, top: 0, bottom: 0 } });
+    this.grid = z ? { x, y, z } : null;
+    this.points = points;
+    const xs = points ? points.map((p) => p[0]) : x, ys = points ? points.map((p) => p[1]) : y;
+    const zs = points ? points.map((p) => p[2]) : z.flat().filter((v) => v != null);
+    const widen = ([a, b]) => (a === b ? [a - 1, b + 1] : [a, b]);
+    this.range = { x: widen(extent(xs)), y: widen(extent(ys)), z: widen(zRange || extent(zs)) };
+    this.labels = { x: labels.x ?? "x", y: labels.y ?? "y", z: labels.z ?? "z" };
+    this.yaw = -0.75;          // turn around the vertical axis
+    this.pitch = 0.55;         // tilt: 0 looks from the side, pi / 2 from above
+    this.canvas.style.cursor = "grab";
+    this.canvas.style.touchAction = "none";
+    this.canvas.addEventListener("pointerdown", (e) => {
+      this.drag = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch };
+      this.canvas.setPointerCapture(e.pointerId);
+      this.canvas.style.cursor = "grabbing";
+      this.tooltip.hidden = true;
+    });
+    this.canvas.addEventListener("pointermove", (e) => {
+      if (!this.drag) return;
+      this.yaw = this.drag.yaw + (e.clientX - this.drag.x) * 0.01;
+      this.pitch = Math.min(1.5, Math.max(0.05, this.drag.pitch + (e.clientY - this.drag.y) * 0.01));
+      this.draw();
+    });
+    const stop = () => { this.drag = null; this.canvas.style.cursor = "grab"; };
+    this.canvas.addEventListener("pointerup", stop);
+    this.canvas.addEventListener("pointercancel", stop);
+    this.resize();
+  }
+
+  // data -> the cube [-1, 1]^3 (z squashed a little, so the box isn't too tall)
+  norm(axis, v) {
+    const [a, b] = this.range[axis];
+    return ((v - a) / (b - a)) * 2 - 1;
+  }
+
+  project(nx, ny, nz) {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const x1 = nx * c - ny * s, y1 = nx * s + ny * c, z = nz * 0.75;
+    return { X: this.cx + x1 * this.scale, Y: this.cy - (z * cp + y1 * sp) * this.scale, depth: y1 * cp - z * sp };
+  }
+
+  draw() {
+    if (!this.w) return;
+    this.clear();
+    const c = this.ctx;
+    this.cx = (this.w - 70) / 2;
+    this.cy = this.h / 2 + 8;
+    this.scale = Math.min(this.w - 70, this.h) * 0.3;
+    this.drawBox();
+    this.marks = [];
+    if (this.grid) this.drawSurface(); else this.drawPoints();
+    if (this.hover) {
+      const m = this.hover;
+      drawMarker(c, "circle", m.X, m.Y, 5, rampColor((m.z - this.range.z[0]) / (this.range.z[1] - this.range.z[0])));
+    }
+    this.drawColorBar();
+    c.font = FONT;
+    c.fillStyle = TEXT_2;
+    c.textAlign = "left";
+    c.textBaseline = "bottom";
+    c.fillText("drag to turn", 8, this.h - 6);
+  }
+
+  drawBox() {
+    const c = this.ctx, P = (x, y, z) => this.project(x, y, z);
+    c.lineWidth = 1;
+    // the floor (z = -1), with a light grid
+    c.strokeStyle = GRID;
+    for (let k = -1; k <= 1.001; k += 0.5) {
+      for (const [a, b] of [[P(k, -1, -1), P(k, 1, -1)], [P(-1, k, -1), P(1, k, -1)]]) {
+        c.beginPath(); c.moveTo(a.X, a.Y); c.lineTo(b.X, b.Y); c.stroke();
+      }
+    }
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    c.strokeStyle = AXIS;
+    c.beginPath();
+    corners.forEach(([x, y], i) => { const p = P(x, y, -1); i ? c.lineTo(p.X, p.Y) : c.moveTo(p.X, p.Y); });
+    c.closePath(); c.stroke();
+    // the z axis stands at the floor corner furthest left on screen
+    const [zx, zy] = corners.reduce((best, k) => (P(k[0], k[1], -1).X < P(best[0], best[1], -1).X ? k : best));
+    const z0 = P(zx, zy, -1), z1 = P(zx, zy, 1);
+    c.beginPath(); c.moveTo(z0.X, z0.Y); c.lineTo(z1.X, z1.Y); c.stroke();
+    c.font = FONT;
+    c.fillStyle = TEXT_2;
+    // tick labels: x and y along the floor edges nearest the viewer
+    const near = (edges) => edges.reduce((a, b) => (P(...a.mid, -1).depth < P(...b.mid, -1).depth ? a : b));
+    const xEdge = near([{ mid: [0, -1], y: -1 }, { mid: [0, 1], y: 1 }]);
+    const yEdge = near([{ mid: [-1, 0], x: -1 }, { mid: [1, 0], x: 1 }]);
+    const label = (p, text, out) => {
+      const dx = p.X - this.cx, dy = p.Y - this.cy, len = Math.hypot(dx, dy) || 1;
+      c.textAlign = dx > 4 ? "left" : dx < -4 ? "right" : "center";
+      c.textBaseline = "middle";
+      c.fillText(text, p.X + (dx / len) * out, p.Y + (dy / len) * out);
+    };
+    for (const t of niceTicks(...this.range.x, 4)) label(P(this.norm("x", t), xEdge.y * 1.08, -1), fmt.num(t, 2), 8);
+    for (const t of niceTicks(...this.range.y, 4)) label(P(yEdge.x * 1.08, this.norm("y", t), -1), fmt.num(t, 2), 8);
+    c.textAlign = "right";
+    c.textBaseline = "middle";
+    for (const t of niceTicks(...this.range.z, 4)) {
+      const p = P(zx, zy, this.norm("z", t));
+      c.fillText(fmt.num(t, 2), p.X - 6, p.Y);
+    }
+    c.fillStyle = TEXT;
+    label(P(0, xEdge.y * 1.35, -1), this.labels.x, 14);
+    label(P(yEdge.x * 1.35, 0, -1), this.labels.y, 14);
+    c.textAlign = "center";
+    c.textBaseline = "bottom";
+    c.fillText(this.labels.z, z1.X, z1.Y - 6);
+  }
+
+  drawSurface() {
+    const c = this.ctx, { x, y, z } = this.grid, [zLo, zHi] = this.range.z;
+    const pts = z.map((row, j) => row.map((v, i) => (v == null ? null : {
+      ...this.project(this.norm("x", x[i]), this.norm("y", y[j]), this.norm("z", Math.min(zHi, Math.max(zLo, v)))),
+      x: x[i], y: y[j], z: v, inRange: v >= zLo && v <= zHi,
+    })));
+    const faces = [];
+    for (let j = 0; j + 1 < pts.length; j++) {
+      for (let i = 0; i + 1 < pts[j].length; i++) {
+        const q = [pts[j][i], pts[j][i + 1], pts[j + 1][i + 1], pts[j + 1][i]];
+        if (q.some((p) => !p || !p.inRange)) continue;       // a hole, or a spike cut off
+        faces.push({ q, depth: (q[0].depth + q[1].depth + q[2].depth + q[3].depth) / 4,
+          t: ((q[0].z + q[1].z + q[2].z + q[3].z) / 4 - zLo) / (zHi - zLo) });
+      }
+    }
+    faces.sort((a, b) => b.depth - a.depth);                  // far first
+    c.lineWidth = 0.6;
+    c.strokeStyle = "rgba(6, 10, 28, 0.45)";                   // a fine mesh shows the shape
+    for (const f of faces) {
+      c.fillStyle = rampColor(f.t);
+      c.beginPath();
+      f.q.forEach((p, k) => (k ? c.lineTo(p.X, p.Y) : c.moveTo(p.X, p.Y)));
+      c.closePath();
+      c.fill();
+      c.stroke();
+    }
+    this.marks = pts.flat().filter((p) => p && p.inRange);
+  }
+
+  drawPoints() {
+    const c = this.ctx, [zLo, zHi] = this.range.z;
+    const marks = this.points.map(([x, y, z]) => ({
+      ...this.project(this.norm("x", x), this.norm("y", y), this.norm("z", z)), x, y, z }));
+    marks.sort((a, b) => b.depth - a.depth);
+    for (const m of marks) drawMarker(c, "circle", m.X, m.Y, 5, rampColor((m.z - zLo) / (zHi - zLo)));
+    this.marks = marks;
+  }
+
+  drawColorBar() {
+    const c = this.ctx, [zLo, zHi] = this.range.z;
+    const x = this.w - 52, top = this.cy - this.scale, bottom = this.cy + this.scale, bw = 10;
+    const g = c.createLinearGradient(0, bottom, 0, top);
+    DEPTH_RAMP.forEach((_, k) => g.addColorStop(k / (DEPTH_RAMP.length - 1), rampColor(k / (DEPTH_RAMP.length - 1))));
+    c.fillStyle = g;
+    c.beginPath(); c.roundRect(x, top, bw, bottom - top, 3); c.fill();
+    c.font = FONT;
+    c.fillStyle = TEXT_2;
+    c.textAlign = "left";
+    c.textBaseline = "middle";
+    for (const t of niceTicks(zLo, zHi, 4)) {
+      const yy = bottom - ((t - zLo) / (zHi - zLo)) * (bottom - top);
+      if (yy >= top - 1 && yy <= bottom + 1) c.fillText(fmt.num(t, 2), x + bw + 5, yy);
+    }
+  }
+
+  handleHover(e) {
+    if (this.drag || !this.marks?.length) return;
+    const r = this.canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    let best = null, bestD = 14 * 14;
+    for (const m of this.marks) {                               // nearest point on screen; the
+      const d = (m.X - mx) ** 2 + (m.Y - my) ** 2;               // nearer one wins a tie
+      if (d < bestD - 1 || (Math.abs(d - bestD) <= 1 && best && m.depth < best.depth)) { best = m; bestD = d; }
+    }
+    if (best !== this.hover) { this.hover = best; this.draw(); }
+    if (!best) { this.tooltip.hidden = true; return; }
+    const L = this.labels;
+    this.showTip(best.X, best.Y - 10, `${esc(L.x)}: <b>${esc(fmt.num(best.x))}</b><br>${esc(L.y)}: <b>${esc(fmt.num(best.y))}</b><br>${esc(L.z)}: <b>${esc(fmt.num(best.z))}</b>`);
+  }
+}
+
 // ------------------------------------------------------------------ bar chart
 export class BarChart extends Chart {
   /** Vertical bars, 4px rounded data-end, 2px gap between neighbours. */

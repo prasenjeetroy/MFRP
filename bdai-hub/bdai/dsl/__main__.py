@@ -82,6 +82,13 @@ def render_chart(spec: dict) -> str:
             lines.append(f"  {name}(x), x from {xs[0]:.4g} to {xs[-1]:.4g}: {sparkline(vals)}"
                          + (f"  ({gaps} points with no value)" if gaps else ""))
         lines.append("  (open DSL Studio to see the graph)")
+    elif kind == "surface":
+        xs, ys = spec.get("x") or [0], spec.get("y") or [0]
+        zs = [v for row in spec.get("z") or [] for v in row if v is not None]
+        lines.append(f"  z = f(x, y) for x {xs[0]:.4g} to {xs[-1]:.4g}, y {ys[0]:.4g} to {ys[-1]:.4g}: "
+                     f"z from {min(zs):.4g} to {max(zs):.4g}  (open DSL Studio to see it in 3D)")
+    elif kind == "points3d":
+        lines.append(f"  {len(spec.get('points', []))} points in 3D (open DSL Studio to see them)")
     elif kind == "bar":
         labels, values = spec.get("labels", []), [float(v) for v in spec.get("values", [])]
         top = max([abs(v) for v in values] or [1]) or 1
