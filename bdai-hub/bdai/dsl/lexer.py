@@ -53,7 +53,7 @@ from .errors import DSLSyntaxError
 
 KEYWORDS = {
     "let", "return", "if", "elif", "else", "while", "for", "in",
-    "break", "continue", "true", "false", "null", "and", "or", "not", "piecewise",
+    "break", "continue", "true", "false", "null", "and", "or", "not", "piecewise", "inline",
 }
 
 # Longest operators first, so "**" is matched before "*".

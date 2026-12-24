@@ -1,7 +1,7 @@
 ---
 title: Numbers and maths
-summary: Operators, maths functions, roots, constants and whole-number tools.
-minutes: 10
+summary: Operators, maths functions, roots, whole-number tools, and inline maths notation.
+minutes: 14
 ---
 # Numbers and maths
 
@@ -53,4 +53,31 @@ print(round(std(marks), 2), variance(marks))
 print(linspace(0, 1, 5))
 ```
 
-**Your turn:** find the largest prime below 1000 using `primes` and `max`.
+## Maths notation with inline
+
+`inline` writes an expression as real maths, the way a textbook or a calculator shows it: a square root gets a radical sign with a bar over it, `/` becomes a stacked fraction, `**` a raised power, and `pi` becomes π. It is drawn in a maths font (STIX Two Math).
+
+```bdai
+inline (-b + sqrt(b ** 2 - 4 * a * c)) / (2 * a)
+inline a ** 2 + b ** 2 = c ** 2
+inline root(27, 3) + abs(x - 1) + theta_1
+```
+
+`inline` only *writes* the expression, so `a`, `b`, `x` need no values. Put `= ...` after it to write an equation. End it with a bare `=` and it is worked out, like pressing = on a calculator:
+
+```bdai
+inline sqrt(2) * pi =
+inline 1 / 3 + 1 / 6 =
+r = 3
+print("Area:", inline pi * r ** 2 =, "cm²")
+```
+
+A name with `_` gets a subscript (`x_1` is x₁), Greek names become letters (`alpha`, `theta`, `Delta`), and `integral`, `derivative`, `limit`, `sigma`, `exp`, `log`, `floor`, `factorial` and `comb` all get their textbook signs:
+
+```bdai
+inline integral((x) ==> exp(-x ** 2), -inf, inf) =
+inline sigma((k) ==> 1 / k ** 2, 1, inf)
+inline limit((x) ==> sin(x) / x, 0)
+```
+
+**Your turn:** find the largest prime below 1000 using `primes` and `max`, then write the formula for the area of a triangle, `inline 1 / 2 * b * h`, and work it out for b = 6 and h = 4.

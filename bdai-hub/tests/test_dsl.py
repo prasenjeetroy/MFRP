@@ -10,6 +10,7 @@ import unittest
 from bdai.dsl import EXAMPLES, Interpreter, run
 from bdai.dsl.lexer import tokenize
 from bdai.dsl.parser import parse
+from bdai.dsl.lint import check as lint_check
 
 
 def output(source):
@@ -1830,3 +1831,69 @@ class CourseTests(unittest.TestCase):
                 if "norun" in sample["flags"]:
                     with self.subTest(code=sample["code"][:60]):
                         parse(sample["code"])
+
+
+class InlineMathTests(unittest.TestCase):
+    """inline: an expression written as maths notation (MathML + Unicode text)."""
+
+    def math(self, src):
+        result = run(src)
+        self.assertTrue(result["ok"], result["error"] and result["error"]["pretty"])
+        return [o for o in result["output"] if o["type"] == "math"]
+
+    def text(self, src):
+        return self.math(src)[0]["text"]
+
+    def test_shapes(self):
+        self.assertEqual(self.text("inline sqrt(a)"), "√a")
+        self.assertEqual(self.text("inline (-b + sqrt(b ** 2 - 4 * a * c)) / (2 * a)"), "(−b + √(b² − 4ac))/(2a)")
+        self.assertEqual(self.text("inline root(27, 3)"), "³√27")
+        self.assertEqual(self.text("inline abs(x - 1) + floor(y) + factorial(n)"), "|x − 1| + ⌊y⌋ + n!")
+        self.assertEqual(self.text("inline exp(-x ** 2) + log(x, 2) + asin(x)"), "e^(−x²) + log₂(x) + sin⁻¹(x)")
+        self.assertEqual(self.text("inline theta_1 + alpha * x_2 + pi"), "θ₁ + αx₂ + π")
+        self.assertEqual(self.text("inline integral((t) ==> t ** 2, 0, 1)"), "∫₀¹ t² dt")
+
+    def test_brackets_come_back_only_where_needed(self):
+        self.assertEqual(self.text("inline (a - b) * (c + d)"), "(a − b)(c + d)")
+        self.assertEqual(self.text("inline a - (b - c) + (d + e)"), "a − (b − c) + d + e")
+        self.assertEqual(self.text("inline (a / b) ** 2 + (-2) ** 2 + 2 * 3 + 3 * -x"), "(a/b)² + (−2)² + 2 × 3 + 3(−x)")
+        self.assertEqual(self.text("inline 0 <= x <= 10"), "0 ≤ x ≤ 10")
+
+    def test_mathml(self):
+        part = self.math("inline sqrt(b ** 2 - 4) / (2 * a)")[0]["parts"][0]
+        self.assertTrue(part["mathml"].startswith('<math displaystyle="true"><mfrac><msqrt>'))
+        self.assertIn("<msup><mi>b</mi><mn>2</mn></msup>", part["mathml"])
+        for src in ("inline sigma((k) ==> 1 / k, 1, n)", "inline piecewise { x < 0: -x, else: x }",
+                    "inline [[1, 2], [3, 4]]", "inline comb(n, k)", "inline limit((x) ==> 1 / x, inf)"):
+            with self.subTest(src=src):
+                self.assertTrue(self.math(src)[0]["parts"][0]["mathml"].startswith("<math"))
+
+    def test_text_is_escaped_in_mathml(self):
+        mathml = self.math('inline "<b>hi</b>" + x')[0]["parts"][0]["mathml"]
+        self.assertNotIn("<b>", mathml)
+        self.assertIn("&lt;b&gt;", mathml)
+
+    def test_equation_and_bare_equals(self):
+        self.assertEqual(self.text("inline a ** 2 + b ** 2 = c ** 2"), "a² + b² = c²")
+        self.assertEqual(self.text("inline 1 / 3 + 1 / 6 ="), "1/3 + 1/6 = 0.5")
+        self.assertEqual(self.text("inline sqrt(2) * pi ="), "√2·π = 4.442883")
+        self.assertEqual(self.text("inline 2 - 5 ="), "2 − 5 = −3")
+        result = run("inline x ** 2 =")
+        self.assertFalse(result["ok"])          # a bare = runs it, and x has no value
+
+    def test_in_print_and_as_a_value(self):
+        line = self.math('r = 3\nprint("Area:", inline pi * r ** 2 =, "cm²")')[0]
+        self.assertEqual(line["text"], "Area: πr² = 28.274334 cm²")
+        self.assertEqual([("mathml" in p) for p in line["parts"]], [False, True, False])
+        result = run("f = inline x ** 2\nprint(type(f), str(f))")
+        self.assertEqual(result["output"][0]["text"], "math x²")
+        self.assertEqual(self.math("f = inline x ** 2\nf2 = f"), [])   # only shown when asked
+
+    def test_mistakes(self):
+        self.assertFalse(run("inline").get("ok"))
+        result = run("inline {a: 1}")
+        self.assertIn("a dict", result["error"]["message"])
+
+    def test_letters_in_a_formula_are_not_unknown_names(self):
+        self.assertEqual(lint_check("inline x ** 2 + y"), [])
+        self.assertEqual(len(lint_check("inline x ** 2 =")), 1)      # a bare = runs it

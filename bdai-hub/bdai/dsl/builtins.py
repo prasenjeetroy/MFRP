@@ -114,7 +114,10 @@ def _numbers(values, what="list"):
 
 @builtin("print", category="io")
 def b_print(interp, args, node):
-    """print(a, b, ...) -- show values separated by spaces."""
+    """print(a, b, ...) -- show values separated by spaces. A value made with inline is shown as maths: print("Area:", inline pi * r ** 2)."""
+    if any(getattr(a, "dsl_type", None) == "math" for a in args):
+        interp.print_math(args)
+        return
     interp.print(" ".join(to_str(a) for a in args))
 
 

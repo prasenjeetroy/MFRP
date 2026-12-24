@@ -133,6 +133,9 @@ def check(source: str, importer=None) -> list[dict]:
     known = _made_names(nodes) | global_names() | IMPLICIT
     # `total` alone on a line: probably `total = ...` half typed, so not a use.
     being_typed = {id(n.expr) for n in nodes if isinstance(n, A.ExprStmt) and isinstance(n.expr, A.Name)}
+    # inline x ** 2: x is a letter in a formula, not a variable (unless a bare = works it out)
+    being_typed |= {id(m) for n in nodes if isinstance(n, A.Inline) and not n.compute
+                    for m in _walk(n) if isinstance(m, A.Name)}
     problems, seen = [], set()
     names_unknowable = False
     for node in nodes:

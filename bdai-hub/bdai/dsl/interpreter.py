@@ -50,6 +50,7 @@ from .datatypes import DSLSet, Matrix, bound_method, items_of, matrix_op, method
 from .errors import (RENAMED_METHODS, DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError,
                      renamed, suggest)
 from . import numbers as N
+from . import typeset as T
 from .lexer import NUMBER_NAMES
 from .parser import parse
 
@@ -490,7 +491,28 @@ class Interpreter:
             self.execute(stmt, env)
 
     def exec_ExprStmt(self, node, env):
-        return self.eval(node.expr, env)
+        value = self.eval(node.expr, env)
+        if isinstance(node.expr, A.Inline):           # inline ... on its own line: show it
+            self.print_math([value])
+        return value
+
+    def eval_Inline(self, node, env):
+        box = T.layout(node.expr, format_number)
+        if node.rhs is not None:
+            box = ("row", [box, ("mo", "="), T.layout(node.rhs, format_number)])
+        elif node.compute:
+            box = ("row", [box, ("mo", "="), T.value_box(self.eval(node.expr, env), format_number)])
+        return T.MathValue(box)
+
+    def print_math(self, values):
+        """A line with maths on it: print("Area:", inline pi * r ** 2)."""
+        parts = [v.part() if isinstance(v, T.MathValue) else {"text": to_str(v)} for v in values]
+        text = " ".join(p["text"] for p in parts)
+        for check in self.print_checks:
+            for value in check:
+                if not isinstance(value, bool) and to_str(value) == text:
+                    raise CustomMatch(check, value)
+        self.emit({"type": "math", "parts": parts, "text": text})
 
     def exec_Let(self, node, env):
         if node.name in env.consts:

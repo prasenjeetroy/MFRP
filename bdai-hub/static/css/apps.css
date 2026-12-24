@@ -140,6 +140,14 @@
 .console-input { all: unset; flex: 1; min-width: 4ch; font: inherit; color: #7ee7f5; caret-color: #7ee7f5; }
 .console-input:disabled { opacity: 0.6; }
 .console-line .typed { color: #7ee7f5; }
+/* inline ...: maths typeset by the browser (MathML) in STIX Two Math, bundled
+   (SIL Open Font License: static/fonts/STIXTwoMath-OFL.txt) so every computer
+   shows the same font, with brackets and radicals that stretch to fit */
+@font-face { font-family: "BDAI Math"; src: url("../fonts/STIXTwoMath-Regular.woff2") format("woff2"); font-display: swap; }
+.console-line.math-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.6ch; padding: 4px 0; overflow-x: auto; }
+.console-line .math { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.console-line .math math { font-family: "BDAI Math", "STIX Two Math", "Cambria Math", "Latin Modern Math", "Libertinus Math", "Noto Sans Math", "Times New Roman", math, serif; font-size: 1.45rem; color: #f4f6ff; }
+.console-line .math mtd { text-align: left; padding: 0.15em 0.5em 0.15em 0; }
 .console-meta .asking { color: #7ee7f5; }
 .console .table-wrap { max-height: 260px; }
 .builtin-list { max-height: 320px; overflow: auto; font-size: var(--fs-xs); }

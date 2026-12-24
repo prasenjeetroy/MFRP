@@ -995,6 +995,8 @@ class Parser:
                 return self.node(A.Null, t)
             if t.value == "piecewise":
                 return self.piecewise()
+            if t.value == "inline":
+                return self.inline_math()
         if self.check_op("(") and self.arrow_after_parens():
             params, checks = self.params()
             return self.arrow(params, t, checks)   # (a, b) ==> a + b
@@ -1037,6 +1039,19 @@ class Parser:
                 self.expect_op(",", " between list items")
         self.advance()
         return self.node(A.ListLit, t, items)
+
+    def inline_math(self):
+        """inline <expression> [= <expression> | =] -- maths notation."""
+        t = self.advance()
+        if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
+            self.error("inline needs something to write as maths: inline sqrt(a) + 1 / 2")
+        expr = self.conditional()
+        if not self.check_op("="):
+            return self.node(A.Inline, t, expr)
+        self.advance()
+        if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
+            return self.node(A.Inline, t, expr, None, True)     # inline 1 / 3 + 1 / 6 =
+        return self.node(A.Inline, t, expr, self.conditional())
 
     def piecewise(self):
         """piecewise { x < 0: -x, x < 2: x ** 2, else: 4 } -- one piece per

@@ -1,0 +1,422 @@
+"""
+bdai.dsl.typeset -- `inline`: show an expression as real maths notation.
+
+    inline sqrt(a) + x ** 2 / 3          # √a + x²⁄3, typeset: a radical with a bar,
+                                         # a raised 2, a stacked fraction
+    inline (x) ==> ... is shown as x ↦ ...
+    inline a ** 2 + b ** 2 = c ** 2      # an equation: nothing is worked out
+    inline sqrt(2) * pi =                # a bare = at the end works it out: … = 4.442883
+
+The code is never run to draw it (only the bare `=` runs it), so names such as
+x need no value.  The expression's syntax tree is laid out as a small tree of
+boxes, the shapes of maths notation:
+
+    ("mi", "x")  ("mn", "2")  ("mo", "+")  ("mtext", "if ")   letters, numbers, signs, words
+    ("row", [box, ...])                                       side by side
+    ("frac", top, bottom)  ("sqrt", box)  ("root", box, n)    stacked / under a radical
+    ("sup", base, power)  ("sub", base, index)  ("subsup", base, index, power)
+    ("under", base, below)  ("underover", base, below, above) lim, Σ, Π
+    ("fence", "(", box, ")")  ("binom", n, k)  ("table", [[box, ...], ...])
+
+and the boxes are written out twice: as MathML, which browsers typeset
+natively (DSL Studio shows it in a maths font), and as plain Unicode text
+(√a + x²/3) for the terminal, str() and print checks.
+"""
+
+from __future__ import annotations
+
+import math
+from html import escape
+
+from . import ast as A
+from .errors import DSLRuntimeError
+
+GREEK = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "zeta": "ζ", "eta": "η",
+    "theta": "θ", "iota": "ι", "kappa": "κ", "lambda": "λ", "lam": "λ", "mu": "μ", "nu": "ν", "xi": "ξ",
+    "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "phi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ",
+    "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω", "inf": "∞", "infinity": "∞",
+}
+COMPARE = {"==": "=", "!=": "≠", "<": "<", ">": ">", "<=": "≤", ">=": "≥", "in": "∈"}
+FUNCTIONS = {"sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "erf", "max", "min",
+             "gcd", "lcm", "sign", "mean", "median", "sum", "det"}
+INVERSE = {"asin": "sin", "acos": "cos", "atan": "tan", "asinh": "sinh", "acosh": "cosh", "atanh": "tanh"}
+SUPER = str.maketrans("0123456789+-−=()niaxyk", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱᵃˣʸᵏ")
+SUB = str.maketrans("0123456789+-−=()aeioxnkmt", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑᵢₒₓₙₖₘₜ")
+SPACED = {"+", "−", "=", "≠", "<", ">", "≤", "≥", "≈", "∈", "∧", "∨", "→", "↦", "×", "mod"}
+APPLY = "\u2061"          # the invisible "function application" sign of MathML
+
+# How tightly each kind of expression binds, to know where brackets go back in
+# (the syntax tree has no brackets: a * (b + c) is just Binary(*, a, Binary(+, ...))).
+LOGIC, COMPARISON, SUM, PRODUCT, NEGATIVE, POWER, ATOM = range(7)
+
+
+class MathValue:
+    """What `inline ...` makes: print() and a line on its own show it as maths."""
+    dsl_type = "math"
+
+    def __init__(self, box):
+        self.box = box
+
+    def mathml(self) -> str:
+        return f'<math displaystyle="true">{_mathml(self.box)}</math>'
+
+    def text(self) -> str:
+        return _text(self.box)
+
+    def dsl_str(self, nested=False):
+        return self.text()
+
+    def part(self) -> dict:
+        return {"mathml": self.mathml(), "text": self.text()}
+
+
+# ----------------------------------------------------------------- layout
+def layout(node, number_text) -> tuple:
+    """The box for an expression's syntax tree.  number_text(v) writes a number."""
+    return _lay(node, number_text)[0]
+
+
+def value_box(value, number_text):
+    """The box for a worked-out value (after a bare `=`)."""
+    if isinstance(value, MathValue):
+        return value.box
+    if isinstance(value, bool) or value is None:
+        return ("mtext", "true" if value is True else "false" if value is False else "null")
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and math.isinf(value):
+            return ("row", [("mo", "−"), ("mi", "∞")]) if value < 0 else ("mi", "∞")
+        if value < 0:
+            return ("row", [("mo", "−"), ("mn", number_text(-value))])
+        return ("mn", number_text(value))
+    if isinstance(value, str):
+        return ("mtext", value)
+    if isinstance(value, list):
+        if value and all(isinstance(r, list) and r and len(r) == len(value[0]) for r in value):
+            return ("fence", "[", ("table", [[value_box(v, number_text) for v in r] for r in value]), "]")
+        return ("fence", "[", _commas([value_box(v, number_text) for v in value]), "]")
+    return ("mn", number_text(value).replace("-", "−"))
+
+
+def _lay(node, num):
+    """(box, how tightly it binds)."""
+    lay = lambda n: _lay(n, num)
+    if isinstance(node, A.Number):
+        return ("mn", num(node.value)), ATOM
+    if isinstance(node, A.UnitNumber):
+        unit = {"i": ("mi", "i"), "j": ("mi", "j")}.get(node.unit, ("mi", "ε"))
+        if node.value == 1:
+            return unit, ATOM
+        return ("row", [("mn", num(node.value)), unit]), PRODUCT
+    if isinstance(node, A.Name):
+        return _name(node.id), ATOM
+    if isinstance(node, A.String):
+        return ("mtext", node.value), ATOM
+    if isinstance(node, A.Bool):
+        return ("mtext", "true" if node.value else "false"), ATOM
+    if isinstance(node, A.Null):
+        return ("mtext", "null"), ATOM
+    if isinstance(node, A.Unary):
+        if node.op == "-":
+            inner, p = lay(node.operand)
+            return ("row", [("mo", "−"), _wrap(inner, p, PRODUCT)]), NEGATIVE
+        inner, p = lay(node.operand)
+        return ("row", [("mo", "¬"), _wrap(inner, p, NEGATIVE)]), NEGATIVE
+    if isinstance(node, A.Binary):
+        return _binary(node, num)
+    if isinstance(node, A.Chain):
+        parts = [_wrap(*lay(node.operands[0]), SUM)]
+        for op, operand in zip(node.ops, node.operands[1:]):
+            parts += [("mo", COMPARE[op]), _wrap(*lay(operand), SUM)]
+        return ("row", parts), COMPARISON
+    if isinstance(node, A.Logical):
+        left, right = lay(node.left), lay(node.right)
+        sign = "∧" if node.op == "and" else "∨"
+        return ("row", [_wrap(*left, COMPARISON), ("mo", sign), _wrap(*right, COMPARISON)]), LOGIC
+    if isinstance(node, A.Call):
+        return _call(node, num)
+    if isinstance(node, A.Index):
+        base, p = lay(node.obj)
+        return ("sub", _wrap(base, p, ATOM), lay(node.index)[0]), ATOM
+    if isinstance(node, A.Member):
+        if isinstance(node.obj, A.Name):
+            return ("mi", f"{node.obj.id}.{node.name}"), ATOM
+        return ("row", [_wrap(*lay(node.obj), ATOM), ("mo", "."), ("mi", node.name)]), ATOM
+    if isinstance(node, A.ListLit):
+        items = node.items
+        rows = [r.items if isinstance(r, A.ListLit) else None for r in items]
+        if items and all(r is not None and r and len(r) == len(rows[0]) for r in rows):
+            return ("fence", "[", ("table", [[lay(v)[0] for v in r] for r in rows]), "]"), ATOM
+        return ("fence", "[", _commas([lay(v)[0] for v in items]), "]"), ATOM
+    if isinstance(node, A.FnLit):
+        params = _commas([_name(p) for p in node.params])
+        if len(node.params) != 1:
+            params = ("fence", "(", params, ")")
+        return ("row", [params, ("mo", "↦"), lay(_body(node))[0]]), LOGIC
+    if isinstance(node, A.Conditional):
+        return _cases([(lay(node.then)[0], lay(node.cond)[0])], lay(node.other)[0]), ATOM
+    if isinstance(node, A.Piecewise):
+        pieces = [(lay(value)[0], lay(cond)[0]) for cond, value in node.pieces]
+        return _cases(pieces, lay(node.other)[0] if node.other is not None else None), ATOM
+    raise DSLRuntimeError(f"inline can't write {_what(node)} as maths: use numbers, names, "
+                          "operators and maths functions", error_type="TypeError")
+
+
+def _what(node):
+    names = {"DictLit": "a dict", "SetLit": "a set", "Template": "a template string",
+             "ListComp": "a list comprehension", "Input": "a ? question", "Slice": "a slice"}
+    return names.get(type(node).__name__, f"a {type(node).__name__}")
+
+
+def _name(name):
+    if name in GREEK:
+        return ("mi", GREEK[name])
+    if "_" in name.strip("_"):
+        base, _, index = name.strip("_").partition("_")
+        return ("sub", _name(base), ("mn", index) if index.isdigit() else _name(index))
+    return ("mi", name)
+
+
+def _body(fn):
+    """The expression a one-line function (x) ==> ... gives."""
+    if len(fn.body) == 1 and isinstance(fn.body[0], A.Return) and fn.body[0].value is not None:
+        return fn.body[0].value
+    raise DSLRuntimeError("inline can only write a one-line function, (x) ==> ..., as maths",
+                          error_type="TypeError")
+
+
+def _wrap(box, binds, needs):
+    """Put brackets round a box that binds more loosely than its place needs."""
+    return ("fence", "(", box, ")") if binds < needs else box
+
+
+def _commas(boxes):
+    out = []
+    for i, b in enumerate(boxes):
+        out += ([("mo", ",")] if i else []) + [b]
+    return ("row", out)
+
+
+def _cases(pieces, other):
+    rows = [[value, ("row", [("mtext", "if "), cond])] for value, cond in pieces]
+    if other is not None:
+        rows.append([other, ("mtext", "otherwise")])
+    return ("fence", "{", ("table", rows), "")
+
+
+def _starts_with_number(box):
+    while box[0] == "row" and box[1]:
+        box = box[1][0]
+    while box[0] in ("sup", "sub", "subsup"):
+        box = box[1]
+    return box[0] == "mn" or box == ("mo", "−")
+
+
+def _binary(node, num):
+    op = node.op
+    (left, lp), (right, rp) = _lay(node.left, num), _lay(node.right, num)
+    if op in ("+", "-"):
+        sign = "+" if op == "+" else "−"
+        if box_is_negative(right):
+            right, rp = ("fence", "(", right, ")"), ATOM
+        return ("row", [_wrap(left, lp, SUM), ("mo", sign), _wrap(right, rp, SUM + (op == "-"))]), SUM
+    if op == "/":
+        return ("frac", left, right), POWER          # a fraction is a block: (a/b)² needs brackets
+    if op == "**":
+        base = left if lp == ATOM and left[0] != "frac" else ("fence", "(", left, ")")
+        return ("sup", base, right), POWER
+    if op == "*":
+        left, right = _wrap(left, lp, PRODUCT), _wrap(right, rp, PRODUCT + 1)
+        if box_is_negative(right):
+            right = ("fence", "(", right, ")")
+        # 2x, 3 sin(x), x y: written side by side; 2 × 3 and x × 2 keep a ×
+        times = [] if not _starts_with_number(right) and not right[0] == "mtext" else [("mo", "×")]
+        return ("row", [left] + times + [right]), PRODUCT
+    if op == "%":
+        return ("row", [_wrap(left, lp, PRODUCT), ("mo", "mod"), _wrap(right, rp, PRODUCT + 1)]), PRODUCT
+    if op == "@":
+        return ("row", [_wrap(left, lp, PRODUCT), ("mo", "·"), _wrap(right, rp, PRODUCT + 1)]), PRODUCT
+    if op in COMPARE:
+        return ("row", [_wrap(left, lp, SUM), ("mo", COMPARE[op]), _wrap(right, rp, SUM)]), COMPARISON
+    return ("row", [_wrap(left, lp, PRODUCT), ("mo", op), _wrap(right, rp, PRODUCT + 1)]), PRODUCT
+
+
+def box_is_negative(box):
+    return box[0] == "row" and bool(box[1]) and box[1][0] == ("mo", "−")
+
+
+def _apply(name_box, args):
+    return ("row", [name_box, ("mo", APPLY), ("fence", "(", _commas(args), ")")]), ATOM
+
+
+def _call(node, num):
+    lay = lambda n: _lay(n, num)[0]
+    args = node.args
+    name = node.callee.id if isinstance(node.callee, A.Name) else None
+    n = len(args)
+    if name == "sqrt" and n == 1:
+        return ("sqrt", lay(args[0])), ATOM
+    if name == "root" and n == 2:
+        return ("root", lay(args[0]), lay(args[1])), ATOM
+    if name == "cbrt" and n == 1:
+        return ("root", lay(args[0]), ("mn", "3")), ATOM
+    if name == "abs" and n == 1:
+        return ("fence", "|", lay(args[0]), "|"), ATOM
+    if name == "floor" and n == 1:
+        return ("fence", "⌊", lay(args[0]), "⌋"), ATOM
+    if name == "ceil" and n == 1:
+        return ("fence", "⌈", lay(args[0]), "⌉"), ATOM
+    if name == "exp" and n == 1:
+        return ("sup", ("mi", "e"), lay(args[0])), POWER
+    if name in ("log", "ln") and n == 1:
+        return _apply(("mi", "ln"), [lay(args[0])])
+    if name == "log" and n == 2:
+        return _apply(("sub", ("mi", "log"), lay(args[1])), [lay(args[0])])
+    if name in ("log10", "log2") and n == 1:
+        return _apply(("sub", ("mi", "log"), ("mn", name[3:])), [lay(args[0])])
+    if name in INVERSE and n == 1:
+        return _apply(("sup", ("mi", INVERSE[name]), ("row", [("mo", "−"), ("mn", "1")])), [lay(args[0])])
+    if name == "factorial" and n == 1:
+        inner, p = _lay(args[0], num)
+        return ("row", [_wrap(inner, p, ATOM), ("mo", "!")]), POWER
+    if name == "comb" and n == 2:
+        return ("binom", lay(args[0]), lay(args[1])), ATOM
+    if name == "gamma" and n == 1:
+        return _apply(("mi", "Γ"), [lay(args[0])])
+    if name == "integral" and n == 3:
+        body, var = _function_body(args[0], "x", num)
+        sign = ("subsup", ("mo", "∫"), lay(args[1]), lay(args[2]))
+        return ("row", [sign, body, ("space",), ("mi", "d"), var]), SUM
+    if name == "derivative" and n in (2, 3):
+        body, var = _function_body(args[0], "x", num)
+        order = lay(args[2]) if n == 3 else None
+        d = ("mi", "d")
+        top = ("sup", d, order) if order else d
+        bottom = ("row", [d, ("sup", var, order) if order else var])
+        at = ("sub", ("mo", "|"), ("row", [var, ("mo", "="), lay(args[1])]))
+        return ("row", [("frac", top, bottom), ("fence", "(", body, ")"), at]), PRODUCT
+    if name == "limit" and n in (2, 3):
+        body, var = _function_body(args[0], "x", num)
+        to = lay(args[1])
+        if n == 3 and isinstance(args[2], A.String) and args[2].value in ("left", "right"):
+            to = ("sup", to, ("mo", "−" if args[2].value == "left" else "+"))
+        return ("row", [("under", ("mi", "lim"), ("row", [var, ("mo", "→"), to])), body]), SUM
+    if name in ("sigma", "product") and n == 3:
+        body, var = _function_body(args[0], "n", num)
+        sign = ("mo", "∑" if name == "sigma" else "∏")
+        return ("row", [("underover", sign, ("row", [var, ("mo", "="), lay(args[1])]), lay(args[2])),
+                        body]), SUM
+    callee = _name(name) if name else _lay(node.callee, num)[0]
+    if name in FUNCTIONS:
+        callee = ("mi", name)
+    return _apply(callee, [lay(a) for a in args])
+
+
+def _function_body(fn, default, num):
+    """(body, variable) of the function given to integral, sigma and the like:
+    (t) ==> t ** 2 is t² in t; a named function f is f(x)."""
+    if isinstance(fn, A.FnLit) and len(fn.params) == 1:
+        body, p = _lay(_body(fn), num)
+        return _wrap(body, p, PRODUCT), _name(fn.params[0])
+    var = ("mi", default)
+    return _apply(_lay(fn, num)[0], [var])[0], var
+
+
+# --------------------------------------------------------------- writers
+def _mathml(box) -> str:
+    kind = box[0]
+    if kind in ("mi", "mn", "mtext"):
+        text = escape(box[1])
+        if kind == "mi" and len(box[1]) == 1 and box[1] in "π∞ΓΔΘΛΞΠΣΦΨΩ":
+            return f'<mi mathvariant="normal">{text}</mi>'
+        return f"<{kind}>{text}</{kind}>"
+    if kind == "mo":
+        if box[1] in ("∑", "∏", "∫"):
+            return f'<mo largeop="true" movablelimits="false">{box[1]}</mo>'
+        if box[1] == APPLY:
+            return "<mo>&#x2061;</mo>"
+        return f"<mo>{escape(box[1])}</mo>"
+    if kind == "space":
+        return '<mspace width="0.2em"></mspace>'
+    if kind == "row":
+        return "<mrow>" + "".join(_mathml(b) for b in box[1]) + "</mrow>"
+    if kind == "frac":
+        return f"<mfrac>{_mathml(box[1])}{_mathml(box[2])}</mfrac>"
+    if kind == "binom":
+        return f'<mrow><mo>(</mo><mfrac linethickness="0">{_mathml(box[1])}{_mathml(box[2])}</mfrac><mo>)</mo></mrow>'
+    if kind == "sqrt":
+        return f"<msqrt>{_mathml(box[1])}</msqrt>"
+    if kind == "root":
+        return f"<mroot>{_mathml(box[1])}{_mathml(box[2])}</mroot>"
+    if kind in ("sup", "sub", "under"):
+        tag = {"sup": "msup", "sub": "msub", "under": "munder"}[kind]
+        return f"<{tag}>{_mathml(box[1])}{_mathml(box[2])}</{tag}>"
+    if kind in ("subsup", "underover"):
+        tag = "msubsup" if kind == "subsup" else "munderover"
+        return f"<{tag}>{_mathml(box[1])}{_mathml(box[2])}{_mathml(box[3])}</{tag}>"
+    if kind == "fence":
+        close = f'<mo fence="true" stretchy="true">{escape(box[3])}</mo>' if box[3] else ""
+        return (f'<mrow><mo fence="true" stretchy="true">{escape(box[1])}</mo>'
+                f"{_mathml(box[2])}{close}</mrow>")
+    if kind == "table":
+        rows = "".join("<mtr>" + "".join(f"<mtd>{_mathml(c)}</mtd>" for c in row) + "</mtr>" for row in box[1])
+        return f"<mtable>{rows}</mtable>"
+    raise ValueError(kind)
+
+
+def _simple(box):
+    return box[0] in ("mi", "mn", "fence", "sqrt", "root", "sup", "sub") or (
+        box[0] == "row" and len(box[1]) == 3 and box[1][1] == ("mo", APPLY))
+
+
+def _raised(box, table, mark):
+    """x² for a power that has small raised digits; x^(n + 1/2) for one that hasn't."""
+    text = _text(box).replace(" ", "")
+    keys = {chr(k) for k in table}
+    if text and all(ch in keys for ch in text):
+        return text.translate(table)
+    return mark + (text if _simple(box) else f"({text})")
+
+
+def _text(box) -> str:
+    kind = box[0]
+    if kind in ("mi", "mn", "mtext"):
+        return box[1]
+    if kind == "space":
+        return " "
+    if kind == "mo":
+        return "" if box[1] == APPLY else f" {box[1]} " if box[1] in SPACED else ", " if box[1] == "," else box[1]
+    if kind == "row":            # a − at the start is a minus sign: no spaces round it
+        out = ""
+        for i, b in enumerate(box[1]):
+            if i and box[1][i - 1][0] in ("sqrt", "root") and b[0] not in ("mo", "space"):
+                out += "·"           # √2·π, not √2π (which reads as √(2π))
+            out += "−" if i == 0 and b == ("mo", "−") else _text(b)
+        while "  " in out:
+            out = out.replace("  ", " ")
+        return out.strip()
+    if kind == "frac":
+        top, bottom = box[1], box[2]
+        a = _text(top) if _simple(top) else f"({_text(top)})"
+        b = _text(bottom) if _simple(bottom) else f"({_text(bottom)})"
+        return f"{a}/{b}"
+    if kind == "binom":
+        return f"C({_text(box[1])}, {_text(box[2])})"
+    if kind in ("sqrt", "root"):
+        inner = _text(box[1]) if _simple(box[1]) else f"({_text(box[1])})"
+        index = "" if kind == "sqrt" else _raised(box[2], SUPER, "")
+        return f"{index}√{inner}"
+    if kind == "sup":
+        return _text(box[1]) + _raised(box[2], SUPER, "^")
+    if kind == "sub":
+        return _text(box[1]) + _raised(box[2], SUB, "_")
+    if kind in ("subsup", "underover"):
+        return f"{_text(box[1])}{_raised(box[2], SUB, '_')}{_raised(box[3], SUPER, '^')} "
+    if kind == "under":
+        return f"{_text(box[1])}{_raised(box[2], SUB, '_')} "
+    if kind == "fence":
+        return f"{box[1]}{_text(box[2])}{box[3]}"
+    if kind == "table":
+        return "; ".join(" ".join(_text(c) for c in row) for row in box[1])
+    raise ValueError(kind)

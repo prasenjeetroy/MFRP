@@ -586,6 +586,10 @@ function renderItem(item) {
   }
   if (item.type === "text") return h("div", { class: `console-line ${TEXT_LEVEL[item.level] || ""}` }, item.text);
   if (item.type === "html") return htmlFrame(item.html, { height: item.height });
+  if (item.type === "math") {          // inline ...: MathML made (and escaped) by the server
+    return h("div", { class: "console-line math-line", title: item.text },
+      item.parts.map((p) => (p.mathml ? h("span", { class: "math", html: p.mathml }) : h("span", {}, p.text))));
+  }
   if (item.type === "code") return h("pre", { class: "code", style: { fontSize: "0.75rem" } }, item.text);
   if (item.type === "table") return h("div", {}, item.title ? h("div", { class: "chart-title" }, item.title) : null, table(item.columns, item.rows));
   if (item.type === "chart") {
@@ -707,6 +711,8 @@ h = 3 + 4j          # hyperbolic: j * j = +1
 d = 3 + 1@e         # dual: @e * @e = 0 (@e is epsilon)
 sqrt(-4)            # 2i; also exp, log, sin, cos... of any of them
 root(27, 3)         # 3: any root, root(x, n); root(-8, 3) is -2
+inline sqrt(b ** 2 - 4 * a * c) / (2 * a)  # real maths: √ with a bar, a stacked fraction
+inline x ** 2 + 1 = 0     # an equation;  inline sqrt(2) * pi =  works it out
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function
 plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})
 plot3d((x, y) ==> sin(x) * cos(y), -3, 3)   # 3D: drag to turn
