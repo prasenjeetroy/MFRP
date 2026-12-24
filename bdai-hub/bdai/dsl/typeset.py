@@ -42,7 +42,7 @@ COMPARE = {"==": "=", "!=": "≠", "<": "<", ">": ">", "<=": "≤", ">=": "≥",
 FUNCTIONS = {"sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "erf", "max", "min",
              "gcd", "lcm", "sign", "mean", "median", "sum", "det"}
 INVERSE = {"asin": "sin", "acos": "cos", "atan": "tan", "asinh": "sinh", "acosh": "cosh", "atanh": "tanh"}
-SUPER = str.maketrans("0123456789+-−=()niaxyk", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱᵃˣʸᵏ")
+SUPER = str.maketrans("0123456789+-−=()niaxykT", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱᵃˣʸᵏᵀ")
 SUB = str.maketrans("0123456789+-−=()aeioxnkmt", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑᵢₒₓₙₖₘₜ")
 SPACED = {"+", "−", "=", "≠", "<", ">", "≤", "≥", "≈", "∈", "∧", "∨", "→", "↦", "×", "mod"}
 APPLY = "\u2061"          # the invisible "function application" sign of MathML
@@ -92,6 +92,8 @@ def value_box(value, number_text):
         return ("mn", number_text(value))
     if isinstance(value, str):
         return ("mtext", value)
+    if getattr(value, "dsl_type", None) == "matrix" or type(value).__name__ == "Matrix":
+        value = value.rows                     # a matrix made with m(2 * 2) = row1: ... row2: ...
     if isinstance(value, list):
         if value and all(isinstance(r, list) and r and len(r) == len(value[0]) for r in value):
             return ("fence", "[", ("table", [[value_box(v, number_text) for v in r] for r in value]), "]")
@@ -140,6 +142,9 @@ def _lay(node, num):
         base, p = lay(node.obj)
         return ("sub", _wrap(base, p, ATOM), lay(node.index)[0]), ATOM
     if isinstance(node, A.Member):
+        if node.name == "T":                                     # m.T: the transpose, mᵀ
+            base, p = lay(node.obj)
+            return ("sup", _wrap(base, p, ATOM), ("mi", "T")), POWER
         if isinstance(node.obj, A.Name):
             return ("mi", f"{node.obj.id}.{node.name}"), ATOM
         return ("row", [_wrap(*lay(node.obj), ATOM), ("mo", "."), ("mi", node.name)]), ATOM
@@ -202,7 +207,7 @@ def _cases(pieces, other):
     rows = [[value, ("row", [("mtext", "if "), cond])] for value, cond in pieces]
     if other is not None:
         rows.append([other, ("mtext", "otherwise")])
-    return ("fence", "{", ("table", rows), "")
+    return ("fence", "{", ("table", rows, "cases"), "")
 
 
 def _starts_with_number(box):
@@ -255,6 +260,15 @@ def _call(node, num):
     args = node.args
     name = node.callee.id if isinstance(node.callee, A.Name) else None
     n = len(args)
+    if isinstance(node.callee, A.Member) and not args:      # m.det(), m.inverse(), m.transpose()
+        base, p = _lay(node.callee.obj, num)
+        method = node.callee.name
+        if method == "det":
+            return _det(base)
+        if method == "inverse":
+            return ("sup", _wrap(base, p, ATOM), ("row", [("mo", "−"), ("mn", "1")])), POWER
+        if method == "transpose":
+            return ("sup", _wrap(base, p, ATOM), ("mi", "T")), POWER
     if name == "sqrt" and n == 1:
         return ("sqrt", lay(args[0])), ATOM
     if name == "root" and n == 2:
@@ -282,12 +296,14 @@ def _call(node, num):
         return ("row", [_wrap(inner, p, ATOM), ("mo", "!")]), POWER
     if name == "comb" and n == 2:
         return ("binom", lay(args[0]), lay(args[1])), ATOM
+    if name == "det" and n == 1:
+        return _det(lay(args[0]))
     if name == "gamma" and n == 1:
         return _apply(("mi", "Γ"), [lay(args[0])])
     if name == "integral" and n == 3:
         body, var = _function_body(args[0], "x", num)
         sign = ("subsup", ("mo", "∫"), lay(args[1]), lay(args[2]))
-        return ("row", [sign, body, ("space",), ("mi", "d"), var]), SUM
+        return ("row", [sign, body, ("space",), ("mi", "d"), var]), PRODUCT   # ∫∫ xy dx dy
     if name == "derivative" and n in (2, 3):
         body, var = _function_body(args[0], "x", num)
         order = lay(args[2]) if n == 3 else None
@@ -311,6 +327,13 @@ def _call(node, num):
     if name in FUNCTIONS:
         callee = ("mi", name)
     return _apply(callee, [lay(a) for a in args])
+
+
+def _det(box):
+    """det of a written-out matrix is |a b; c d|; of anything else, det(M)."""
+    if box[0] == "fence" and box[1] == "[" and box[2][0] == "table":
+        return ("fence", "|", box[2], "|"), ATOM
+    return _apply(("mi", "det"), [box])
 
 
 def _function_body(fn, default, num):
@@ -361,7 +384,8 @@ def _mathml(box) -> str:
                 f"{_mathml(box[2])}{close}</mrow>")
     if kind == "table":
         rows = "".join("<mtr>" + "".join(f"<mtd>{_mathml(c)}</mtd>" for c in row) + "</mtr>" for row in box[1])
-        return f"<mtable>{rows}</mtable>"
+        cases = ' class="cases"' if len(box) > 2 else ""      # a piecewise: values line up on the left
+        return f"<mtable{cases}>{rows}</mtable>"
     raise ValueError(kind)
 
 

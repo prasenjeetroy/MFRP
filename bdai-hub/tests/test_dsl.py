@@ -1897,3 +1897,29 @@ class InlineMathTests(unittest.TestCase):
     def test_letters_in_a_formula_are_not_unknown_names(self):
         self.assertEqual(lint_check("inline x ** 2 + y"), [])
         self.assertEqual(len(lint_check("inline x ** 2 =")), 1)      # a bare = runs it
+
+
+class InlineMatrixAndIntegralTests(unittest.TestCase):
+    def text(self, src):
+        result = run(src)
+        self.assertTrue(result["ok"], result["error"] and result["error"]["pretty"])
+        return [o["text"] for o in result["output"] if o["type"] == "math"]
+
+    def test_matrices(self):
+        self.assertEqual(self.text("inline [[a, b], [c, d]]"), ["[a b; c d]"])
+        self.assertEqual(self.text("inline det([[a, b], [c, d]]) = a * d - b * c"), ["|a b; c d| = ad − bc"])
+        src = "M(2 * 2) = row1: [2, 0] row2: [0, 3]\nm(2 * 1) = row1: [5] row2: [6]\n"
+        self.assertEqual(self.text(src + "inline M @ m =\ninline M.T + M.inverse() =\ninline M.det() ="),
+                         ["M·m = [10; 18]", "Mᵀ + M⁻¹ = [2.5 0; 0 3.333333]", "det(M) = 6"])
+        result = run(src + "inline M =")
+        self.assertIn("<mtable><mtr><mtd><mn>2</mn>", result["output"][0]["parts"][0]["mathml"])
+
+    def test_integrals(self):
+        self.assertEqual(self.text("inline integral((x) ==> x ** 2, 0, 3) ="), ["∫₀³ x² dx = 9"])
+        self.assertEqual(self.text("inline integral(sin, 0, pi) ="), ["∫₀^π sin(x) dx = 2"])
+        self.assertEqual(self.text("inline integral((t) ==> exp(-t), 0, inf) ="), ["∫₀^∞ e^(−t) dt = 1"])
+        self.assertEqual(self.text("inline integral((x) ==> x ** 2, a, b) = (b ** 3 - a ** 3) / 3"),
+                         ["∫ₐ^b x² dx = (b³ − a³)/3"])
+        self.assertEqual(self.text("inline integral((y) ==> integral((x) ==> x * y, 0, 1), 0, 2) ="),
+                         ["∫₀² ∫₀¹ xy dx dy = 1"])
+        self.assertEqual(self.text("inline integral((x) ==> x + 1, 0, 1)"), ["∫₀¹ (x + 1) dx"])
