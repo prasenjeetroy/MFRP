@@ -63,13 +63,13 @@ inline a ** 2 + b ** 2 = c ** 2
 inline root(27, 3) + abs(x - 1) + theta_1
 ```
 
-`inline` only *writes* the expression, so `a`, `b`, `x` need no values. Put `= ...` after it to write an equation. End it with a bare `=` and it is worked out, like pressing = on a calculator:
+`inline` only *writes* the expression, so `a`, `b`, `x` need no values. Put `= ...` after it to write an equation. End it with a bare `=` and it is worked out, like pressing = on a calculator. You can put `\\` after that `=` to make it clear nothing more comes; it is optional, and the line works the same without it:
 
 ```bdai
 inline sqrt(2) * pi =
-inline 1 / 3 + 1 / 6 =
+inline 1 / 3 + 1 / 6 = \\
 r = 3
-print("Area:", inline pi * r ** 2 =, "cm²")
+print("Area:", inline pi * r ** 2 = \\, "cm²")
 ```
 
 A name with `_` gets a subscript (`x_1` is x₁), Greek names become letters (`alpha`, `theta`, `Delta`), and `integral`, `derivative`, `limit`, `sigma`, `exp`, `log`, `floor`, `factorial` and `comb` all get their textbook signs:

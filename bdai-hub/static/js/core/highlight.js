@@ -54,7 +54,7 @@ function compile(lang) {
     `(\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[+-]?\\d+)?(?:[ij]|@e|ε)?(?![\\w]))`,  // 3 number (4i, 4j, 4@e too)
     `(@\\w+)`,                                        // 4 decorator
     `([A-Za-z_]\\w*)`,                                // 5 word
-    `(\\*\\{\\{|\\}\\}\\*|==>|-->|\\|>|=>|==|!=|<=|>=|\\*\\*|[-+*/%=<>!?@])`,    // 6 operator
+    `(\\\\\\\\|\\*\\{\\{|\\}\\}\\*|==>|-->|\\|>|=>|==|!=|<=|>=|\\*\\*|[-+*/%=<>!?@])`,    // 6 operator
   ].join("|"), "g" + (spec.caseInsensitive ? "i" : ""));
   const norm = (s) => (spec.caseInsensitive ? s.toLowerCase() : s);
   cache[lang] = {

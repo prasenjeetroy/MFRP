@@ -176,7 +176,8 @@ class Piecewise(Node):
 class Inline(Node):
     """inline sqrt(a) / 2 -- the expression shown as maths notation (it isn't run).
     inline a = b shows an equation; a bare = at the end, inline sqrt(2) =,
-    works the expression out and shows its value after the =."""
+    works the expression out and shows its value after the =.  \\\\ may follow
+    that bare = (inline sqrt(2) = \\\\) to show nothing more comes; it is optional."""
     expr: Node
     rhs: Node | None = None
     compute: bool = False

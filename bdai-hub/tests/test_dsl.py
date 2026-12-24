@@ -1923,3 +1923,31 @@ class InlineMatrixAndIntegralTests(unittest.TestCase):
         self.assertEqual(self.text("inline integral((y) ==> integral((x) ==> x * y, 0, 1), 0, 2) ="),
                          ["∫₀² ∫₀¹ xy dx dy = 1"])
         self.assertEqual(self.text("inline integral((x) ==> x + 1, 0, 1)"), ["∫₀¹ (x + 1) dx"])
+
+
+
+class InlineBackslashTests(unittest.TestCase):
+    r"""inline x = \\ -- an optional \\ after a bare =, anywhere a bare = can go."""
+
+    def test_optional_backslashes(self):
+        for src, want in [(r"inline sqrt(2) * pi = \\", ["√2·π = 4.442883"]),
+                          ("inline sqrt(2) * pi =", ["√2·π = 4.442883"]),
+                          (r"inline 1 / 2 =\\", ["1/2 = 0.5"]),
+                          ("inline 1 / 2 = \\\\\ninline 1 / 4 =", ["1/2 = 0.5", "1/4 = 0.25"]),
+                          (r"inline 1 / 2 = \\; inline 1 / 4 = \\", ["1/2 = 0.5", "1/4 = 0.25"]),
+                          ('r = 3\nprint("Area:", inline pi * r ** 2 = \\\\, "cm²")', ["Area: πr² = 28.274334 cm²"]),
+                          ('r = 3\nprint("Area:", inline pi * r ** 2 =, "cm²")', ["Area: πr² = 28.274334 cm²"]),
+                          (r"print(inline 1 / 2 = \\)", ["1/2 = 0.5"]),
+                          ("x = [inline 1 / 2 = \\\\]\nprint(len(x))", ["1"])]:
+            with self.subTest(src=src):
+                result = run(src)
+                self.assertTrue(result["ok"], result["error"] and result["error"]["pretty"])
+                self.assertEqual([o["text"] for o in result["output"]], want)
+
+    def test_misplaced_backslashes(self):
+        for src in (r"inline 1 / 2 = \\ 3", r"x = 2 + \\", r"print(\\)", r"inline 1 / 2 \\"):
+            with self.subTest(src=src):
+                result = run(src)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["error"]["kind"], "SyntaxError")
+        self.assertIn("bare =", run(r"x = 2 + \\")["error"]["message"])

@@ -713,6 +713,7 @@ sqrt(-4)            # 2i; also exp, log, sin, cos... of any of them
 root(27, 3)         # 3: any root, root(x, n); root(-8, 3) is -2
 inline sqrt(b ** 2 - 4 * a * c) / (2 * a)  # real maths: √ with a bar, a stacked fraction
 inline x ** 2 + 1 = 0     # an equation;  inline sqrt(2) * pi =  works it out
+inline 1 / 3 = \\\\         # \\\\ after a bare = is optional: "nothing more comes"
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function
 plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})
 plot3d((x, y) ==> sin(x) * cos(y), -3, 3)   # 3D: drag to turn

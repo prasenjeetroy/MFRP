@@ -1009,6 +1009,8 @@ class Parser:
             return self.list_literal()
         if self.check_op("{"):
             return self.brace_literal()
+        if self.check_op("\\\\"):
+            self.error("\\\\ only goes after the bare = of an inline that is worked out: inline sqrt(2) = \\\\")
         self.error(f"Unexpected {self.describe(t)}; expected a value")
 
     def list_literal(self):
@@ -1046,9 +1048,17 @@ class Parser:
         if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
             self.error("inline needs something to write as maths: inline sqrt(a) + 1 / 2")
         expr = self.conditional()
+        if self.check_op("\\\\"):
+            self.error("\\\\ goes after a bare =, to work the inline out: inline 1 / 2 = \\\\")
         if not self.check_op("="):
             return self.node(A.Inline, t, expr)
         self.advance()
+        if self.check_op("\\\\"):     # inline 1 / 3 = \\ : an optional mark that the = is bare
+            self.advance()
+            if not (self.at_end_of_statement(0) or self.check_op(")", ",", "]")):
+                self.error("\\\\ ends an inline that is worked out: nothing can follow it but the end "
+                           "of the line, a comma or a closing bracket")
+            return self.node(A.Inline, t, expr, None, True)
         if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
             return self.node(A.Inline, t, expr, None, True)     # inline 1 / 3 + 1 / 6 =
         return self.node(A.Inline, t, expr, self.conditional())
