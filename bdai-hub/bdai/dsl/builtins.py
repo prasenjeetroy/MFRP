@@ -133,6 +133,17 @@ def b_inline_var(interp, args, node):
     return S.Symbolic.symbol(args[0])
 
 
+@builtin("inline_const", 0, 1, "core")
+def b_inline_const(interp, args, node):
+    """inline_const -- a maths constant: c = inline_const makes c a symbol that stands for a fixed number you don't know. Formulas use it like inline_var, n in terms(x) lets it stay, and algebra.solve treats it as a constant, giving the answer in terms of it: algebra.solve("3x + c = 6") is ["-c/3 + 2"]."""
+    from . import symbolic as S
+    if not args:
+        return S.UNNAMED_CONST
+    if not isinstance(args[0], str) or not args[0].isidentifier():
+        raise DSLRuntimeError("inline_const's name is a name in quotes: inline_const(\"k\")", error_type="TypeError")
+    return S.Symbolic.symbol(args[0], const=True)
+
+
 @builtin("terms", 1, None, "core")
 def b_terms(interp, args, node):
     """terms(x, ...) -- with in: n in terms(x) writes the formula n using only the symbol x (made with x = inline_var), multiplied out with like terms collected: 3 * (3 * x) + 4 * x ** 2 in terms(x) is 4x² + 9x. If n has another symbol in it, that is a TermError: n in terms(x) *{{if TermError print("not in x")}}*."""

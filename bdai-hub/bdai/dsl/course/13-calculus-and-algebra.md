@@ -74,4 +74,15 @@ inline @{steps}
 inline @{algebra.steps("3x**2 + 4x - 3 = 0", {print: false})}
 ```
 
+A letter made with `inline_const` is a constant: a fixed number you don't know. `algebra.solve` solves for the other letter and gives the answer in terms of it:
+
+```bdai
+c = inline_const
+print(algebra.solve("3x + c = 6"))
+print(algebra.solve("x**2 + c*x - 6 = 0"))
+s = algebra.solve("c*x = 6")
+inline x = @{s[0]}
+inline @{algebra.steps("c*x = 6", {print: false})}
+```
+
 **Your turn:** a ball thrown up at 20 m/s is at height `20t - 4.9t**2`. Use `algebra.solve` to find when it lands, then `plot` its height.

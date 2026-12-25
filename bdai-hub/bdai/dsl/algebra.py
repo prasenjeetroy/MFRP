@@ -430,7 +430,7 @@ def _distinct(roots):
 # The solver, with an optional record of the working
 # ---------------------------------------------------------------------------
 
-def _solve(target, variable, say):
+def _solve(target, variable, say, constant=lambda name: False):
     if isinstance(target, list):
         if variable is not None:
             _fail("algebra.solve of several equations finds every variable; leave out the variable",
@@ -444,11 +444,15 @@ def _solve(target, variable, say):
         variable = _text(variable, "algebra.solve's variable")
         if variable not in names:
             _fail(f"{text!r} has no {variable} in it" + (f" (it has {', '.join(names)})" if names else ""))
-    elif len(names) > 1:
-        _fail(f"{text!r} has {', '.join(names)}. Say which to solve for, algebra.solve(equation, \"{names[0]}\"), "
-              "or give one equation per variable as a list")
     else:
-        variable = names[0] if names else None
+        unknowns = [n for n in names if not constant(n)]      # c = inline_const: not an unknown
+        if len(unknowns) > 1:
+            _fail(f"{text!r} has {', '.join(unknowns)}. Say which to solve for, algebra.solve(equation, "
+                  f"\"{unknowns[0]}\"), make the others constants (c = inline_const), "
+                  "or give one equation per variable as a list")
+        if names and not unknowns:
+            _fail(f"{text!r} has only constants ({', '.join(names)}): there is nothing to solve for")
+        variable = unknowns[0] if unknowns else None
     moved = f"{_poly_text(poly)} = 0"
     if moved.replace(" ", "") != text.replace(" ", ""):
         say(f"Everything on one side: ${moved}$")
@@ -458,6 +462,8 @@ def _solve(target, variable, say):
             return []
         _fail("Both sides are the same, so every number solves it")
     others = [v for v in names if v != variable]
+    if others and all(constant(v) for v in others):
+        return _solve_with_constants(poly, variable, others, say)
     if others:
         return _make_subject(poly, variable, others, say)
     coeffs = poly.coefficients(variable)
@@ -492,6 +498,69 @@ def _solve(target, variable, say):
     roots = _distinct(exact + others)
     say(" or ".join(_is(x, r) for r in roots))
     return [_value(r) for r in roots]
+
+
+def _group(poly):
+    """A polynomial's text, in brackets when it has several terms or a minus sign."""
+    text = _poly_text(poly)
+    return text if len(poly.terms) <= 1 and not text.startswith("-") else f"({text})"
+
+
+def _below(poly):
+    """A denominator: 3, c, (2c), (c + 1)."""
+    text = _poly_text(poly)
+    return text if poly.is_const() or (len(poly.terms) == 1 and text.isidentifier()) else f"({text})"
+
+
+def _times(a, x, power=""):
+    """a·x as text: 3x, c*x, (c + 1)*x**2."""
+    if a.is_const():
+        return _poly_text(Poly({((x, int(power) if power else 1),): a.const_value()}))
+    return f"{_group(a)}*{x}{'**' + power if power else ''}"
+
+
+def _solve_with_constants(poly, x, consts, say):
+    """Solve for x when the other letters are constants (made with inline_const):
+    the answers are texts in terms of them, "-c/3 + 2", "sqrt(c)"."""
+    parts = {}
+    for m, c in poly.terms.items():
+        power = sum(p for v, p in m if v == x)
+        rest = tuple(t for t in m if t[0] != x)
+        parts[power] = parts.get(power, Poly()) + Poly({rest: c})
+    names = ", ".join(f"${name}$" for name in consts)
+    say(f"Treat {names} as constant{'s' if len(consts) > 1 else ''} and solve for ${x}$")
+    degree = max(parts)
+    zero = Poly()
+    if degree == 1:
+        a, rhs = parts[1], -parts.get(0, zero)
+        say(f"${_times(a, x)} = {_poly_text(rhs)}$")
+        if a.is_const():
+            answer = _poly_text(rhs * Poly.const(1 / a.const_value()))
+        else:
+            say(f"Divide by ${_poly_text(a)}$, taking ${_poly_text(a)} ≠ 0$")
+            top = _poly_text(rhs) if len(rhs.terms) <= 1 else f"({_poly_text(rhs)})"
+            answer = f"{top} / {_below(a)}"
+        say(f"${x} = {answer}$")
+        return [answer]
+    if degree == 2:
+        a, b, c = parts[2], parts.get(1, zero), parts.get(0, zero)
+        if not b.terms and a.is_const():                  # a x² + c = 0: x = ±√(-c/a)
+            square = _poly_text(-c * Poly.const(1 / a.const_value()))
+            say(f"${x}**2 = {square}$")
+            say(f"${x} = ± sqrt({square})$")
+            return [f"sqrt({square})", f"-sqrt({square})"]
+        disc = b * b - Poly.const(Fraction(4)) * a * c
+        d, below = _poly_text(disc), _below(a * Poly.const(Fraction(2)))
+        top = _poly_text(-b) if b.terms else ""
+        say(f"A quadratic in ${x}$, with discriminant ${d}$")   # no a, b, c: c may be a constant
+        if not disc.terms:
+            answer = f"{_poly_text(-b) if len(b.terms) <= 1 else _group(-b)} / {below}"
+            say(f"${x} = {answer}$")
+            return [answer]
+        say(f"${x} = ({top} ± sqrt({d})) / {below}$")
+        return [f"({top} + sqrt({d})) / {below}" if top else f"sqrt({d}) / {below}",
+                f"({top} - sqrt({d})) / {below}" if top else f"-sqrt({d}) / {below}"]
+    _fail(f"With constants in it, algebra solves for {x} when {x} is at most squared (here it has power {degree})")
 
 
 def _make_subject(poly, x, others, say):
@@ -550,7 +619,19 @@ def _solve_system(texts, say):
 @builtin("algebra.solve", 1, 2, "algebra")
 def b_solve(interp, args, node):
     """algebra.solve(equation, variable?) -- solve an equation written as text, the way you would on paper: algebra.solve("3x = 2") is [0.666667], algebra.solve("3x**2 + 4x + 3 = 0") gives its two complex solutions, algebra.solve("x**3 = 8x") is [-2.828427, 0, 2.828427]. Always a list: every solution, each once ([] if there is none). Several equations at once, if they are linear: algebra.solve(["x + y = 3", "x - y = 1"]) is {x: 2, y: 1}. With a variable, it makes that the subject: algebra.solve("2x + 3y = 6", "x") is ["3 - 3y/2"]. 3x and 2(x + 1) multiply; ^ is a power like **."""
-    return _solve(args[0], args[1] if len(args) > 1 else None, lambda line: None)
+    return _solve(args[0], args[1] if len(args) > 1 else None, lambda line: None, _constants(interp))
+
+
+def _constants(interp):
+    """Is this letter a constant (c = inline_const) where algebra was called?"""
+    from .symbolic import Symbolic
+    env = getattr(interp, "call_env", None) or interp.globals
+
+    def constant(name):
+        scope = env.lookup(name)
+        value = scope.vars.get(name) if scope else None
+        return isinstance(value, Symbolic) and name in value.consts
+    return constant
 
 
 class StepList(list):
@@ -587,7 +668,7 @@ def b_steps(interp, args, node):
     def say(line):
         if not lines or lines[-1] != line:           # x + 8 = 0 needs no "x = -8" twice
             lines.append(line)
-    answer = _solve(args[0], args[1] if len(args) > 1 else None, say)
+    answer = _solve(args[0], args[1] if len(args) > 1 else None, say, _constants(interp))
     if show:
         for line in lines:
             interp.print(line.replace("$", ""))

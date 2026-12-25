@@ -2021,3 +2021,56 @@ class InlineVarTests(unittest.TestCase):
     def test_lint(self):
         self.assertEqual(lint_check("q = 3\ninline x + @{q}"), [])
         self.assertEqual(len(lint_check("inline x + @{nope}")), 1)
+
+
+class InlineConstTests(unittest.TestCase):
+    """c = inline_const: a constant symbol; algebra solves in terms of it."""
+
+    def out(self, src):
+        result = run(src)
+        self.assertTrue(result["ok"], result["error"] and result["error"]["pretty"])
+        return [o["text"] for o in result["output"]]
+
+    def solve(self, eq, setup="c = inline_const\n"):
+        return self.out(setup + f'print(algebra.solve("{eq}"))')[0]
+
+    def test_linear(self):
+        self.assertEqual(self.solve("3x + c = 6"), '["-c/3 + 2"]')
+        self.assertEqual(self.solve("c*x = 6"), '["6 / c"]')
+        self.assertEqual(self.solve("(c + 1)x - 2c = 4"), '["(2c + 4) / (c + 1)"]')
+        self.assertEqual(self.solve("k*x + c = 0", "c = inline_const\nk = inline_const\n"), '["-c / k"]')
+
+    def test_quadratic(self):
+        self.assertEqual(self.solve("x**2 = c"), '["sqrt(c)", "-sqrt(c)"]')
+        self.assertEqual(self.solve("x**2 + c*x - 6 = 0"),
+                         '["(-c + sqrt(c**2 + 24)) / 2", "(-c - sqrt(c**2 + 24)) / 2"]')
+        self.assertEqual(self.solve("c*x**2 + 2x + 1 = 0"),
+                         '["(-2 + sqrt(-4c + 4)) / (2c)", "(-2 - sqrt(-4c + 4)) / (2c)"]')
+
+    def test_steps_and_inline(self):
+        out = self.out('c = inline_const\nsteps = algebra.steps("c*x = 6")')
+        self.assertEqual(out, ["Solve c*x = 6", "Everything on one side: c*x - 6 = 0",
+                               "Treat c as constant and solve for x", "c*x = 6",
+                               "Divide by c, taking c ≠ 0", "x = 6 / c"])
+        line = self.out('c = inline_const\ns = algebra.solve("3x + c = 6")\ninline x = @{s[0]}')[0]
+        self.assertEqual(line, "x = −c/3 + 2")
+        steps = self.out('c = inline_const\nst = algebra.steps("c*x = 6", {print: false})\ninline @{st}')[0]
+        self.assertIn("taking c ≠ 0", steps)
+
+    def test_mistakes(self):
+        result = run('print(algebra.solve("3x + c = 6"))')          # c not declared: two unknowns
+        self.assertIn("make the others constants", result["error"]["message"])
+        result = run('c = inline_const\nprint(algebra.solve("c = 6"))')
+        self.assertIn("nothing to solve for", result["error"]["message"])
+        result = run('c = inline_const\nprint(algebra.solve("x**3 = c"))')
+        self.assertIn("at most squared", result["error"]["message"])
+
+    def test_in_terms_keeps_constants(self):
+        src = "x = inline_var\nc = inline_const\ny = inline_var\n"
+        self.assertEqual(self.out(src + "print(3 * x + c * x ** 2 in terms(x))"), ["cx² + 3x"])
+        self.assertEqual(self.out(src + 'print(x + y in terms(x) *{{if TermError print("no")}}*)'), ["no", "null"])
+        self.assertEqual(self.out(src + "print(type(c), c + 1)"), ["symbol c + 1"])
+
+    def test_constant_in_a_function_scope(self):
+        src = 'define f() {\n  k = inline_const\n  return algebra.solve("k * x = 1")\n}\nprint(f())'
+        self.assertEqual(self.out(src), ['["1 / k"]'])

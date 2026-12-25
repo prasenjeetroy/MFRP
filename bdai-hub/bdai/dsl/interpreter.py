@@ -384,6 +384,7 @@ class Interpreter:
         self.depth = 0
         self.output: list[dict] = []        # [{"type": "text", "text": ...}, ...]
         self.globals = Environment()
+        self.call_env = self.globals
         self.waited_ms = 0.0                # total of every -- delay / -- after
         self.input_lines: list[str] = []    # answers for ?, in order
         self.on_input: Callable[[str], str] | None = None   # set by the terminal runner
@@ -1266,6 +1267,8 @@ class Interpreter:
         value = self.eval(node, env)
         if value is S.UNNAMED or (isinstance(value, Builtin) and value.name == "inline_var"):
             return S.Symbolic.symbol(name)            # x = inline_var: the maths symbol x
+        if value is S.UNNAMED_CONST or (isinstance(value, Builtin) and value.name == "inline_const"):
+            return S.Symbolic.symbol(name, const=True)   # c = inline_const: a constant symbol
         return value
 
     def ask_until_valid(self, node, env, name):
@@ -1432,6 +1435,7 @@ class Interpreter:
     def eval_Call(self, node, env):
         callee = self.eval(node.callee, env)
         args = [self.eval(arg, env) for arg in node.args]
+        self.call_env = env               # the caller's scope, for algebra to find constants
         return self.call(callee, args, node)
 
     # -- calling functions --------------------------------------------------

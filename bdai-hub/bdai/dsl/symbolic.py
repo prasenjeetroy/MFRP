@@ -30,13 +30,14 @@ class Symbolic:
     """A formula in maths symbols: x, 3x, sqrt(x) + 1, ..."""
     dsl_type = "symbol"
 
-    def __init__(self, node, names):
+    def __init__(self, node, names, consts=()):
         self.node = node
         self.names = frozenset(names)
+        self.consts = frozenset(consts) & self.names   # c = inline_const: a fixed, unknown number
 
     @classmethod
-    def symbol(cls, name):
-        return cls(A.Name(name), {name})
+    def symbol(cls, name, const=False):
+        return cls(A.Name(name), {name}, {name} if const else ())
 
     def dsl_str(self, nested=False):
         from .interpreter import format_number
@@ -56,14 +57,18 @@ class Terms:
 
 
 class Unnamed:
-    """inline_var() before it is given a name by `x = inline_var()`."""
+    """inline_var() / inline_const() before `x = ...` gives it a name."""
     dsl_type = "symbol"
 
+    def __init__(self, const):
+        self.const = const
+
     def dsl_str(self, nested=False):
-        return "inline_var"
+        return "inline_const" if self.const else "inline_var"
 
 
-UNNAMED = Unnamed()
+UNNAMED = Unnamed(False)
+UNNAMED_CONST = Unnamed(True)
 
 
 def node_of(value):
@@ -94,24 +99,32 @@ def _names(*values):
     return out
 
 
+def _consts(*values):
+    out = set()
+    for v in values:
+        if isinstance(v, Symbolic):
+            out |= v.consts
+    return out
+
+
 def binary(op, a, b):
     if op not in ARITHMETIC:
         sym = next(v for v in (a, b) if isinstance(v, Symbolic))
         raise DSLRuntimeError(f"{sym.dsl_str()} is a maths symbol (inline_var) with no value, so it can't be "
                               f"used with {op!r}; + - * / ** build formulas with it", error_type="TypeError")
-    return Symbolic(A.Binary(op, node_of(a), node_of(b)), _names(a, b))
+    return Symbolic(A.Binary(op, node_of(a), node_of(b)), _names(a, b), _consts(a, b))
 
 
 def unary(op, a):
     if op not in ("-", "±"):
         raise DSLRuntimeError(f"{a.dsl_str()} is a maths symbol (inline_var) with no value, so 'not' "
                               "can't use it", error_type="TypeError")
-    return Symbolic(A.Unary(op, node_of(a)), a.names)
+    return Symbolic(A.Unary(op, node_of(a)), a.names, a.consts)
 
 
 def call(name, args):
     """sqrt(x), sin(2x), root(x, 3): a formula, since x has no value."""
-    return Symbolic(A.Call(A.Name(name), [node_of(a) for a in args]), _names(*args))
+    return Symbolic(A.Call(A.Name(name), [node_of(a) for a in args]), _names(*args), _consts(*args))
 
 
 # ------------------------------------------------------------ in terms(x)
@@ -165,7 +178,7 @@ def express(value, terms):
         from .interpreter import type_name
         raise DSLRuntimeError(f"Only a formula or a number can be put in terms of {', '.join(terms.names)}, "
                               f"not a {type_name(value)}", error_type="TypeError")
-    extra = sorted(value.names - set(terms.names))
+    extra = sorted(value.names - set(terms.names) - value.consts)   # constants may stay
     if extra:
         raise DSLRuntimeError(f"{value.dsl_str()} can't be expressed in terms of {', '.join(terms.names)}: "
                               f"it also has {', '.join(extra)}", error_type="TermError")
@@ -178,4 +191,4 @@ def express(value, terms):
             if isinstance(c, Fraction) else c
     from .algebra import _poly_text
     from .typeset import math_node
-    return Symbolic(math_node(_poly_text(poly)), poly.variables())
+    return Symbolic(math_node(_poly_text(poly)), poly.variables(), value.consts)

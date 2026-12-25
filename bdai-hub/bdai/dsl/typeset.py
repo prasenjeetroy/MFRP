@@ -568,6 +568,7 @@ def _text(box) -> str:
     if kind == "frac":
         top, bottom = box[1], box[2]
         juxtaposed = top[0] == "row" and all(b[0] in ("mn", "mi", "sup") for b in top[1])   # 2θ/3
+        juxtaposed = juxtaposed or (box_is_negative(top) and len(top[1]) == 2 and _simple(top[1][1]))   # −c/3
         a = _text(top) if _simple(top) or juxtaposed else f"({_text(top)})"
         b = _text(bottom) if _simple(bottom) else f"({_text(bottom)})"
         return f"{a}/{b}"
