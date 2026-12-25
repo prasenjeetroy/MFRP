@@ -634,45 +634,27 @@ def _constants(interp):
     return constant
 
 
-class StepList(list):
-    """algebra.steps' answers (a list, like algebra.solve's), carrying the working:
-    inline @{steps} typesets it, one step a line.  Each step marks its maths
-    between $ signs, so words stay words."""
+class StepText(str):
+    """algebra.steps' working: a string, one step a line, so print(steps) shows
+    it as text; inline @{steps} typesets it.  step_lines keeps each step with
+    its maths between $ marks, so words stay words when it is typeset."""
 
-    def __init__(self, answers, lines):
-        super().__init__(answers)
-        self.step_lines = lines
-
-
-class StepDict(dict):
-    def __init__(self, answers, lines):
-        super().__init__(answers)
-        self.step_lines = lines
+    def __new__(cls, lines):
+        text = super().__new__(cls, "\n".join(line.replace("$", "") for line in lines))
+        text.step_lines = lines
+        return text
 
 
-@builtin("algebra.steps", 1, 3, "algebra")
+@builtin("algebra.steps", 1, 2, "algebra")
 def b_steps(interp, args, node):
-    """algebra.steps(equation, variable?, {print: false}?) -- like algebra.solve, but prints the working first: moving everything to one side, the quadratic formula and its discriminant, exact fractions (x = 2/3). The answers it gives back carry the working too: steps = algebra.steps(eq) then inline @{steps} shows it as maths. {print: false} keeps it from printing the plain-text working."""
-    args = list(args)
-    show = True
-    if args and isinstance(args[-1], dict):
-        options = args.pop()
-        unknown = [k for k in options if k != "print"]
-        if unknown:
-            _fail(f"algebra.steps has one option, print (true or false), not {unknown[0]}", "TypeError")
-        show = bool(options.get("print", True))
-    if len(args) > 2:
-        _fail("algebra.steps takes an equation, a variable and {print: false}", "TypeError")
+    """algebra.steps(equation, variable?) -- the working of algebra.solve, as a string, one step a line (it doesn't print anything): moving everything to one side, the quadratic formula and its discriminant, exact fractions (x = 2/3). print(algebra.steps(eq)) shows it as text; inline @{algebra.steps(eq)} shows it as maths. The answers themselves come from algebra.solve."""
     lines = []
 
     def say(line):
         if not lines or lines[-1] != line:           # x + 8 = 0 needs no "x = -8" twice
             lines.append(line)
-    answer = _solve(args[0], args[1] if len(args) > 1 else None, say, _constants(interp))
-    if show:
-        for line in lines:
-            interp.print(line.replace("$", ""))
-    return StepDict(answer, lines) if isinstance(answer, dict) else StepList(answer, lines)
+    _solve(args[0], args[1] if len(args) > 1 else None, say, _constants(interp))
+    return StepText(lines)
 
 
 @builtin("algebra.expand", 1, 1, "algebra")

@@ -194,6 +194,8 @@ def _splice(node, num):
     if evaluate is None:
         raise DSLRuntimeError("@{...} only works inside inline", error_type="SyntaxError")
     value = evaluate(node.expr)
+    if hasattr(value, "step_lines"):
+        return steps_box(value.step_lines), ATOM     # algebra.steps(eq): the working, typeset
     if isinstance(value, str):
         return math_box(value), ATOM                 # eq = "x + 2 = 4"; inline @{eq}
     if getattr(value, "dsl_type", None) == "symbol" and hasattr(value, "node"):
@@ -303,7 +305,7 @@ def steps_box(lines):
         for k, piece in enumerate(line.split("$")):
             if not piece.strip():
                 continue
-            if parts and not (k % 2 == 0 and piece.lstrip()[:1] in ",.:;"):   # no space before ", with"
+            if parts and not (k % 2 == 0 and piece.lstrip()[:1] in ",.:;)"):   # no space before ", with"
                 parts.append(("space",))
             parts.append(math_box(piece) if k % 2 else ("mtext", piece.strip()))
         rows.append([("row", parts)])

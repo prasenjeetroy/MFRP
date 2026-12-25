@@ -191,8 +191,9 @@ print(algebra.solve("3x = 2"))                   # [0.666667]
 print(algebra.solve("x**2 - 5x + 6 = 0"))        # [2, 3]
 print(algebra.solve("3x**2 + 4x + 3 = 0"))       # two complex solutions
 
-# Show the working, then use the answer
-roots = algebra.steps("3x**2 + 4x - 3 = 0")
+# Show the working (algebra.steps gives it as text), then use the answers
+print(algebra.steps("3x**2 + 4x - 3 = 0"))
+roots = algebra.solve("3x**2 + 4x - 3 = 0")
 print("The positive one:", [r for r in roots if r > 0])
 
 # Two equations, two unknowns

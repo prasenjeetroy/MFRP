@@ -1771,11 +1771,13 @@ class AlgebraTests(unittest.TestCase):
                                      'algebra.factor("6x**2 - x - 2")', 'algebra.factor("x**3 - 2x**2 + x")', 'algebra.factor("x**4 - 1")'),
                          ["(x - 2)(x - 3)", "2x(x + 1)(x - 1)", "x**2 + 1", "(2x + 1)(3x - 2)", "x(x - 1)**2", "(x + 1)(x - 1)(x**2 + 1)"])
 
-    def test_steps_print_the_working(self):
+    def test_steps_give_the_working(self):
+        self.assertEqual(output('r = algebra.steps("3x = 2")'), [])          # nothing printed
         self.assertEqual(output('r = algebra.steps("3x = 2")\nprint(r)'),
-                         ["Solve 3x = 2", "Everything on one side: 3x - 2 = 0", "3x = 2", "x = 2 / 3",
-                          "x = 2/3 (about 0.666667)", "[0.666667]"])
-        lines = output('r = algebra.steps("3x**2 + 4x + 3 = 0")')
+                         ["Solve 3x = 2\nEverything on one side: 3x - 2 = 0\n3x = 2\nx = 2 / 3\n"
+                          "x = 2/3 (about 0.666667)"])
+        self.assertEqual(output('print(type(algebra.steps("3x = 2")))'), ["string"])
+        lines = output('print(algebra.steps("3x**2 + 4x + 3 = 0"))')[0].split("\n")
         self.assertIn("Discriminant b**2 - 4ac = -20: negative, so two complex solutions", lines)
         self.assertNotIn("Everything on one side: 3x**2 + 4x + 3 = 0", lines)        # already = 0
 
@@ -2001,16 +2003,22 @@ class InlineVarTests(unittest.TestCase):
                          ["x = (−b ± √(b² − 4ac))/(2a)"])
 
     def test_steps(self):
-        out = self.out('eq = "x + 2 = 4"\nsteps = algebra.steps(eq)\nprint(steps)\ninline @{steps}')
-        self.assertEqual(out[:4], ["Solve x + 2 = 4", "Everything on one side: x - 2 = 0", "x = 2", "[2]"])
-        self.assertEqual(out[4], "Solve x + 2 = 4; Everything on one side: x − 2 = 0; x = 2")
-        quiet = run('st = algebra.steps("3x**2 + 4x - 3 = 0", {print: false})\ninline @{st}')
+        out = self.out('eq = "x + 2 = 4"\nsteps = algebra.steps(eq)\ninline @{steps}')
+        self.assertEqual(out, ["Solve x + 2 = 4; Everything on one side: x − 2 = 0; x = 2"])
+        quiet = run('inline @{algebra.steps("3x**2 + 4x - 3 = 0")}')
         self.assertEqual(len(quiet["output"]), 1)
         mathml = quiet["output"][0]["parts"][0]["mathml"]
         self.assertIn('<mtable class="steps">', mathml)
         self.assertIn("<mo>±</mo>", mathml)
         self.assertIn("A quadratic,", quiet["output"][0]["text"])
-        self.assertEqual(self.out('print(algebra.steps("2x = 1"))')[-2:], ["x = 1/2 (about 0.5)", "[0.5]"])
+        self.assertTrue(self.out('print(algebra.steps("2x = 1"))')[0].endswith("x = 1/2 (about 0.5)"))
+        # the user's own example: the working shows once, typeset
+        out = self.out('eq = "x**2 + 3*x**2 + 2*x"\nsolved = algebra.solve(eq, "x")\ninline "Solve: ", @{eq}\n'
+                       'inline "First solution:", @{solved[0]}\ninline "Second solution:", @{solved[1]}\n'
+                       'inline @{algebra.steps(eq)}')
+        self.assertEqual(out[:3], ["Solve: x² + 3x² + 2x", "First solution: −0.5", "Second solution: 0"])
+        self.assertEqual(len(out), 4)
+        self.assertTrue(out[3].endswith("x = −1/2 (about −0.5) or x = 0"))
 
     def test_maths_text_reading(self):
         from bdai.dsl.typeset import _text, math_box
@@ -2048,13 +2056,13 @@ class InlineConstTests(unittest.TestCase):
                          '["(-2 + sqrt(-4c + 4)) / (2c)", "(-2 - sqrt(-4c + 4)) / (2c)"]')
 
     def test_steps_and_inline(self):
-        out = self.out('c = inline_const\nsteps = algebra.steps("c*x = 6")')
-        self.assertEqual(out, ["Solve c*x = 6", "Everything on one side: c*x - 6 = 0",
-                               "Treat c as constant and solve for x", "c*x = 6",
-                               "Divide by c, taking c ≠ 0", "x = 6 / c"])
+        out = self.out('c = inline_const\nprint(algebra.steps("c*x = 6"))')
+        self.assertEqual(out[0].split("\n"), ["Solve c*x = 6", "Everything on one side: c*x - 6 = 0",
+                                              "Treat c as constant and solve for x", "c*x = 6",
+                                              "Divide by c, taking c ≠ 0", "x = 6 / c"])
         line = self.out('c = inline_const\ns = algebra.solve("3x + c = 6")\ninline x = @{s[0]}')[0]
         self.assertEqual(line, "x = −c/3 + 2")
-        steps = self.out('c = inline_const\nst = algebra.steps("c*x = 6", {print: false})\ninline @{st}')[0]
+        steps = self.out('c = inline_const\ninline @{algebra.steps("c*x = 6")}')[0]
         self.assertIn("taking c ≠ 0", steps)
 
     def test_mistakes(self):

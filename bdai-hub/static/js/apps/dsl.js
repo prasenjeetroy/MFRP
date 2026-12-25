@@ -717,7 +717,7 @@ inline 1 / 3 = \\\\         # \\\\ after a bare = is optional: "nothing more com
 x = inline_var; r = 3 * x # a maths symbol: r is the formula 3x
 c = inline_const          # a constant: algebra.solve("3x + c = 6") is ["-c/3 + 2"]
 inline @{r in terms(x)} + 1 = 0   # @{...}: a value; "in terms(x)" multiplies out
-inline "=>", @{algebra.steps("x + 2 = 4", {print: false})}  # steps, typeset
+inline "=>", @{algebra.steps("x + 2 = 4")}  # the working, typeset
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function
 plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})
 plot3d((x, y) ==> sin(x) * cos(y), -3, 3)   # 3D: drag to turn
@@ -736,7 +736,7 @@ factorial gcd lcm comb perm is_prime primes factors divisors gamma erf
 hypot degrees radians sign clamp linspace variance mode poly_roots
 algebra.solve("3x**2 + 4x - 3 = 0")   # equations as text: 3x and 2(x+1) multiply
 algebra.solve(["x + y = 3", "x - y = 1"])  # {x: 2, y: 1}
-algebra.steps("3x = 2")         # prints the working: x = 2/3
+print(algebra.steps("3x = 2"))  # the working, as text: x = 2/3
 algebra.expand("(x + 1)**2"); algebra.factor("x**2 - 5x + 6")
 html("<button onclick='this.textContent++'>0</button>")  # a live web page
 r = requests.get(url, {params: {q: "cats"}})

@@ -56,22 +56,22 @@ print(algebra.solve("2x + 3y = 6", "x"))
 print(algebra.expand("(x + 2)(x - 3)"), "|", algebra.factor("x**3 - 7x - 6"))
 ```
 
-`algebra.steps` shows the working, then gives the answers:
+`algebra.steps` gives the working as text, one step a line, without printing it. `print` shows it as text; `inline @{...}` typesets it, one step a line. The answers come from `algebra.solve`:
 
 ```bdai
-roots = algebra.steps("3x**2 + 4x - 3 = 0")
+eq = "3x**2 + 4x - 3 = 0"
+print(algebra.steps(eq))
+roots = algebra.solve(eq)
 print("The positive one:", [r for r in roots if r > 0])
 ```
 
-The answers carry the working, so `inline` can typeset it, one step a line. `{print: false}` leaves out the plain-text copy:
-
 ```bdai
-eq = "x + 2 = 4"
-steps = algebra.steps(eq, {print: false})
-inline @{eq}
-inline "Solved solution: ", @{steps[0]}
-inline @{steps}
-inline @{algebra.steps("3x**2 + 4x - 3 = 0", {print: false})}
+eq = "x**2 + 3*x**2 + 2*x"
+solved = algebra.solve(eq, "x")
+inline "Solve: ", @{eq}
+inline "First solution:", @{solved[0]}
+inline "Second solution:", @{solved[1]}
+inline @{algebra.steps(eq)}
 ```
 
 A letter made with `inline_const` is a constant: a fixed number you don't know. `algebra.solve` solves for the other letter and gives the answer in terms of it:
@@ -82,7 +82,7 @@ print(algebra.solve("3x + c = 6"))
 print(algebra.solve("x**2 + c*x - 6 = 0"))
 s = algebra.solve("c*x = 6")
 inline x = @{s[0]}
-inline @{algebra.steps("c*x = 6", {print: false})}
+inline @{algebra.steps("c*x = 6")}
 ```
 
 **Your turn:** a ball thrown up at 20 m/s is at height `20t - 4.9t**2`. Use `algebra.solve` to find when it lands, then `plot` its height.
