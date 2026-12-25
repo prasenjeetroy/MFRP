@@ -316,6 +316,13 @@ def _value(r):
     return _tidy(float(r), 10)
 
 
+def _is(x, r):
+    """A step's "x = 2/3 (about 0.666667)", with its maths between $ marks."""
+    if isinstance(r, Fraction) and r.denominator != 1:
+        return f"${x} = {_num_text(r)}$ (about ${format_number(r.numerator / r.denominator)}$)"
+    return f"${x} = {_num_text(_value(r))}$"
+
+
 def _root_text(r):
     if isinstance(r, Fraction):
         exact = _num_text(r)
@@ -431,7 +438,7 @@ def _solve(target, variable, say):
         return _solve_system([_text(t, "Each equation") for t in target], say)
     text = _text(target, "algebra.solve's equation")
     poly = _equation(text)
-    say(f"Solve {text.strip()}")
+    say(f"Solve ${text.strip()}$")
     names = poly.variables()
     if variable is not None:
         variable = _text(variable, "algebra.solve's variable")
@@ -444,7 +451,7 @@ def _solve(target, variable, say):
         variable = names[0] if names else None
     moved = f"{_poly_text(poly)} = 0"
     if moved.replace(" ", "") != text.replace(" ", ""):
-        say(f"Everything on one side: {moved}")
+        say(f"Everything on one side: ${moved}$")
     if variable is None:
         if poly.terms:
             say("That is never true, so there is no solution")
@@ -458,31 +465,32 @@ def _solve(target, variable, say):
     x = variable
     if degree == 1:
         a, b = coeffs
-        say(f"{_poly_text(Poly({((x, 1),): a}))} = {_num_text(-b)}")
+        say(f"${_poly_text(Poly({((x, 1),): a}))} = {_num_text(-b)}$")
         root = -b / a
-        say(f"{x} = {_num_text(-b)} / {_num_text(a)}" if a != 1 else f"{x} = {_num_text(-b)}")
-        say(f"{x} = {_root_text(root)}")
+        say(f"${x} = {_num_text(-b)} / {_num_text(a)}$" if a != 1 else f"${x} = {_num_text(-b)}$")
+        say(_is(x, root))
         return [_value(root)]
     if degree == 2:
         a, b, c = coeffs
-        say(f"A quadratic, a{x}**2 + b{x} + c = 0, with a = {_num_text(a)}, b = {_num_text(b)}, c = {_num_text(c)}")
+        say(f"A quadratic, $a{x}**2 + b{x} + c = 0$, with $a = {_num_text(a)}$, $b = {_num_text(b)}$, "
+            f"$c = {_num_text(c)}$")
         roots, disc = _quadratic(a, b, c)
-        say(f"Discriminant b**2 - 4ac = {_num_text(disc)}: "
+        say(f"Discriminant $b**2 - 4ac = {_num_text(disc)}$: "
             + ("positive, so two solutions" if disc > 0 else "zero, so one solution" if disc == 0
                else "negative, so two complex solutions"))
-        say(f"{x} = (-b ± sqrt(b**2 - 4ac)) / 2a = ({_num_text(-b)} ± sqrt({_num_text(disc)})) / {_num_text(2 * a)}")
+        say(f"${x} = (-b ± sqrt(b**2 - 4ac)) / 2a = ({_num_text(-b)} ± sqrt({_num_text(disc)})) / {_num_text(2 * a)}$")
         roots = _distinct(roots)
-        say(" or ".join(f"{x} = {_root_text(r)}" for r in roots))
+        say(" or ".join(_is(x, r) for r in roots))
         return [_value(r) for r in roots]
     exact, others = _solve_one(coeffs)
     say(f"A polynomial of degree {degree}")
     if exact:
-        say("Whole-number and fraction solutions (by trying ±p/q): "
-            + ", ".join(_num_text(r) for r in _distinct(exact)))
+        say("Whole-number and fraction solutions (by trying $±p/q$): "
+            + ", ".join(f"${_num_text(r)}$" for r in _distinct(exact)))
     if others:
-        say(f"The rest, worked out numerically: " + ", ".join(_num_text(_value(r)) for r in _distinct(others)))
+        say(f"The rest, worked out numerically: " + ", ".join(f"${_num_text(_value(r))}$" for r in _distinct(others)))
     roots = _distinct(exact + others)
-    say(" or ".join(f"{x} = {_root_text(r)}" for r in roots))
+    say(" or ".join(_is(x, r) for r in roots))
     return [_value(r) for r in roots]
 
 
@@ -498,8 +506,8 @@ def _make_subject(poly, x, others, say):
               "(it might be 0)")
     a = with_x.const_value()
     answer = _poly_text(-rest * Poly.const(1 / a))
-    say(f"{_poly_text(Poly({((x, 1),): a}))} = {_poly_text(-rest)}")
-    say(f"{x} = {answer}")
+    say(f"${_poly_text(Poly({((x, 1),): a}))} = {_poly_text(-rest)}$")
+    say(f"${x} = {answer}$")
     return [answer]
 
 
@@ -508,7 +516,7 @@ def _solve_system(texts, say):
         _fail("algebra.solve needs at least one equation")
     polys = [_equation(t) for t in texts]
     names = sorted({v for p in polys for v in p.variables()})
-    say("Solve together: " + "; ".join(t.strip() for t in texts))
+    say("Solve together: " + "; ".join(f"${t.strip()}$" for t in texts))
     if any(p.degree() > 1 for p in polys):
         _fail("algebra.solve solves several equations together when they are linear (no powers or "
               "variables multiplied together)")
@@ -530,7 +538,7 @@ def _solve_system(texts, say):
     answer = {}
     for i, v in enumerate(names):
         root = rows[i][n] / rows[i][i]
-        say(f"{v} = {_root_text(root)}")
+        say(_is(v, root))
         answer[v] = _value(root)
     return answer
 
@@ -545,18 +553,45 @@ def b_solve(interp, args, node):
     return _solve(args[0], args[1] if len(args) > 1 else None, lambda line: None)
 
 
-@builtin("algebra.steps", 1, 2, "algebra")
+class StepList(list):
+    """algebra.steps' answers (a list, like algebra.solve's), carrying the working:
+    inline @{steps} typesets it, one step a line.  Each step marks its maths
+    between $ signs, so words stay words."""
+
+    def __init__(self, answers, lines):
+        super().__init__(answers)
+        self.step_lines = lines
+
+
+class StepDict(dict):
+    def __init__(self, answers, lines):
+        super().__init__(answers)
+        self.step_lines = lines
+
+
+@builtin("algebra.steps", 1, 3, "algebra")
 def b_steps(interp, args, node):
-    """algebra.steps(equation, variable?) -- like algebra.solve, but prints the working first: moving everything to one side, the quadratic formula and its discriminant, exact fractions (x = 2/3)."""
+    """algebra.steps(equation, variable?, {print: false}?) -- like algebra.solve, but prints the working first: moving everything to one side, the quadratic formula and its discriminant, exact fractions (x = 2/3). The answers it gives back carry the working too: steps = algebra.steps(eq) then inline @{steps} shows it as maths. {print: false} keeps it from printing the plain-text working."""
+    args = list(args)
+    show = True
+    if args and isinstance(args[-1], dict):
+        options = args.pop()
+        unknown = [k for k in options if k != "print"]
+        if unknown:
+            _fail(f"algebra.steps has one option, print (true or false), not {unknown[0]}", "TypeError")
+        show = bool(options.get("print", True))
+    if len(args) > 2:
+        _fail("algebra.steps takes an equation, a variable and {print: false}", "TypeError")
     lines = []
 
     def say(line):
         if not lines or lines[-1] != line:           # x + 8 = 0 needs no "x = -8" twice
             lines.append(line)
     answer = _solve(args[0], args[1] if len(args) > 1 else None, say)
-    for line in lines:
-        interp.print(line)
-    return answer
+    if show:
+        for line in lines:
+            interp.print(line.replace("$", ""))
+    return StepDict(answer, lines) if isinstance(answer, dict) else StepList(answer, lines)
 
 
 @builtin("algebra.expand", 1, 1, "algebra")

@@ -83,6 +83,7 @@ class Parser:
     def __init__(self, tokens: list[Token]):
         self.tokens = tokens
         self.i = 0
+        self.inline_depth = 0          # inside an inline: @{...} is allowed
 
     # -- token helpers --------------------------------------------------------
     @property
@@ -162,6 +163,15 @@ class Parser:
 
     def statement(self):
         t = self.tok
+        if self.check("KEYWORD", "inline"):          # inline "=>", x = 2: parts on one line
+            first = self.inline_math()
+            if not self.check_op(","):
+                return self.node(A.ExprStmt, t, first)
+            parts = [first]
+            while self.check_op(","):
+                self.advance()
+                parts.append(self.inline_body(self.tok))
+            return self.node(A.ExprStmt, t, self.node(A.InlineLine, t, parts))
         if self.check_op("--"):
             return self.timing_stmt()
         if self.check_op("---"):
@@ -891,19 +901,25 @@ class Parser:
 
     def sum(self):
         left = self.product()
-        while self.check_op("+", "-", "!"):
+        while self.check_op("+", "-", "!", "±", "+/-"):
             t = self.advance()
-            left = self.node(A.Binary, t, t.value, left, self.product())
+            op = "±" if t.value == "+/-" else t.value     # a ± b: both a + b and a - b
+            left = self.node(A.Binary, t, op, left, self.product())
         return left
 
     def product(self):
         left = self.unary()
         while self.check_op("*", "/", "%", "@"):
+            if self.check_op("@") and self.peek_tok().type == "OP" and self.peek_tok().value == "{":
+                break                                    # inline a @{b}: not a matrix product
             t = self.advance()
             left = self.node(A.Binary, t, t.value, left, self.unary())
         return left
 
     def unary(self):
+        if self.check_op("±", "+/-"):
+            t = self.advance()
+            return self.node(A.Unary, t, "±", self.unary())
         if self.check_op("-"):
             t = self.advance()
             return self.node(A.Unary, t, "-", self.unary())
@@ -997,6 +1013,14 @@ class Parser:
                 return self.piecewise()
             if t.value == "inline":
                 return self.inline_math()
+        if self.check_op("@") and self.peek_tok().type == "OP" and self.peek_tok().value == "{":
+            if not self.inline_depth:
+                self.error("@{...} puts a variable's value into an inline: inline @{q}")
+            self.advance()
+            self.advance()
+            expr = self.conditional()
+            self.expect_op("}", " to close @{...}")
+            return self.node(A.Splice, t, expr)
         if self.check_op("(") and self.arrow_after_parens():
             params, checks = self.params()
             return self.arrow(params, t, checks)   # (a, b) ==> a + b
@@ -1043,8 +1067,18 @@ class Parser:
         return self.node(A.ListLit, t, items)
 
     def inline_math(self):
-        """inline <expression> [= <expression> | =] -- maths notation."""
-        t = self.advance()
+        """inline <expression> [= <expression> ... | =] -- maths notation."""
+        self.advance()
+        return self.inline_body(self.tok)
+
+    def inline_body(self, t):
+        self.inline_depth += 1
+        try:
+            return self._inline_body(t)
+        finally:
+            self.inline_depth -= 1
+
+    def _inline_body(self, t):
         if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
             self.error("inline needs something to write as maths: inline sqrt(a) + 1 / 2")
         expr = self.conditional()
@@ -1058,10 +1092,14 @@ class Parser:
             if not (self.at_end_of_statement(0) or self.check_op(")", ",", "]")):
                 self.error("\\\\ ends an inline that is worked out: nothing can follow it but the end "
                            "of the line, a comma or a closing bracket")
-            return self.node(A.Inline, t, expr, None, True)
+            return self.node(A.Inline, t, expr, [], True)
         if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
-            return self.node(A.Inline, t, expr, None, True)     # inline 1 / 3 + 1 / 6 =
-        return self.node(A.Inline, t, expr, self.conditional())
+            return self.node(A.Inline, t, expr, [], True)       # inline 1 / 3 + 1 / 6 =
+        sides = [self.conditional()]
+        while self.check_op("="):                                # inline x = (4 ± 2) / 2 = 3
+            self.advance()
+            sides.append(self.conditional())
+        return self.node(A.Inline, t, expr, sides)
 
     def piecewise(self):
         """piecewise { x < 0: -x, x < 2: x ** 2, else: 4 } -- one piece per

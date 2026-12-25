@@ -149,6 +149,7 @@
 .console-line .math math { font-family: "BDAI Math", "STIX Two Math", "Cambria Math", "Latin Modern Math", "Libertinus Math", "Noto Sans Math", "Times New Roman", math, serif; font-size: 1.45rem; color: #f4f6ff; }
 .console-line .math mtd { padding: 0.12em 0.35em; }
 .console-line .math mtable.cases mtd { text-align: left; padding: 0.15em 0.9em 0.15em 0.1em; }
+.console-line .math mtable.steps mtd { text-align: left; padding: 0.3em 0; }
 .console-meta .asking { color: #7ee7f5; }
 .console .table-wrap { max-height: 260px; }
 .builtin-list { max-height: 320px; overflow: auto; font-size: var(--fs-xs); }

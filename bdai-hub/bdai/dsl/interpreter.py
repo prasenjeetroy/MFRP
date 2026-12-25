@@ -51,6 +51,7 @@ from .errors import (RENAMED_METHODS, DSLError, DSLLimitError, DSLRuntimeError, 
                      renamed, suggest)
 from . import numbers as N
 from . import typeset as T
+from . import symbolic as S
 from .lexer import NUMBER_NAMES
 from .parser import parse
 
@@ -494,20 +495,36 @@ class Interpreter:
         value = self.eval(node.expr, env)
         if isinstance(node.expr, A.Inline):           # inline ... on its own line: show it
             self.print_math([value])
+        elif isinstance(node.expr, A.InlineLine):     # inline "=>", x = 2
+            self.print_math(value)
         return value
 
     def eval_Inline(self, node, env):
-        box = T.layout(node.expr, format_number)
-        if node.rhs is not None:
-            box = ("row", [box, ("mo", "="), T.layout(node.rhs, format_number)])
-        elif node.compute:
-            box = ("row", [box, ("mo", "="), T.value_box(self.eval(node.expr, env), format_number)])
+        token = T.EVALUATE.set(lambda expr: self.eval(expr, env))      # for @{...}
+        try:
+            box = T.layout(node.expr, format_number)
+            for side in node.rhs:
+                box = ("row", [box, ("mo", "="), T.layout(side, format_number)])
+            if node.compute:
+                box = ("row", [box, ("mo", "="), T.value_box(self.eval(node.expr, env), format_number)])
+        except DSLRuntimeError as exc:
+            if exc.line is None:
+                exc.line, exc.col = node.line, node.col
+            raise
+        finally:
+            T.EVALUATE.reset(token)
         return T.MathValue(box)
+
+    def eval_InlineLine(self, node, env):
+        return [self.eval(part, env) for part in node.parts]
+
+    def eval_Splice(self, node, env):
+        return self.eval(node.expr, env)              # (inline 2 * @{q} = works it out too)
 
     def print_math(self, values):
         """A line with maths on it: print("Area:", inline pi * r ** 2)."""
         parts = [v.part() if isinstance(v, T.MathValue) else {"text": to_str(v)} for v in values]
-        text = " ".join(p["text"] for p in parts)
+        text = " ".join(p["text"].strip() for p in parts)
         for check in self.print_checks:
             for value in check:
                 if not isinstance(value, bool) and to_str(value) == text:
@@ -959,8 +976,15 @@ class Interpreter:
 
     def eval_Unary(self, node, env):
         value = self.eval(node.operand, env)
+        if isinstance(value, S.Symbolic):
+            try:
+                return S.unary(node.op, value)
+            except DSLRuntimeError as exc:
+                self.error(node, exc.message, exc.error_type)
         if node.op == "not":
             return not truthy(value)
+        if node.op == "±":                             # ±3 is both 3 and -3
+            return [value, self.binary_op(node, "-", 0, value)]
         if N.is_special(value):
             return -value
         if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -990,6 +1014,18 @@ class Interpreter:
         return result
 
     def binary_op(self, node, op, a, b):
+        if op == "in" and isinstance(b, S.Terms):       # n in terms(x)
+            try:
+                return S.express(a, b)
+            except DSLRuntimeError as exc:
+                self.error(node, exc.message, exc.error_type)
+        if isinstance(a, S.Symbolic) or isinstance(b, S.Symbolic):   # 3 * x, x ** 2: a formula
+            try:
+                return S.binary(op, a, b)
+            except DSLRuntimeError as exc:
+                self.error(node, exc.message, exc.error_type)
+        if op == "±":                                   # 4 ± 2 is both 6 and 2
+            return [self.binary_op(node, "+", a, b), self.binary_op(node, "-", a, b)]
         num = (int, float)
         is_num = (isinstance(a, num) and not isinstance(a, bool)
                   and isinstance(b, num) and not isinstance(b, bool))
@@ -1227,7 +1263,10 @@ class Interpreter:
         keeps asking until the answer passes them."""
         if isinstance(node, A.Guard) and is_question(node.expr):
             return self.ask_until_valid(node, env, name)
-        return self.eval(node, env)
+        value = self.eval(node, env)
+        if value is S.UNNAMED or (isinstance(value, Builtin) and value.name == "inline_var"):
+            return S.Symbolic.symbol(name)            # x = inline_var: the maths symbol x
+        return value
 
     def ask_until_valid(self, node, env, name):
         """name = ? "..." *{{if Error(len(name) < 2) print("Too short")}}*
@@ -1399,6 +1438,12 @@ class Interpreter:
     def call(self, callee, args, node):
         if isinstance(callee, ErrorText):           # err("...") inside a handler
             callee = self._builtins["err"]
+        if isinstance(callee, Builtin) and callee.category == "math" \
+                and any(isinstance(a, S.Symbolic) for a in args):
+            try:
+                return S.call(callee.name, args)       # sqrt(x) with x = inline_var: a formula
+            except DSLRuntimeError as exc:
+                self.error(node, exc.message, exc.error_type)
         if isinstance(callee, Builtin):
             if len(args) < callee.min_args or (callee.max_args is not None
                                                and len(args) > callee.max_args):

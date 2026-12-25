@@ -25,7 +25,9 @@ natively (DSL Studio shows it in a maths font), and as plain Unicode text
 
 from __future__ import annotations
 
+import contextvars
 import math
+import re
 from html import escape
 
 from . import ast as A
@@ -44,8 +46,13 @@ FUNCTIONS = {"sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "
 INVERSE = {"asin": "sin", "acos": "cos", "atan": "tan", "asinh": "sinh", "acosh": "cosh", "atanh": "tanh"}
 SUPER = str.maketrans("0123456789+-−=()niaxykT", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱᵃˣʸᵏᵀ")
 SUB = str.maketrans("0123456789+-−=()aeioxnkmt", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑᵢₒₓₙₖₘₜ")
-SPACED = {"+", "−", "=", "≠", "<", ">", "≤", "≥", "≈", "∈", "∧", "∨", "→", "↦", "×", "mod"}
+SPACED = {"+", "−", "±", "⇒", "⇔", "⇐", "=", "≠", "<", ">", "≤", "≥", "≈", "∈", "∧", "∨", "→", "↦", "×", "mod"}
 APPLY = "\u2061"          # the invisible "function application" sign of MathML
+ARROWS = {"=>": "⇒", "->": "→", "<=>": "⇔", "<=": "⇐"}     # inline "=>", x = 2
+
+# While an inline is laid out, @{expression} needs the interpreter to work the
+# expression out: eval_Inline puts a function here (per thread, per run).
+EVALUATE = contextvars.ContextVar("inline_evaluate", default=None)
 
 # How tightly each kind of expression binds, to know where brackets go back in
 # (the syntax tree has no brackets: a * (b + c) is just Binary(*, a, Binary(+, ...))).
@@ -82,6 +89,10 @@ def value_box(value, number_text):
     """The box for a worked-out value (after a bare `=`)."""
     if isinstance(value, MathValue):
         return value.box
+    if getattr(value, "dsl_type", None) == "symbol" and hasattr(value, "node"):
+        return layout(value.node, number_text)       # x = inline_var; r = 3 * x: the formula 3x
+    if hasattr(value, "step_lines"):
+        return steps_box(value.step_lines)           # algebra.steps(...): the working, typeset
     if isinstance(value, bool) or value is None:
         return ("mtext", "true" if value is True else "false" if value is False else "null")
     if isinstance(value, (int, float)):
@@ -114,12 +125,19 @@ def _lay(node, num):
     if isinstance(node, A.Name):
         return _name(node.id), ATOM
     if isinstance(node, A.String):
+        if node.value.strip() in ARROWS:              # inline "=>", x = 2
+            return ("mo", ARROWS[node.value.strip()]), ATOM
         return ("mtext", node.value), ATOM
+    if isinstance(node, A.Splice):
+        return _splice(node, num)
     if isinstance(node, A.Bool):
         return ("mtext", "true" if node.value else "false"), ATOM
     if isinstance(node, A.Null):
         return ("mtext", "null"), ATOM
     if isinstance(node, A.Unary):
+        if node.op in ("-", "±"):
+            inner, p = lay(node.operand)
+            return ("row", [("mo", "−" if node.op == "-" else "±"), _wrap(inner, p, PRODUCT)]), NEGATIVE
         if node.op == "-":
             inner, p = lay(node.operand)
             return ("row", [("mo", "−"), _wrap(inner, p, PRODUCT)]), NEGATIVE
@@ -127,6 +145,8 @@ def _lay(node, num):
         return ("row", [("mo", "¬"), _wrap(inner, p, NEGATIVE)]), NEGATIVE
     if isinstance(node, A.Binary):
         return _binary(node, num)
+    if isinstance(node, A.InlineLine):
+        raise DSLRuntimeError("inline a, b: the parts go at the start of a line", error_type="SyntaxError")
     if isinstance(node, A.Chain):
         parts = [_wrap(*lay(node.operands[0]), SUM)]
         for op, operand in zip(node.ops, node.operands[1:]):
@@ -166,6 +186,128 @@ def _lay(node, num):
         return _cases(pieces, lay(node.other)[0] if node.other is not None else None), ATOM
     raise DSLRuntimeError(f"inline can't write {_what(node)} as maths: use numbers, names, "
                           "operators and maths functions", error_type="TypeError")
+
+
+def _splice(node, num):
+    """@{expression}: the expression's VALUE, written as maths."""
+    evaluate = EVALUATE.get()
+    if evaluate is None:
+        raise DSLRuntimeError("@{...} only works inside inline", error_type="SyntaxError")
+    value = evaluate(node.expr)
+    if isinstance(value, str):
+        return math_box(value), ATOM                 # eq = "x + 2 = 4"; inline @{eq}
+    if getattr(value, "dsl_type", None) == "symbol" and hasattr(value, "node"):
+        return _lay(value.node, num)
+    box = value_box(value, num)
+    return box, (NEGATIVE if box_is_negative(box) else ATOM)
+
+
+# ------------------------------------------------- maths written as text
+_MATH_TOKEN = re.compile(r"\s*(?:(\d+\.?\d*(?:e[+-]?\d+)?[ij]?(?![A-Za-z_])|\.\d+[ij]?(?![A-Za-z_])|\d+\.?\d*)"
+                         r"|([A-Za-z_]\w*)|(\*\*|\+/-|<=|>=|!=|==|[-+*/^()=×·±,<>≤≥≠%]))")
+_OPS = {"^": "**", "×": "*", "·": "*", "+/-": "±", "≤": "<=", "≥": ">=", "≠": "!="}
+_WORDS = set(GREEK) | {"pi", "inf", "sqrt", "root", "abs", "exp", "log", "ln", "sin", "cos", "tan"}
+
+
+def math_source(text):
+    """Maths as written on paper, "3x**2 + 4x = 0" or "(-4 ± sqrt(52)) / 2a", as
+    BDAI Script: 3x is (3 * x), so / 2a divides by 2a; ^ is a power; ac is a * c."""
+    toks, pos = [], 0
+    text = text.strip()
+    while pos < len(text):
+        m = _MATH_TOKEN.match(text, pos)
+        if not m or m.end() == pos:
+            raise ValueError(text[pos:])
+        number, name, op = m.groups()
+        if name and 2 <= len(name) <= 3 and name.isalpha() and name not in _WORDS \
+                and not text[m.end():].lstrip().startswith("("):
+            toks += [("name", ch) for ch in name]        # ax is a·x, 4ac is 4·a·c
+        else:
+            toks.append(("num", number) if number else ("name", name) if name else ("op", _OPS.get(op, op)))
+        pos = m.end()
+    out, i = _run(toks, 0)
+    if i != len(toks):
+        raise ValueError(text)
+    return out
+
+
+def _run(toks, i, stop=None):
+    """Read terms until `stop`: (BDAI source, next index)."""
+    out = []
+    while i < len(toks) and toks[i] != ("op", stop):
+        factors = []
+        while i < len(toks) and (toks[i][0] in ("num", "name") or toks[i] == ("op", "(")):
+            factor, i = _factor(toks, i)
+            factors.append(factor)
+        if factors:
+            out.append(factors[0] if len(factors) == 1 else "(" + " * ".join(factors) + ")")
+        if i < len(toks) and toks[i] != ("op", stop):
+            if toks[i][0] != "op":
+                raise ValueError(toks[i][1])
+            out.append({"=": " = ", ",": ", "}.get(toks[i][1], f" {toks[i][1]} "))
+            i += 1
+    return "".join(out), i
+
+
+def _factor(toks, i):
+    kind, value = toks[i]
+    if (kind, value) == ("op", "("):
+        inner, i = _run(toks, i + 1, ")")
+        text = f"({inner})"
+    elif kind == "name" and i + 1 < len(toks) and toks[i + 1] == ("op", "(") and len(value) > 1:
+        inner, i = _run(toks, i + 2, ")")             # sqrt(52): a call
+        text = f"{value}({inner})"
+    else:
+        text = value
+    i += 1
+    if i < len(toks) and toks[i] == ("op", "**"):     # 2x**2 is 2·x², not (2x)²
+        i += 1
+        sign = ""
+        if i < len(toks) and toks[i] in (("op", "-"), ("op", "+")):
+            sign, i = toks[i][1], i + 1
+        power, i = _factor(toks, i)
+        text = f"{text} ** {sign}{power}"
+    return text, i
+
+
+def _parse_inline(text):
+    from .parser import parse
+    program = parse("inline " + math_source(text))
+    return program.body[0].expr
+
+
+def math_node(text):
+    """The syntax tree of maths written as text, "4x**2 + 9x" (no =)."""
+    return _parse_inline(text).expr
+
+
+def math_box(text, num=None):
+    """Maths written as text, laid out; text that isn't maths stays text."""
+    if num is None:
+        from .interpreter import format_number as num
+    try:
+        node = _parse_inline(text)
+        box = layout(node.expr, num)
+        for side in node.rhs:
+            box = ("row", [box, ("mo", "="), layout(side, num)])
+        return box
+    except Exception:                                   # not maths after all: show it as it is
+        return ("mtext", text)
+
+
+def steps_box(lines):
+    """The working of algebra.steps, one step a line: words as text, maths (between $ marks) typeset."""
+    rows = []
+    for line in lines:
+        parts = []
+        for k, piece in enumerate(line.split("$")):
+            if not piece.strip():
+                continue
+            if parts and not (k % 2 == 0 and piece.lstrip()[:1] in ",.:;"):   # no space before ", with"
+                parts.append(("space",))
+            parts.append(math_box(piece) if k % 2 else ("mtext", piece.strip()))
+        rows.append([("row", parts)])
+    return ("table", rows, "steps")
 
 
 def _what(node):
@@ -221,11 +363,11 @@ def _starts_with_number(box):
 def _binary(node, num):
     op = node.op
     (left, lp), (right, rp) = _lay(node.left, num), _lay(node.right, num)
-    if op in ("+", "-"):
-        sign = "+" if op == "+" else "−"
+    if op in ("+", "-", "±"):
+        sign = {"+": "+", "-": "−", "±": "±"}[op]
         if box_is_negative(right):
             right, rp = ("fence", "(", right, ")"), ATOM
-        return ("row", [_wrap(left, lp, SUM), ("mo", sign), _wrap(right, rp, SUM + (op == "-"))]), SUM
+        return ("row", [_wrap(left, lp, SUM), ("mo", sign), _wrap(right, rp, SUM + (op != "+"))]), SUM
     if op == "/":
         return ("frac", left, right), POWER          # a fraction is a block: (a/b)² needs brackets
     if op == "**":
@@ -383,9 +525,12 @@ def _mathml(box) -> str:
         return (f'<mrow><mo fence="true" stretchy="true">{escape(box[1])}</mo>'
                 f"{_mathml(box[2])}{close}</mrow>")
     if kind == "table":
-        rows = "".join("<mtr>" + "".join(f"<mtd>{_mathml(c)}</mtd>" for c in row) + "</mtr>" for row in box[1])
-        cases = ' class="cases"' if len(box) > 2 else ""      # a piecewise: values line up on the left
-        return f"<mtable{cases}>{rows}</mtable>"
+        # a piecewise or the steps of algebra.steps: lined up on the left, full-size
+        # fractions (a matrix keeps the compact style of its cells)
+        kind = box[2] if len(box) > 2 else ""
+        td = '<mtd displaystyle="true">' if kind else "<mtd>"
+        rows = "".join("<mtr>" + "".join(f"{td}{_mathml(c)}</mtd>" for c in row) + "</mtr>" for row in box[1])
+        return f'<mtable class="{kind}">{rows}</mtable>' if kind else f"<mtable>{rows}</mtable>"
     raise ValueError(kind)
 
 
@@ -422,7 +567,8 @@ def _text(box) -> str:
         return out.strip()
     if kind == "frac":
         top, bottom = box[1], box[2]
-        a = _text(top) if _simple(top) else f"({_text(top)})"
+        juxtaposed = top[0] == "row" and all(b[0] in ("mn", "mi", "sup") for b in top[1])   # 2θ/3
+        a = _text(top) if _simple(top) or juxtaposed else f"({_text(top)})"
         b = _text(bottom) if _simple(bottom) else f"({_text(bottom)})"
         return f"{a}/{b}"
     if kind == "binom":

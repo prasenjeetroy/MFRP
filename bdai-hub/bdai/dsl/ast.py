@@ -179,8 +179,20 @@ class Inline(Node):
     works the expression out and shows its value after the =.  \\\\ may follow
     that bare = (inline sqrt(2) = \\\\) to show nothing more comes; it is optional."""
     expr: Node
-    rhs: Node | None = None
+    rhs: list = field(default_factory=list)     # inline a = b = c: [b, c]
     compute: bool = False
+
+
+@dataclass
+class InlineLine(Node):
+    """inline "=>", x ** 2 = 4 -- several parts on one line (a statement only)."""
+    parts: list             # Inline nodes
+
+
+@dataclass
+class Splice(Node):
+    """@{expression} inside an inline: the expression's value, written as maths."""
+    expr: Node
 
 
 @dataclass

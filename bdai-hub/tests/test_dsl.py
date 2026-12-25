@@ -1951,3 +1951,73 @@ class InlineBackslashTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["error"]["kind"], "SyntaxError")
         self.assertIn("bare =", run(r"x = 2 + \\")["error"]["message"])
+
+
+class InlineVarTests(unittest.TestCase):
+    """x = inline_var, @{...}, n in terms(x), TermError, inline a, b, ± and typeset steps."""
+
+    def out(self, src):
+        result = run(src)
+        self.assertTrue(result["ok"], result["error"] and result["error"]["pretty"])
+        return [o["text"] for o in result["output"]]
+
+    def test_symbols_build_formulas(self):
+        src = "x = inline_var\nr = 3 * x\ny = x ** 2\nn = 3 * r + 4 * y\n"
+        self.assertEqual(self.out(src + "print(r, type(r), n)"), ["3x symbol 3(3x) + 4x²"])
+        self.assertEqual(self.out(src + "print(n in terms(x))"), ["4x² + 9x"])
+        self.assertEqual(self.out(src + "inline @{r in terms(x)} + 1 = 0"), ["3x + 1 = 0"])
+        self.assertEqual(self.out(src + "print(sqrt(x) + 1, (x + 1) ** 2 in terms(x), x - x in terms(x))"),
+                         ["√x + 1 x² + 2x + 1 0"])
+        self.assertEqual(self.out("t = inline_var(\"theta\")\nprint(2 * t / 3 in terms(t))"), ["2θ/3"])
+
+    def test_term_error(self):
+        src = "x = inline_var\nz = inline_var\nn = x + z\n"
+        self.assertEqual(self.out(src + 'm = n in terms(x) *{{if TermError print("not in x")}}*'), ["not in x"])
+        result = run(src + "m = n in terms(x)")
+        self.assertEqual(result["error"]["kind"], "TermError")
+        self.assertIn("it also has z", result["error"]["message"])
+        self.assertEqual(self.out(src + "print(n in terms(x, z))"), ["x + z"])
+
+    def test_symbols_have_no_value(self):
+        result = run("x = inline_var\nprint(x < 2)")
+        self.assertEqual(result["error"]["kind"], "TypeError")
+        self.assertIn("no value", result["error"]["message"])
+
+    def test_splice(self):
+        self.assertEqual(self.out("q = 3; inline q\ninline @{q}\ninline q = \\\\"), ["q", "3", "q = 3"])
+        self.assertEqual(self.out('eq = "x + 2 = 4"\ninline @{eq}'), ["x + 2 = 4"])
+        self.assertEqual(self.out('inline @{"3x**2 + 4x = 0"}'), ["3x² + 4x = 0"])
+        self.assertEqual(self.out('inline @{"not maths!"}'), ["not maths!"])
+        result = run("q = 3\nprint(@{q})")
+        self.assertEqual(result["error"]["kind"], "SyntaxError")
+
+    def test_parts_and_arrows(self):
+        self.assertEqual(self.out('inline "=>", x**2 + 200*x + 12*pi + 32i = 0'), ["⇒ x² + 200x + 12π + 32i = 0"])
+        self.assertEqual(self.out('s = [2]\ninline "Solved solution: ", @{s[0]}'), ["Solved solution: 2"])
+
+    def test_plus_minus(self):
+        self.assertEqual(self.out("print(4 ± 2, ±3, 4 +/- 2)"), ["[6, 2] [3, -3] [6, 2]"])
+        self.assertEqual(self.out("inline x = (-b ± sqrt(b ** 2 - 4 * a * c)) / (2 * a)"),
+                         ["x = (−b ± √(b² − 4ac))/(2a)"])
+
+    def test_steps(self):
+        out = self.out('eq = "x + 2 = 4"\nsteps = algebra.steps(eq)\nprint(steps)\ninline @{steps}')
+        self.assertEqual(out[:4], ["Solve x + 2 = 4", "Everything on one side: x - 2 = 0", "x = 2", "[2]"])
+        self.assertEqual(out[4], "Solve x + 2 = 4; Everything on one side: x − 2 = 0; x = 2")
+        quiet = run('st = algebra.steps("3x**2 + 4x - 3 = 0", {print: false})\ninline @{st}')
+        self.assertEqual(len(quiet["output"]), 1)
+        mathml = quiet["output"][0]["parts"][0]["mathml"]
+        self.assertIn('<mtable class="steps">', mathml)
+        self.assertIn("<mo>±</mo>", mathml)
+        self.assertIn("A quadratic,", quiet["output"][0]["text"])
+        self.assertEqual(self.out('print(algebra.steps("2x = 1"))')[-2:], ["x = 1/2 (about 0.5)", "[0.5]"])
+
+    def test_maths_text_reading(self):
+        from bdai.dsl.typeset import _text, math_box
+        self.assertEqual(_text(math_box("(-4 ± sqrt(52)) / 2a")), "(−4 ± √52)/(2a)")
+        self.assertEqual(_text(math_box("2x**2*y + 4ac = 1")), "2x²y + 4ac = 1")
+        self.assertEqual(_text(math_box("x^2 +/- 1")), "x² ± 1")
+
+    def test_lint(self):
+        self.assertEqual(lint_check("q = 3\ninline x + @{q}"), [])
+        self.assertEqual(len(lint_check("inline x + @{nope}")), 1)

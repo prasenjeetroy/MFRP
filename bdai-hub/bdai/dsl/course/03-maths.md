@@ -1,7 +1,7 @@
 ---
 title: Numbers and maths
 summary: Operators, maths functions, roots, whole-number tools, and inline maths notation.
-minutes: 14
+minutes: 18
 ---
 # Numbers and maths
 
@@ -78,6 +78,39 @@ A name with `_` gets a subscript (`x_1` is x₁), Greek names become letters (`a
 inline integral((x) ==> exp(-x ** 2), -inf, inf) =
 inline sigma((k) ==> 1 / k ** 2, 1, inf)
 inline limit((x) ==> sin(x) / x, 0)
+```
+
+## Symbols and values in inline
+
+Inside `inline`, a name is just a letter: `q = 3; inline q` shows q. To show a variable's *value*, wrap it in `@{...}`. `x = inline_var` makes `x` a maths symbol, so sums with it build a formula, and `in terms(x)` multiplies it out:
+
+```bdai
+q = 3
+inline q
+inline @{q}
+x = inline_var
+r = 3 * x
+y = x ** 2
+n = 3 * r + 4 * y
+inline @{n} = 0
+inline @{n in terms(x)} = 0
+```
+
+If something other than `x` is left, `in terms(x)` is a `TermError`, which a check can catch:
+
+```bdai
+x = inline_var
+z = inline_var
+w = x + z
+v = w in terms(x) *{{if TermError print("w can't be written in terms of x alone")}}*
+```
+
+Several parts can share a line: a string is words, and `"=>"` is an arrow. `±` (or `+/-`) is plus-or-minus:
+
+```bdai
+inline "=>", x ** 2 + 200 * x + 12 * pi + 32i = 0
+inline x = (-b ± sqrt(b ** 2 - 4 * a * c)) / (2 * a)
+print(4 ± 2)
 ```
 
 **Your turn:** find the largest prime below 1000 using `primes` and `max`, then write the formula for the area of a triangle, `inline 1 / 2 * b * h`, and work it out for b = 6 and h = 4.

@@ -23,6 +23,7 @@ from .datatypes import DSLSet, Matrix, items_of, method_docs
 from .errors import ERROR_TYPES, DSLLimitError, DSLRuntimeError, RaisedError
 from .interpreter import (Builtin, Function, NumberText, convert_input, format_number, to_str,
                           truthy, type_name)
+from . import ast as A
 from . import numbers as N
 from .lexer import NUMBER_NAMES
 
@@ -119,6 +120,33 @@ def b_print(interp, args, node):
         interp.print_math(args)
         return
     interp.print(" ".join(to_str(a) for a in args))
+
+
+@builtin("inline_var", 0, 1, "core")
+def b_inline_var(interp, args, node):
+    """inline_var -- a maths symbol with no value: x = inline_var makes x the symbol x, so r = 3 * x is the formula 3x, sqrt(x) is √x, and inline @{r} shows it. n in terms(x) multiplies a formula out. inline_var("theta") names one without assigning it."""
+    from . import symbolic as S
+    if not args:
+        return S.UNNAMED
+    if not isinstance(args[0], str) or not args[0].isidentifier():
+        raise DSLRuntimeError("inline_var's name is a name in quotes: inline_var(\"theta\")", error_type="TypeError")
+    return S.Symbolic.symbol(args[0])
+
+
+@builtin("terms", 1, None, "core")
+def b_terms(interp, args, node):
+    """terms(x, ...) -- with in: n in terms(x) writes the formula n using only the symbol x (made with x = inline_var), multiplied out with like terms collected: 3 * (3 * x) + 4 * x ** 2 in terms(x) is 4x² + 9x. If n has another symbol in it, that is a TermError: n in terms(x) *{{if TermError print("not in x")}}*."""
+    from . import symbolic as S
+    names = []
+    for a in args:
+        if isinstance(a, S.Symbolic) and isinstance(a.node, A.Name):
+            names.append(a.node.id)
+        elif isinstance(a, str) and a.isidentifier():
+            names.append(a)
+        else:
+            raise DSLRuntimeError("terms() takes maths symbols, made with x = inline_var: terms(x)",
+                                  error_type="TypeError")
+    return S.Terms(names)
 
 
 @builtin("warn", category="io")

@@ -63,4 +63,15 @@ roots = algebra.steps("3x**2 + 4x - 3 = 0")
 print("The positive one:", [r for r in roots if r > 0])
 ```
 
+The answers carry the working, so `inline` can typeset it, one step a line. `{print: false}` leaves out the plain-text copy:
+
+```bdai
+eq = "x + 2 = 4"
+steps = algebra.steps(eq, {print: false})
+inline @{eq}
+inline "Solved solution: ", @{steps[0]}
+inline @{steps}
+inline @{algebra.steps("3x**2 + 4x - 3 = 0", {print: false})}
+```
+
 **Your turn:** a ball thrown up at 20 m/s is at height `20t - 4.9t**2`. Use `algebra.solve` to find when it lands, then `plot` its height.
