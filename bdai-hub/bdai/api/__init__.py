@@ -31,6 +31,9 @@ class Context:
     sessions: SessionStore
     login_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(5, 300))
     register_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(10, 3600))
+    # Wrong passwords when confirming an admin action (make admin, demote, delete).
+    confirm_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(5, 300))
+    owner_username: str | None = None  # BDAI_ADMIN_USER: the founder, if set
     lessons_dir: str = os.path.join(ROOT, "lessons")
     static_dir: str = os.path.join(ROOT, "static")
     secure_cookies: bool = False
@@ -57,6 +60,7 @@ def create_app(db_path: str = "data/bdai.sqlite3", log=print, secure_cookies: bo
     ctx.sessions.purge_expired()
     if owner:
         auth_api.ensure_owner(db, *owner)
+        ctx.owner_username = owner[0]
 
     app = App("bdai-hub")
     # Middleware order = onion layers, outermost first.

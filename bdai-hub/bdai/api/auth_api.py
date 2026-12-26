@@ -53,6 +53,42 @@ def ensure_owner(db, username: str, password: str) -> None:
         db.log(row["id"], "security", "Owner password reset from server settings")
 
 
+def founder_id(ctx) -> int | None:
+    """The FOUNDER: the owner account from BDAI_ADMIN_USER, or else the first account made."""
+    if ctx.owner_username:
+        row = ctx.db.one("SELECT id FROM users WHERE username = ?", (ctx.owner_username,))
+        if row:
+            return row["id"]
+    row = ctx.db.one("SELECT id FROM users ORDER BY created_at, id LIMIT 1")
+    return row["id"] if row else None
+
+
+def confirm_identity(ctx, req, data) -> None:
+    """Before a big change (make admin, demote, delete an account) the person types
+    their password again.  Forgot it?  The access key their account logs in with
+    (the admin key for admins, if set, else the access key) works instead."""
+    db = ctx.db
+    key = f"confirm:{req.user['id']}"
+    if wait := ctx.confirm_limiter.blocked(key):
+        raise HTTPError(429, f"Too many wrong tries. Try again in {wait:.0f} seconds.")
+    if data.get("access_key") not in (None, ""):
+        needed = required_key(ctx, req.user["role"])
+        if needed is None:
+            raise HTTPError(400, "This server has no access key, so confirm with your password",
+                            {"field": "access_key"})
+        if not keys_match(data.get("access_key"), needed):
+            ctx.confirm_limiter.hit(key)
+            db.log(req.user["id"], "security", "Wrong access key when confirming an action")
+            raise HTTPError(403, "Wrong access key", {"field": "access_key"})
+    else:
+        row = db.one("SELECT password_hash FROM users WHERE id = ?", (req.user["id"],))
+        if not verify_password(str(data.get("password", "")), row["password_hash"]):
+            ctx.confirm_limiter.hit(key)
+            db.log(req.user["id"], "security", "Wrong password when confirming an action")
+            raise HTTPError(403, "Wrong password", {"field": "password"})
+    ctx.confirm_limiter.reset(key)
+
+
 def required_key(ctx, role: str | None) -> str | None:
     """Which access key (if any) an account with this role must present."""
     if role == "admin" and ctx.admin_key:
@@ -77,6 +113,8 @@ def register(app, ctx):
             "admin_key_required": bool(ctx.admin_key),
             "first_account_admin": ctx.allow_registration and db.scalar("SELECT COUNT(*) FROM users") == 0,
             "demo": ctx.demo_enabled,
+            # Confirming a big change: the access key works when a password is forgotten.
+            "confirm_with_key": {"user": bool(ctx.access_key), "admin": bool(ctx.admin_key or ctx.access_key)},
         }
 
     @app.post("/api/auth/register", summary="Create an account (the first account becomes admin)")
@@ -133,6 +171,20 @@ def register(app, ctx):
         db.log(user["id"], "auth", f"Logged in from {req.client_ip}")
         return start_session(req, user)
 
+    @app.post("/api/auth/delete-account", auth=True,
+              summary="Delete your own account and everything in it; needs your password (or the access key)")
+    def delete_account(req):
+        data = req.json_object()
+        if req.user["id"] == founder_id(ctx):
+            raise HTTPError(403, "The founder's account can't be deleted")
+        confirm_identity(ctx, req, data)
+        username = req.user["username"]
+        db.execute("DELETE FROM users WHERE id = ?", (req.user["id"],))   # sessions, notes, models... too
+        db.log(None, "admin", f"@{username} deleted their own account")
+        resp = json_response({"ok": True})
+        resp.delete_cookie(SESSION_COOKIE)
+        return resp
+
     @app.post("/api/auth/logout", summary="End the current session")
     def logout(req):
         token = req.cookies.get(SESSION_COOKIE)
@@ -144,7 +196,9 @@ def register(app, ctx):
 
     @app.get("/api/auth/me", summary="Who am I? Returns the logged-in user or null")
     def me(req):
-        return {"user": public_user(req.user) if req.user else None}
+        if not req.user:
+            return {"user": None}
+        return {"user": {**public_user(req.user), "founder": req.user["id"] == founder_id(ctx)}}
 
     @app.put("/api/auth/profile", auth=True, summary="Update your display name")
     def update_profile(req):

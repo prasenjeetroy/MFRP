@@ -148,6 +148,78 @@ class AuthTests(ServerTestCase):
         self.assertEqual(self.admin.get("/api/admin/users")[0], 200)
 
 
+class FounderTests(ServerTestCase):
+    """ada (the first account) is the founder.  Any admin can make admins; only
+    the founder can demote admins or delete accounts; each change needs a password."""
+
+    def uid(self, name):
+        users = self.admin.get("/api/admin/users")[2]["users"]
+        return next(u["id"] for u in users if u["username"] == name)
+
+    def test_founder_flag_and_users_cannot_list(self):
+        plain = self.new_user("f_plain")
+        self.assertEqual(plain.get("/api/admin/users")[0], 403)
+        status, _, body = self.admin.get("/api/admin/users")
+        self.assertTrue(body["you_are_founder"])
+        self.assertEqual([u["username"] for u in body["users"] if u["founder"]], ["ada"])
+
+    def test_promote_needs_the_right_password(self):
+        self.new_user("f_bob")
+        bob = self.uid("f_bob")
+        status, _, body = self.admin.put(f"/api/admin/users/{bob}/role", {"role": "admin", "password": "wrong-pass1"})
+        self.assertEqual((status, body["error"]), (403, "Wrong password"))
+        self.assertEqual(self.admin.put(f"/api/admin/users/{bob}/role", {"role": "admin"})[0], 403)
+        self.assertEqual(self.admin.put(f"/api/admin/users/{bob}/role",
+                                        {"role": "admin", "password": "lovelace1815"})[0], 200)
+
+    def test_only_the_founder_demotes_and_deletes(self):
+        cid = self.new_user("f_cid")
+        self.new_user("f_dee")
+        cid_id, dee_id, ada_id = self.uid("f_cid"), self.uid("f_dee"), self.uid("ada")
+        self.admin.put(f"/api/admin/users/{cid_id}/role", {"role": "admin", "password": "lovelace1815"})
+        # cid is an admin now: can make admins...
+        self.assertEqual(cid.put(f"/api/admin/users/{dee_id}/role", {"role": "admin", "password": "secret1234"})[0], 200)
+        self.assertFalse(cid.get("/api/admin/users")[2]["you_are_founder"])
+        # ...but can't demote anyone (not even themselves), touch the founder, or delete
+        for target in (dee_id, cid_id, ada_id):
+            status, _, body = cid.put(f"/api/admin/users/{target}/role", {"role": "user", "password": "secret1234"})
+            self.assertEqual(status, 403, body)
+        self.assertEqual(cid.post(f"/api/admin/users/{dee_id}/delete", {"password": "secret1234"})[0], 403)
+        # the founder can't demote or delete themselves
+        status, _, body = self.admin.put(f"/api/admin/users/{ada_id}/role", {"role": "user", "password": "lovelace1815"})
+        self.assertEqual((status, body["error"]), (403, "The founder stays an admin"))
+        self.assertEqual(self.admin.post(f"/api/admin/users/{ada_id}/delete", {"password": "lovelace1815"})[0], 403)
+        # the founder demotes, promotes again and deletes (with the password)
+        self.assertEqual(self.admin.put(f"/api/admin/users/{dee_id}/role", {"role": "user", "password": "lovelace1815"})[0], 200)
+        self.assertEqual(self.admin.put(f"/api/admin/users/{dee_id}/role", {"role": "admin", "password": "lovelace1815"})[0], 200)
+        self.assertEqual(self.admin.post(f"/api/admin/users/{dee_id}/delete", {"password": "wrong-pass1"})[0], 403)
+        self.assertEqual(self.admin.post(f"/api/admin/users/{dee_id}/delete", {"password": "lovelace1815"})[0], 200)
+        self.assertNotIn("f_dee", [u["username"] for u in self.admin.get("/api/admin/users")[2]["users"]])
+        self.assertEqual(Client(self.base).post("/api/auth/login", {"username": "f_dee", "password": "secret1234"})[0], 401)
+
+    def test_wrong_passwords_are_limited(self):
+        eve = self.new_user("f_eve")
+        self.new_user("f_fay")
+        eve_id, fay_id = self.uid("f_eve"), self.uid("f_fay")
+        self.admin.put(f"/api/admin/users/{eve_id}/role", {"role": "admin", "password": "lovelace1815"})
+        codes = [eve.put(f"/api/admin/users/{fay_id}/role", {"role": "admin", "password": f"guess{i}abc"})[0]
+                 for i in range(6)]
+        self.assertEqual(codes, [403] * 5 + [429])
+
+
+class DeleteOwnAccountTests(ServerTestCase):
+    def test_anyone_but_the_founder_can_delete_their_own_account(self):
+        gus = self.new_user("d_gus")
+        self.assertEqual(gus.post("/api/auth/delete-account", {"password": "wrong-pass1"})[0], 403)
+        self.assertEqual(gus.post("/api/auth/delete-account", {"access_key": "no-key-on-this-server"})[0], 400)
+        self.assertEqual(gus.post("/api/auth/delete-account", {"password": "secret1234"})[0], 200)
+        self.assertEqual(gus.get("/api/notes")[0], 401)            # logged out
+        self.assertEqual(Client(self.base).post("/api/auth/login", {"username": "d_gus", "password": "secret1234"})[0], 401)
+        status, _, body = self.admin.post("/api/auth/delete-account", {"password": "lovelace1815"})
+        self.assertEqual((status, body["error"]), (403, "The founder's account can't be deleted"))
+        self.assertTrue(self.admin.get("/api/auth/me")[2]["user"]["founder"])
+
+
 class SecurityTests(ServerTestCase):
     def test_security_headers(self):
         _, headers, _ = self.admin.get("/api/dashboard")
@@ -449,6 +521,31 @@ class LockedServerTests(unittest.TestCase):
         status, _, body = login(self.ADMIN_KEY)
         self.assertEqual(status, 200)
         self.assertEqual(body["user"]["role"], "admin")
+
+    def test_the_owner_is_the_founder(self):
+        base, _ = self.start(owner=("boss", "owner-pass-123"))
+        boss = Client(base)
+        boss.post("/api/auth/login", {"username": "boss", "password": "owner-pass-123"})
+        Client(base).post("/api/auth/register", {"username": "early", "password": "early-pass-1"})
+        body = boss.get("/api/admin/users")[2]
+        self.assertTrue(body["you_are_founder"])
+        self.assertEqual([u["username"] for u in body["users"] if u["founder"]], ["boss"])
+
+    def test_the_access_key_stands_in_for_a_forgotten_password(self):
+        base, _ = self.start(owner=("boss", "owner-pass-123"), access_key=self.USER_KEY, admin_key=self.ADMIN_KEY)
+        boss = Client(base)
+        boss.post("/api/auth/login", {"username": "boss", "password": "owner-pass-123", "access_key": self.ADMIN_KEY})
+        pal = Client(base)
+        pal.post("/api/auth/register", {"username": "pal", "password": "pal-pass-123", "access_key": self.USER_KEY})
+        pal_id = next(u["id"] for u in boss.get("/api/admin/users")[2]["users"] if u["username"] == "pal")
+        # an admin confirms with the admin key (the user key is not enough)
+        self.assertEqual(boss.put(f"/api/admin/users/{pal_id}/role", {"role": "admin", "access_key": self.USER_KEY})[0], 403)
+        self.assertEqual(boss.put(f"/api/admin/users/{pal_id}/role", {"role": "admin", "access_key": self.ADMIN_KEY})[0], 200)
+        self.assertEqual(boss.put(f"/api/admin/users/{pal_id}/role", {"role": "user", "access_key": self.ADMIN_KEY})[0], 200)
+        # a user deletes their own account with the access key
+        self.assertEqual(pal.post("/api/auth/delete-account", {"access_key": self.USER_KEY})[0], 200)
+        config = Client(base).get("/api/auth/config")[2]
+        self.assertEqual(config["confirm_with_key"], {"user": True, "admin": True})
 
     def test_users_need_the_access_key(self):
         base, _ = self.start(owner=("boss", "owner-pass-123"), access_key=self.USER_KEY)

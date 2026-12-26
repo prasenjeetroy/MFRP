@@ -13,6 +13,7 @@ import time
 
 from .. import __version__
 from ..web import HTTPError, Response
+from .auth_api import confirm_identity, founder_id as _founder_id
 
 LESSON_SLUG = re.compile(r"^[a-z0-9-]+$")
 
@@ -135,23 +136,59 @@ def register(app, ctx):
         return {"ok": True}
 
     # ----------------------------------------------------------------- admin
+    # The FOUNDER is the owner account from BDAI_ADMIN_USER, or else the first
+    # account ever made.  Any admin can make a user an admin; only the founder
+    # can demote an admin or delete an account, and nobody can demote or delete
+    # the founder.  Each of these changes asks for the admin's own password
+    # (or, if it is forgotten, the access key): see auth_api.confirm_identity.
+    def target_user(user_id):
+        row = db.one("SELECT id, username, role FROM users WHERE id = ?", (user_id,))
+        if row is None:
+            raise HTTPError(404, "User not found")
+        return row
+
     @app.get("/api/admin/users", auth=True, admin=True, summary="All users (admin only)")
     def admin_users(req):
-        return {"users": db.query(
+        fid = _founder_id(ctx)
+        users = db.query(
             "SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login, "
             "(SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS sessions, "
             "(SELECT COUNT(*) FROM models m WHERE m.user_id = u.id) AS models "
-            "FROM users u ORDER BY u.created_at")}
+            "FROM users u ORDER BY u.created_at")
+        for u in users:
+            u["founder"] = u["id"] == fid
+        return {"users": users, "you_are_founder": req.user["id"] == fid}
 
     @app.put("/api/admin/users/<int:user_id>/role", auth=True, admin=True,
-             summary="Promote/demote a user (admin only)")
+             summary="Make a user an admin (any admin) or demote an admin (founder only); needs your password")
     def set_role(req, user_id):
-        role = req.json_object().get("role")
+        data = req.json_object()
+        role = data.get("role")
         if role not in ("user", "admin"):
             raise HTTPError(400, "role must be 'user' or 'admin'")
-        if user_id == req.user["id"] and role != "admin":
-            raise HTTPError(400, "You can't demote yourself (someone must stay admin)")
-        if not db.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id)):
-            raise HTTPError(404, "User not found")
-        db.log(req.user["id"], "admin", f"Set user #{user_id} role to {role}")
+        target = target_user(user_id)
+        fid = _founder_id(ctx)
+        if role == "user" and target["role"] == "admin":
+            if target["id"] == fid:
+                raise HTTPError(403, "The founder stays an admin")
+            if req.user["id"] != fid:
+                raise HTTPError(403, "Only the founder can demote an admin")
+        confirm_identity(ctx, req, data)
+        db.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+        db.log(req.user["id"], "admin", f"Set @{target['username']} to {role}")
+        return {"ok": True}
+
+    @app.post("/api/admin/users/<int:user_id>/delete", auth=True, admin=True,
+              summary="Delete an account and everything in it (founder only); needs your password")
+    def delete_user(req, user_id):
+        data = req.json_object()
+        target = target_user(user_id)
+        fid = _founder_id(ctx)
+        if req.user["id"] != fid:
+            raise HTTPError(403, "Only the founder can delete accounts")
+        if target["id"] == fid:
+            raise HTTPError(403, "The founder's account can't be deleted")
+        confirm_identity(ctx, req, data)
+        db.execute("DELETE FROM users WHERE id = ?", (user_id,))    # notes, models, scripts... go with it
+        db.log(req.user["id"], "admin", f"Deleted the account @{target['username']}")
         return {"ok": True}
