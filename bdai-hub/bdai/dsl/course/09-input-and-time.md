@@ -1,7 +1,7 @@
 ---
 title: Input, timing and animation
 summary: Asking questions with ?, waiting, clearing the screen and animating with -- blink.
-minutes: 12
+minutes: 15
 ---
 # Input, timing and animation
 
@@ -55,4 +55,56 @@ A list part shows its items one at a time. `"text".char()` gives the list of cha
 
 Waits are recorded when the script runs and played back in DSL Studio; the **Stop** button ends a playback early.
 
-**Your turn:** animate a countdown from 5 to 1 with `-- blink`, clearing the screen between numbers.
+## Countdowns
+
+A loop with `clr_scrn` and `-- delay` shows one number at a time:
+
+```bdai
+print("Starting in 10 ...")
+-- delay time(1000)
+for n in range(9, 0, -1) {
+  clr_scrn
+  print(n)
+  -- delay time(1000)
+}
+clr_scrn
+print("Go!")
+```
+
+The same as a function you can call with any number, using a block body after `==>`:
+
+```bdai
+countdown = (secs, label) ==> {
+  print(t"{label} in {secs} ...")
+  -- delay time(1000)
+  for n in range(secs - 1, 0, -1) {
+    clr_scrn
+    print(n)
+    -- delay time(1000)
+  }
+  clr_scrn
+  print(t"{label}!")
+}
+countdown(5, "Launch")
+```
+
+Or on one line with `-- blink`, the numbers side by side:
+
+```bdai
+print("Starting in")
+-- blink [t"{n} " for n in range(10, 0, -1)] after time(1000), "Go!"
+```
+
+A progress bar, redrawn each step:
+
+```bdai
+for p in range(0, 101, 10) {
+  clr_scrn
+  bar = "█" * int(p / 10) + "░" * int(10 - p / 10)
+  print(t"Loading [{bar}] {p}%")
+  -- delay time(200)
+}
+print("Done")
+```
+
+**Your turn:** make `countdown` take the wait as a third parameter, and count down from 3 twice as fast.

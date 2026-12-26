@@ -27,6 +27,22 @@ shout = s ==> s.upper() + "!"
 print(square(7), add(2, 3), shout("hi"))
 ```
 
+**Several lines:** put a `{ block }` after `==>`, starting on a new line, and it works like a `define` body: `return` gives the value back.
+
+```bdai
+describe = (n) ==> {
+  let kind = "even" if n % 2 == 0 else "odd"
+  return t"{n} is {kind}"
+}
+print(describe(7))
+print(map([1, 2, 3], (n) ==> {
+  let sq = n * n
+  return sq + 1
+}))
+```
+
+A `{` that holds `name: value` pairs (or is empty) is still a dict, so `(n) ==> {name: n}` gives back a dict.
+
 ## Functions are values
 
 You can store a function, pass it to another function and give one back:

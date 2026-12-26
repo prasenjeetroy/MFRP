@@ -801,6 +801,16 @@ class Parser:
             j += 1
         return None
 
+    def dict_ahead(self) -> bool:
+        """After `==> {` and a new line: is this a dict ({ name: ... }) or an empty {}?"""
+        j = self.i + 1
+        while self.tokens[j].type == "NEWLINE":
+            j += 1
+        tok, nxt = self.tokens[j], self.tokens[min(j + 1, len(self.tokens) - 1)]
+        if tok.type == "OP" and tok.value == "}":
+            return True
+        return tok.type in ("IDENT", "STRING", "NUMBER") and nxt.type == "OP" and nxt.value == ":"
+
     def arrow_after_parens(self) -> bool:
         """Is this ( ... ) the parameters of  (a, b) ==> a + b ?"""
         nxt = self.after_parens(self.i)
@@ -823,6 +833,23 @@ class Parser:
         self.advance()                           # "==>" or "=>"
         if self.check_op("--"):                  # (x) ==> -- blink ...: a timing statement
             return self.node(A.FnLit, t, params, [self.timing_stmt()], "<lambda>", checks or {})
+        if self.check_op("{") and (self.peek_tok().type == "NEWLINE" or self.peek_tok().line > self.tok.line) \
+                and not self.dict_ahead():
+            # (x) ==> {          a block of statements, as in define (return gives a value)
+            #   ...
+            # }                  (a dict or set over several lines still works: see dict_ahead)
+            start = self.i
+            try:
+                body = self.block("function")
+            except DSLSyntaxError as block_error:
+                self.i = start                   # {
+                try:                             #   1,      a set written over several lines
+                    literal = self.conditional() #   2
+                except DSLSyntaxError:           # }
+                    raise block_error from None  # neither: the statements' error is the useful one
+                return self.node(A.FnLit, t, params, [A.Return(literal, line=t.line, col=t.col)],
+                                 "<lambda>", checks or {})
+            return self.node(A.FnLit, t, params, body, "<lambda>", checks or {})
         body = self.conditional()
         return self.node(A.FnLit, t, params, [A.Return(body, line=t.line, col=t.col)],
                          "<lambda>", checks or {})

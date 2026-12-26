@@ -51,6 +51,31 @@ use geometry          # copy every member in
 print(area(5, 5))
 ```
 
+The code between `start` and `end` runs once, where the module is written. Whatever it defines (functions, `let` values, groups) is kept under the module's name, so names inside it don't clash with names outside, and `use` copies them all in when you want them without the prefix. An animation toolkit:
+
+```bdai
+module anim : start
+  let speed = 1000
+  countdown = (secs) ==> {
+    for n in range(secs, 0, -1) {
+      clr_scrn
+      print(t"Starting in {n} ...")
+      -- delay time(speed)
+    }
+    clr_scrn
+    print("Go!")
+  }
+  define typewriter(text) {
+    -- blink text.char() after time(60)
+    print("")
+  }
+end
+anim.typewriter("Get ready")
+anim.countdown(3)
+```
+
+A module lives inside one script. To share code between scripts, save it and `import` it (below).
+
 ## import: code from your saved scripts
 
 **Save** a script in DSL Studio and any of your other scripts can use what it defines. If you saved this as `maths`:

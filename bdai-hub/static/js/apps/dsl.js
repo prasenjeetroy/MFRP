@@ -695,6 +695,10 @@ l |> map(sq)        # pipe = map(l, sq)
                     # delay time(ms): a pause with nothing shown
 -- blink "abc".char() after time([100, 500, 900])  # a wait each
 dots = () ==> -- blink "...".char() after time(300)
+show = (n) ==> {    # a block after ==> (a new line after {)
+  clr_scrn
+  print(n)
+}
 group Point {       # like a class
   let x = 0
   define __constructor__(x) { self.x = x }

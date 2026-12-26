@@ -2092,3 +2092,29 @@ class InlineDerivativeBracketsTests(unittest.TestCase):
     def test_one_pair_of_brackets(self):
         out = run("inline derivative((x) ==> x ** 3 - 3 * x, 2) =\ninline derivative((x) ==> x ** 3, 2)")
         self.assertEqual([o["text"] for o in out["output"]], ["d/(dx)(x³ − 3x)|ₓ₌₂ = 9", "d/(dx)(x³)|ₓ₌₂"])
+
+
+class ArrowBlockTests(unittest.TestCase):
+    def texts(self, src):
+        r = run(src)
+        self.assertTrue(r["ok"], r["error"])
+        return [o.get("text", o["type"]) for o in r["output"]]
+
+    def test_block_body(self):
+        self.assertEqual(self.texts("double = (x) ==> {\n  let y = x * 2\n  return y\n}\nprint(double(4))"), ["8"])
+        self.assertEqual(self.texts("f = x ==> {\n  print(\"got\", x)\n}\nprint(f(1))"), ["got 1", "null"])
+        self.assertEqual(self.texts("print(map([1, 2], (n) ==> {\n  let s = n * n\n  return s + 1\n}))"), ["[2, 5]"])
+        animate = ('animate = tms ==> {\n  -- blink "..".char() after time(10), clr_scrn, loop() while times <= tms\n}\n'
+                   'animate(2)')
+        self.assertEqual(self.texts(animate), [".", "wait", ".", "wait", "clear"] * 2)
+
+    def test_dicts_and_sets_stay(self):
+        self.assertEqual(self.texts('m = (n) ==> {\n  name: n,\n  age: 3\n}\nprint(m("A"))'), ['{name: "A", age: 3}'])
+        self.assertEqual(self.texts("s = (n) ==> {\n  1,\n  n\n}\nprint(s(5))"), ["{1, 5}"])
+        self.assertEqual(self.texts("e = () ==> {\n}\nprint(e())"), ["{}"])
+        self.assertEqual(self.texts("o = (x) ==> {a: x}\nprint(o(2))"), ["{a: 2}"])
+
+    def test_mistake_in_block(self):
+        r = run("bad = (x) ==> {\n  let = 3\n}")
+        self.assertEqual(r["error"]["kind"], "SyntaxError")
+        self.assertIn("after 'let'", r["error"]["message"])
