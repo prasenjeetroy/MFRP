@@ -2238,3 +2238,13 @@ my_dict = {
         self.assertIn("can't go in JSON", error_of("print({f: (x) ==> x}.dumps())")["message"])
         self.assertIn("Not valid JSON", error_of('JSON("{a: 1}")')["message"])
         self.assertEqual(output('print({a: (1, 2)}.dumps(2))')[0].split("\n")[0], "{")
+
+
+class SolveDifferenceTests(unittest.TestCase):
+    def test_algebra_points_to_solve_for_functions(self):
+        err = error_of('algebra.solve("cos(x) = x")')["message"]
+        self.assertIn("solve((x) ==> cos(x) - (x), guess)", err)
+
+    def test_higher_derivative_snaps_to_zero(self):
+        self.assertEqual(output("f = (x) ==> x ** 3 - 6 * x ** 2 + 9 * x + 1\nprint(derivative(f, 2, 2), derivative(f, 3, 2))"),
+                         ["0 6"])

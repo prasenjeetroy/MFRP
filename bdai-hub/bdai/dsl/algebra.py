@@ -430,6 +430,22 @@ def _distinct(roots):
 # The solver, with an optional record of the working
 # ---------------------------------------------------------------------------
 
+FUNCTION_CALL = re.compile(r"\b(sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|exp|log|log2|log10|ln|sqrt|root|"
+                           r"cbrt|abs|floor|ceil|sec|csc|cot|gamma|erf)\s*\(")
+
+
+def _no_functions(text):
+    """algebra works with polynomials; sin(x) = 0.5 is for the numeric solve()."""
+    found = FUNCTION_CALL.search(text)
+    if found:
+        name = found.group(1)
+        left, _, right = text.partition("=")
+        f = f"{left.strip()} - ({right.strip()})" if right.strip() else left.strip()
+        _fail(f"algebra.solve works with polynomial equations (powers of x), and {text.strip()!r} has "
+              f"{name}(...). Solve it numerically with solve: solve((x) ==> {f}, guess), or "
+              "solve((x) ==> ..., a, b) between two x values where the sides cross")
+
+
 def _solve(target, variable, say, constant=lambda name: False):
     if isinstance(target, list):
         if variable is not None:
@@ -437,6 +453,7 @@ def _solve(target, variable, say, constant=lambda name: False):
                   "TypeError")
         return _solve_system([_text(t, "Each equation") for t in target], say)
     text = _text(target, "algebra.solve's equation")
+    _no_functions(text)
     poly = _equation(text)
     say(f"Solve ${text.strip()}$")
     names = poly.variables()

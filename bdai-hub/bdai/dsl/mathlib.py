@@ -415,6 +415,9 @@ def b_derivative(interp, args, node):
         4: lambda h: (g(x + 2 * h) - 2 * g(x + h) + 2 * g(x - h) - g(x - 2 * h)) / (2 * h ** 3),
     }
     value, _ = _richardson(stencils[n], h0, levels=6)
+    scale = 1 + abs(g(x)) + abs(g(x + h0)) + abs(g(x - h0))
+    if abs(value) < 1e-8 * scale:            # f''(2) of x³ - 6x² + 9x + 1 is 0, not 1.2e-14
+        return 0
     return _tidy(value, 8)
 
 
