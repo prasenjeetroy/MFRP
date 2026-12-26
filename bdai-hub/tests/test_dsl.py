@@ -2169,6 +2169,13 @@ class TupleTests(unittest.TestCase):
         self.assertIn("needs 2 values", error_of("a, b = (1, 2, 3)")["message"])
 
 
+class GroupFieldTests(unittest.TestCase):
+    def test_fields_with_or_without_let(self):
+        src = "group P {\n  x = 1\n  let y = 2\n  define total() { return self.x + self.y }\n}\nprint(P().total())"
+        self.assertEqual(output(src), ["3"])
+        self.assertEqual(output("group Q --> n = 4; @twice() ==> self.n * 2\nprint(Q().twice())"), ["8"])
+
+
 class TrailingCommaTests(unittest.TestCase):
     def test_optional(self):
         for src, out in (("print([1, 2,])", "[1, 2]"), ("print({1, 2,})", "{1, 2}"), ("print({a: 1,})", "{a: 1}"),

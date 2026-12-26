@@ -396,13 +396,14 @@ class Parser:
         return self.node(A.GroupDecl, t, name, fields, methods)
 
     def member_starts(self, offset=0) -> bool:
-        """Does a group member (@name, let, define name) start at this token?"""
+        """Does a group member (@name, field = value, let, define name) start at this token?"""
         t, nxt = self.peek_tok(offset), self.peek_tok(offset + 1)
         return ((t.type == "OP" and t.value == "@") or (t.type == "KEYWORD" and t.value == "let")
-                or (t.type == "IDENT" and t.value == "define" and nxt.type == "IDENT"))
+                or (t.type == "IDENT" and t.value == "define" and nxt.type == "IDENT")
+                or (t.type == "IDENT" and nxt.type == "OP" and nxt.value == "="))
 
     def group_member(self, group, fields, methods) -> str:
-        """One member: let field = value, define name() { }, or @name() ==> expr."""
+        """One member: field = value (or let field = value), define name() { }, or @name() ==> expr."""
         member = self.tok
         if self.old_fn():
             self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
@@ -448,7 +449,12 @@ class Parser:
                 value = self.expression()
             fields.append((name, value))
             return name
-        self.error("Inside a group, write 'let field = value', 'define name() { ... }' or "
+        if self.tok.type == "IDENT" and self.peek_tok().type == "OP" and self.peek_tok().value == "=":
+            name = self.advance().value                   # field = value (no 'let' needed)
+            self.advance()
+            fields.append((name, self.expression()))
+            return name
+        self.error("Inside a group, write 'field = value', 'define name() { ... }' or "
                    f"'@name() ==> ...', not {self.describe(member)}")
 
     def err_name_stmt(self):
