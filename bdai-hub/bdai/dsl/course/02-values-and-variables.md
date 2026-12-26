@@ -1,0 +1,74 @@
+---
+title: Values and variables
+summary: Numbers, text, true/false/null, variables, constants and template strings.
+minutes: 10
+---
+# Values and variables
+
+## The kinds of value
+
+| Value | Examples |
+|---|---|
+| Whole numbers and decimals | `42`, `-7`, `3.14`, `1e6` |
+| Text | `"hello"`, `'hi'` |
+| True or false | `true`, `false` |
+| Nothing | `null` |
+| Lists, sets, dicts | `[1, 2, 3]`, `{1, 2}`, `{name: "Asha"}` (lesson 4) |
+
+BDAI Script has **one spelling for each thing**: `true`, `false` and `null`, not Python's `True`, `False` and `None`. Writing the other spelling gives an error that tells you what to write instead.
+
+## Variables
+
+`name = value` makes a variable, or changes it if it already exists:
+
+```bdai
+score = 10
+score = score + 5
+score += 1          # the same as score = score + 1
+print(score)
+```
+
+`let` makes a variable that lives only inside its block (`{ ... }`), and `const` makes one that can never change:
+
+```bdai error
+const SPEED_OF_LIGHT = 299792458
+print(SPEED_OF_LIGHT)
+SPEED_OF_LIGHT = 1   # an error: a const can't be given a new value
+```
+
+## Template strings
+
+A `t` before a string lets you put values inside `{ }`, like Python's f-strings. After a `:` you can say how to format the value:
+
+```bdai
+name = "Asha"
+age = 12
+print(t"{name} is {age}, and next year she'll be {age + 1}")
+print(t"pi to two places: {3.14159:.2f}")
+print(t"right-aligned: [{42:>6}]")
+```
+
+Three quotes make a **long string** that can run over several lines and hold `'` and `"` freely, as in Python. `t` works with them too:
+
+```bdai
+poem = '''Roses are red,
+"Violets" are blue,
+it's BDAI Script'''
+print(poem)
+name = "Asha"
+print(t"""Dear {name},
+  Welcome!""")
+```
+
+`{{` and `}}` give plain braces. A backslash escapes the next character: `"\""` is a quote, `"\n"` a new line, `"\t"` a tab.
+
+## Changing kinds
+
+```bdai
+print(int("42") + 1, float("2.5") * 2, str(3) + "!", bool(0))
+print(num(n"pi"), num(n"e"))      # n"pi" is the NAME of a number
+```
+
+`n"pi"`, `n"e"`, `n"tau"`, `n"phi"`, `n"inf"` and `n"nan"` name numbers. `num("pi")` is an error, because `"pi"` is just text.
+
+**Your turn:** make a `const` for your birth year and use a template string to print how old you'll be in 2030.

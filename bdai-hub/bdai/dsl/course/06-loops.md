@@ -1,0 +1,66 @@
+---
+title: Loops
+summary: for and while, range, unpacking, break and continue.
+minutes: 10
+---
+# Loops
+
+## for
+
+`for name in something { ... }` runs the block once for each item of a list, set, dict, text or `range`:
+
+```bdai
+for i in range(1, 6) {
+  print(i, "squared is", i * i)
+}
+for letter in "hey" {
+  print(letter.upper())
+}
+```
+
+`range(5)` is 0 to 4, `range(1, 6)` is 1 to 5, and `range(0, 10, 2)` counts in twos.
+
+## Unpacking
+
+A loop can take each item apart into several names:
+
+```bdai
+for i, fruit in enumerate(["apple", "pear"]) {
+  print(i, fruit)
+}
+scores = {Asha: 91, Ravi: 78}
+for name, score in scores.items() {
+  print(t"{name}: {score}")
+}
+for a, b in zip([1, 2, 3], ["one", "two", "three"]) {
+  print(a, b)
+}
+```
+
+## while
+
+`while condition { ... }` repeats as long as the condition is true:
+
+```bdai
+n = 1
+while n < 100 {
+  n = n * 2
+}
+print(n)
+```
+
+## break and continue
+
+`break` leaves the loop; `continue` skips to the next round:
+
+```bdai
+for n in range(1, 20) {
+  if n % 2 == 0 { continue }
+  if n > 9 { break }
+  print(n)
+}
+```
+
+The sandbox stops a script that runs too long, so a loop that never ends gives an error instead of hanging.
+
+**Your turn:** print the first 10 numbers of the Fibonacci sequence (1, 1, 2, 3, 5, ...) with a `while` loop.
