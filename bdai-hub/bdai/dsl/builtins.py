@@ -19,7 +19,7 @@ import math
 import random
 import time
 
-from .datatypes import DSLSet, Matrix, items_of, method_docs
+from .datatypes import DSLDict, DSLSet, JSONValue, Matrix, check_key, from_json, items_of, method_docs, to_json
 from .errors import ERROR_TYPES, DSLLimitError, DSLRuntimeError, RaisedError
 from .interpreter import (Builtin, Function, NumberText, convert_input, format_number, to_str,
                           truthy, type_name)
@@ -94,7 +94,7 @@ def _list(value, what="argument"):
 def _str(value, what="argument"):
     if not isinstance(value, str):
         raise DSLRuntimeError(f"{what} must be a string, got {type_name(value)}")
-    return value
+    return str.__str__(value)        # a non-quoted key (for algo in keys(settings)) is its text
 
 
 def _callable(value, what="argument"):
@@ -922,9 +922,9 @@ def b_clock(interp, args, node):
 
 @builtin("len", 1, 1, "list")
 def b_len(interp, args, node):
-    """len(x) -- number of items in a list, dict or string (or rows in a dataset)."""
+    """len(x) -- number of items in a list, tuple, dict or string (or rows in a dataset)."""
     v = args[0]
-    if isinstance(v, (list, dict, str)):
+    if isinstance(v, (list, tuple, dict, str)):
         return len(v)
     if hasattr(v, "dsl_len"):
         return v.dsl_len()
@@ -1083,10 +1083,10 @@ def b_values(interp, args, node):
 
 @builtin("items", 1, 1, "list")
 def b_items(interp, args, node):
-    """items(dict) -- list of [key, value] pairs."""
+    """items(dict) -- list of (key, value) tuples."""
     if not isinstance(args[0], dict):
         raise DSLRuntimeError("items() needs a dict")
-    return [[k, v] for k, v in args[0].items()]
+    return [(k, v) for k, v in args[0].items()]
 
 
 @builtin("get", 2, 3, "list")
@@ -1127,17 +1127,35 @@ def b_set(interp, args, node):
 
 @builtin("dict", 0, 1, "python")
 def b_dict(interp, args, node):
-    """dict(pairs?) -- a dict from [key, value] pairs: dict([["a", 1]]) is {a: 1}."""
+    """dict(pairs?, name = value, ...) -- a dict, as in Python: dict([("a", 1)]) is {"a": 1}, dict(a = 1, b = 2) is {"a": 1, "b": 2} (quoted keys), and dict(nq a = 1) is {a: 1}, a non-quoted key read as d.a."""
     if not args:
-        return {}
+        return DSLDict()
     if isinstance(args[0], dict):
-        return dict(args[0])
-    out = {}
+        return DSLDict(args[0])
+    out = DSLDict()
     for pair in items_of(args[0], "dict()"):
-        if not isinstance(pair, list) or len(pair) != 2:
-            raise DSLRuntimeError("dict() needs a list of [key, value] pairs")
-        out[pair[0]] = pair[1]
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise DSLRuntimeError("dict() needs (key, value) pairs: dict([(\"a\", 1), (\"b\", 2)])")
+        out[check_key(pair[0])] = pair[1]
     return out
+
+
+@builtin("tuple", 0, 1, "python")
+def b_tuple(interp, args, node):
+    """tuple(x?) -- a tuple of the items: tuple([1, 2]) is (1, 2), tuple("ab") is ("a", "b"), tuple() is (). A tuple is like a list that can't change, so it can be a dict key. Write one as (1, 2); one item needs a comma: (4,) is a tuple, (4) is just 4."""
+    return tuple(items_of(args[0], "tuple()")) if args else ()
+
+
+@builtin("JSON", 1, 1, "python")
+def b_json(interp, args, node):
+    """JSON(text or value) -- JSON: JSON("[1, 2]") checks the text is JSON; JSON(d) is d.dumps(). Write it straight in as JSON {"a": 1}; .parse() gives back the dict or list."""
+    value = args[0]
+    if isinstance(value, JSONValue):
+        return value
+    if isinstance(value, str):
+        from_json(value)                       # check it
+        return JSONValue(value.strip())
+    return JSONValue(to_json(value))
 
 
 @builtin("matrix", 1, 1, "python")

@@ -23,6 +23,7 @@ from .. import ml
 from ..ml import datasets as ds_mod
 from ..ml import metrics
 from .builtins import _int, _list, _num, _str, builtin
+from .datatypes import py_keys, record
 from .errors import DSLRuntimeError
 from .interpreter import to_str, type_name
 
@@ -78,7 +79,7 @@ class DatasetValue:
             row = dict(zip(d.feature_names, d.X[index]))
             if d.y is not None:
                 row["target"] = d.label_name(d.y[index])
-            return row
+            return record(row)                   # row.petal_length, row.target
         raise DSLRuntimeError("Dataset index must be a row number or a column name")
 
     def __repr__(self):
@@ -111,7 +112,7 @@ class ModelValue:
         if name == "task":
             return self.task
         if name == "params":
-            return {k: v for k, v in est.get_params().items()}
+            return record(est.get_params())
         if name == "features":
             return list(self.feature_names)
         if name == "classes":
@@ -145,7 +146,7 @@ def _options(args, i):
     if len(args) > i and args[i] is not None:
         if not isinstance(args[i], dict):
             raise DSLRuntimeError(f"options must be a dict like {{k: 5}}, got {type_name(args[i])}")
-        return args[i]
+        return py_keys(args[i])
     return {}
 
 
@@ -238,13 +239,13 @@ def b_describe(interp, args, node):
     rows = []
     for j, name in enumerate(d.feature_names):
         col = [r[j] for r in d.X]
-        s = {"mean": ml.linalg.mean(col), "std": ml.linalg.std(col),
-             "min": min(col), "median": ml.linalg.median(col), "max": max(col)}
+        s = record({"mean": ml.linalg.mean(col), "std": ml.linalg.std(col),
+                    "min": min(col), "median": ml.linalg.median(col), "max": max(col)})
         stats[name] = s
         rows.append([name] + [to_str(round(v, 3)) for v in s.values()])
     interp.emit({"type": "table", "title": f"describe({d.name}) - {d.n_samples} rows",
                  "columns": ["feature", "mean", "std", "min", "median", "max"], "rows": rows})
-    return stats
+    return record(stats)
 
 
 @builtin("select", 2, 2, "data")
@@ -269,7 +270,7 @@ def b_where(interp, args, node):
         row = dict(zip(d.feature_names, d.X[i]))
         if d.y is not None:
             row["target"] = d.label_name(d.y[i])
-        if interp.call(fn, [row], node):
+        if interp.call(fn, [record(row)], node):
             keep.append(i)
     if not keep:
         raise DSLRuntimeError("where(): no rows matched")
@@ -368,9 +369,9 @@ def b_evaluate(interp, args, node):
     preds = m.estimator.predict(m.prepare(d.X))
     if m.task == "classification":
         prf = metrics.precision_recall_f1(d.y, preds)
-        return {"accuracy": metrics.accuracy_score(d.y, preds), "precision": prf["precision"],
-                "recall": prf["recall"], "f1": prf["f1"]}
-    return metrics.regression_report(d.y, preds)
+        return record({"accuracy": metrics.accuracy_score(d.y, preds), "precision": prf["precision"],
+                       "recall": prf["recall"], "f1": prf["f1"]})
+    return record(metrics.regression_report(d.y, preds))
 
 
 @builtin("confusion", 2, 2, "ml")
@@ -402,7 +403,7 @@ def b_cross_validate(interp, args, node):
         model = ml.make_model(algo, params)
     except ValueError as exc:
         raise DSLRuntimeError(str(exc)) from None
-    return ml.summarize_scores(ml.cross_val_score(model, d.X, d.y, cv=k))
+    return record(ml.summarize_scores(ml.cross_val_score(model, d.X, d.y, cv=k)))
 
 
 @builtin("tune", 3, 4, "ml")
@@ -413,6 +414,7 @@ def b_tune(interp, args, node):
     grid = args[2]
     if not isinstance(grid, dict) or not grid:
         raise DSLRuntimeError("grid must be a dict like {k: [1, 3, 5]}")
+    grid = py_keys(grid)
     total = 1
     for key, values in grid.items():
         _list(values, f"grid values for '{key}'")
@@ -426,7 +428,7 @@ def b_tune(interp, args, node):
                  "columns": ["params", "mean", "std"],
                  "rows": [[to_str(r["params"]), f"{r['mean']:.4f}", f"{r['std']:.4f}"]
                           for r in result["results"]]})
-    return {"best_params": result["best_params"], "best_score": result["best_score"]}
+    return record({"best_params": record(result["best_params"]), "best_score": result["best_score"]})
 
 
 @builtin("explain", 1, 1, "ml")
@@ -461,8 +463,8 @@ def b_kmeans(interp, args, node):
         raise DSLRuntimeError("k must be between 1 and 12")
     km = ml.KMeans(n_clusters=k).fit(d.X)
     sil = metrics.silhouette_score(d.X, km.labels_) if k > 1 and d.n_samples <= 600 else None
-    return {"labels": km.labels_, "centers": km.cluster_centers_, "inertia": km.inertia_,
-            "silhouette": sil}
+    return record({"labels": km.labels_, "centers": km.cluster_centers_, "inertia": km.inertia_,
+                   "silhouette": sil})
 
 
 @builtin("pca", 1, 2, "ml")
@@ -493,7 +495,7 @@ def b_tokenize(interp, args, node):
 def b_sentiment(interp, args, node):
     """sentiment(text) -- {label, confidence} from a Naive Bayes model."""
     r = ml.text.sentiment_analyzer().analyze(_str(args[0]))
-    return {"label": r["label"], "confidence": r["confidence"]}
+    return record({"label": r["label"], "confidence": r["confidence"]})
 
 
 # ---------------------------------------------------------------------------

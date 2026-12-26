@@ -150,6 +150,10 @@
 .console-line .math mtd { padding: 0.12em 0.35em; }
 .console-line .math mtable.cases mtd { text-align: left; padding: 0.15em 0.9em 0.15em 0.1em; }
 .console-line .math mtable.steps mtd { text-align: left; padding: 0.3em 0; }
+.console-line .math-steps { flex-basis: 100%; min-width: 0; font-family: "BDAI Math", "STIX Two Math", "Cambria Math", serif; font-size: 1.3rem; color: #f4f6ff; }
+.console-line .math-step { padding: 0.25em 0; overflow-wrap: anywhere; line-height: 1.6; }
+.console-line .math-piece { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+.console-line .math-piece math { font-family: inherit; font-size: 1em; }
 .console-meta .asking { color: #7ee7f5; }
 .console .table-wrap { max-height: 260px; }
 .builtin-list { max-height: 320px; overflow: auto; font-size: var(--fs-xs); }

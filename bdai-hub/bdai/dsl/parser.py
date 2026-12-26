@@ -71,6 +71,7 @@ positions, so older scripts that use them as variable names still work.
 from __future__ import annotations
 
 from . import ast as A
+from .datatypes import Key
 from .errors import ERROR_TYPES, DSLSyntaxError
 from .lexer import Token, tokenize
 
@@ -177,6 +178,8 @@ class Parser:
         if self.check_op("---"):
             self.advance()
             return self.node(A.ChainEnd, t)
+        if t.type == "IDENT" and self.unpack_ahead():
+            return self.unpack_stmt()
         if t.type == "IDENT":
             nxt, after_next = self.peek_tok(1), self.peek_tok(2)
             if t.value == "const" and nxt.type == "IDENT" and after_next.type == "OP" \
@@ -559,6 +562,8 @@ class Parser:
         params, checks = [], {}
         while not self.check_op(")"):
             t = self.tok
+            if self.check_op(",") and self.tokens[self.i - 1].type == "OP" and self.tokens[self.i - 1].value == ",":
+                self.error("Two commas in a row: put one comma between parameters")
             name = self.expect_ident(" for a parameter")
             if name in params:
                 self.error(f"Duplicate parameter '{name}'")
@@ -667,6 +672,37 @@ class Parser:
     def while_stmt(self):
         t = self.advance()
         return self.node(A.While, t, self.expression(), self.block("while"))
+
+    def unpack_ahead(self) -> bool:
+        """a, b = ... : names separated by commas, then a single =."""
+        j = self.i
+        if self.tokens[j + 1].type != "OP" or self.tokens[j + 1].value != ",":
+            return False
+        while self.tokens[j].type == "IDENT":
+            nxt = self.tokens[j + 1]
+            if nxt.type == "OP" and nxt.value == "=":
+                return True
+            if not (nxt.type == "OP" and nxt.value == ","):
+                return False
+            j += 2
+        return False
+
+    def unpack_stmt(self):
+        """a, b = (1, 2)  /  a, b = b, a  (a swap)"""
+        t = self.tok
+        names = [self.advance().value]
+        while self.check_op(","):
+            self.advance()
+            names.append(self.advance().value)
+        self.expect_op("=")
+        value = self.conditional()
+        if self.check_op(","):                   # a, b = 1, 2: the right side is a tuple
+            items = [value]
+            while self.check_op(","):
+                self.advance()
+                items.append(self.conditional())
+            value = self.node(A.TupleLit, t, items)
+        return self.node(A.Unpack, t, names, value)
 
     def for_stmt(self):
         t = self.advance()
@@ -969,7 +1005,7 @@ class Parser:
                 t = self.advance()
                 args = []
                 while not self.check_op(")"):
-                    args.append(self.expression())
+                    args.append(self.call_arg(expr))
                     if not self.check_op(")"):
                         self.expect_op(",", " between arguments")
                 self.advance()
@@ -995,8 +1031,33 @@ class Parser:
             else:
                 return expr
 
+    def call_arg(self, callee):
+        """One argument.  dict(a = 1) and dict(nq a = 1) name a key."""
+        t = self.tok
+        bare = t.type == "IDENT" and t.value == "nq" and self.peek_tok().type in ("IDENT", "KEYWORD")
+        name_tok = self.peek_tok() if bare else t
+        after = self.peek_tok(2 if bare else 1)
+        named = name_tok.type in ("IDENT", "KEYWORD") and after.type == "OP" and after.value == "="
+        is_dict = isinstance(callee, A.Name) and callee.id == "dict"
+        if named and (bare or is_dict):
+            if not is_dict:
+                self.error("Only dict() takes nq name = value: dict(nq a = 1)")
+            if bare:
+                self.advance()
+            self.advance()
+            self.advance()                       # the =
+            return self.node(A.NamedArg, t, name_tok.value, self.conditional(), bare)
+        return self.expression()
+
     def primary(self):
         t = self.tok
+        if self.check_op(",") and self.i > 0:
+            prev = self.tokens[self.i - 1]
+            if prev.type == "OP" and prev.value == ",":
+                self.error("Two commas in a row: put one comma between items "
+                           "(one after the last item is fine, but optional)")
+            if prev.type == "OP" and prev.value in ("(", "[", "{"):
+                self.error("A comma needs an item before it: (4,) is a tuple of one, () is an empty one")
         if t.type == "NUMBER":
             self.advance()
             return self.node(A.Number, t, t.value)
@@ -1019,6 +1080,16 @@ class Parser:
                        "line above it, and '---' ends that")
         if self.check_op("!"):
             self.error("Write 'not x' for 'not'. '!' goes between two sets: a ! b is what they share")
+        if t.type == "IDENT" and t.value == "nq" and self.peek_tok().type in ("IDENT", "KEYWORD") \
+                and self.peek_tok().line == t.line:
+            self.advance()                       # nq c: the non-quoted key c
+            return self.node(A.KeyLit, t, str(self.advance().value))
+        if t.type == "IDENT" and t.value == "JSON" and self.peek_tok().type == "OP" \
+                and self.peek_tok().value in ("{", "[") and self.peek_tok().line == t.line:
+            self.advance()                       # JSON {"a": 1}
+            expr = self.primary()
+            self.check_json(expr)
+            return self.node(A.JsonLit, t, expr)
         if t.type == "IDENT":
             if t.value == "define" and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
                 return self.define_literal()       # define(x) { ... }: a nameless function
@@ -1053,7 +1124,19 @@ class Parser:
             return self.arrow(params, t, checks)   # (a, b) ==> a + b
         if self.check_op("("):
             self.advance()
+            if self.check_op(")"):               # () is the empty tuple
+                self.advance()
+                return self.node(A.TupleLit, t, [])
             expr = self.expression()
+            if self.check_op(","):               # (1, 2) and (1,): a tuple
+                items = [expr]
+                while self.check_op(","):
+                    self.advance()
+                    if self.check_op(")"):
+                        break
+                    items.append(self.expression())
+                self.expect_op(")", " to close the tuple")
+                return self.node(A.TupleLit, t, items)
             self.expect_op(")", " to close the parenthesis")
             return expr
         if self.check_op("["):
@@ -1163,12 +1246,16 @@ class Parser:
         """{a: 1} is a dict, {1, 2} is a set, {} is an empty dict."""
         t = self.advance()
         self.skip_newlines()
-        is_dict = self.check_op("}") or (
-            self.tok.type in ("IDENT", "STRING", "KEYWORD", "NUMBER")
-            and self.peek_tok().type == "OP" and self.peek_tok().value == ":")
-        if is_dict:
+        if self.check_op("}") or self.bare_key_ahead():
             return self.dict_literal(t)
-        items = []
+        first = self.conditional()
+        if self.check_op(":"):                   # {"a": 1}, {1: "x"}, {(1, 2): 3}
+            return self.dict_literal(t, first)
+        items = [first]
+        self.skip_newlines()
+        if not self.check_op("}"):
+            self.expect_op(",", " between set items")
+            self.skip_newlines()
         while not self.check_op("}"):
             items.append(self.expression())
             self.skip_newlines()
@@ -1178,25 +1265,64 @@ class Parser:
         self.advance()
         return self.node(A.SetLit, t, items)
 
-    def dict_literal(self, t):
+    def bare_key_ahead(self) -> bool:
+        """name: or name = : a non-quoted key."""
+        nxt = self.peek_tok()
+        if self.tok.type == "KEYWORD" and self.tok.value in ("true", "false", "null"):
+            return False                         # {true: 1}: the value true is the key, as in Python
+        return (self.tok.type in ("IDENT", "KEYWORD") and nxt.type == "OP" and nxt.value in (":", "=")
+                and not (self.tok.type == "IDENT" and self.tok.value in ("nq", "JSON")
+                         and nxt.value == "="))
+
+    def dict_literal(self, t, first=None):
+        """Entries are  name: value  or  name = value  (a non-quoted key, d.name),
+        or  key: value  for any other key ("a", 1, (1, 2), nq c), separated by
+        commas or new lines, with a comma after the last allowed."""
         pairs = []
         self.skip_newlines()
-        while not self.check_op("}"):
-            key_tok = self.tok
-            if key_tok.type in ("IDENT", "STRING", "KEYWORD"):
-                key = str(self.advance().value)
-            elif key_tok.type == "NUMBER":
-                key = str(self.advance().value)
+        while first is not None or not self.check_op("}"):
+            if first is not None:
+                key, first = first, None
+                self.expect_op(":")
+            elif self.bare_key_ahead():
+                key = Key(str(self.advance().value))
+                self.advance()                   # the : or =
             else:
-                self.error(f"Dict keys must be names or strings, found {self.describe(key_tok)}")
-            self.expect_op(":", f" after dict key '{key}'")
+                key = self.conditional()
+                if self.check_op("="):
+                    self.error("Only a name goes before = in a dict (my_function = define() {}); "
+                               "for any other key write key: value")
+                self.expect_op(":", " after the dict key")
             pairs.append((key, self.expression()))
+            new_line = self.check("NEWLINE")
             self.skip_newlines()
-            if not self.check_op("}"):
-                self.expect_op(",", " between dict entries")
+            if self.check_op("}"):
+                break
+            if self.check_op(","):
+                self.advance()
                 self.skip_newlines()
+            elif not new_line:
+                self.expect_op(",", " between dict entries (or put each on its own line)")
         self.advance()
         return self.node(A.DictLit, t, pairs)
+
+    def check_json(self, expr):
+        """JSON {...}: written the JSON way, every key in quotes."""
+        if isinstance(expr, A.DictLit):
+            for key, value in expr.pairs:
+                if isinstance(key, Key):
+                    self.error(f'JSON keys go in quotes: write "{key}": ... (or use a dict and .dumps())', expr)
+                if not isinstance(key, A.String):
+                    self.error("JSON keys are text in quotes", expr)
+                self.check_json(value)
+        elif isinstance(expr, A.ListLit):
+            for item in expr.items:
+                self.check_json(item)
+        elif not isinstance(expr, (A.String, A.Number, A.Unary, A.Name, A.Bool, A.Null)):
+            self.error("JSON {...} holds JSON: text, numbers, true/false/null, [lists] and {objects}", expr)
+        elif isinstance(expr, A.Name) and expr.id not in ("true", "false", "null"):
+            self.error(f"JSON has no names: '{expr.id}' should be text in quotes, a number, "
+                       "true, false or null", expr)
 
     def template(self, t):
         """Split t"Hi {name:>8}!" into ["Hi ", (Name name, ">8"), "!"]."""

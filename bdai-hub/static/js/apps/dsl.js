@@ -588,7 +588,10 @@ function renderItem(item) {
   if (item.type === "html") return htmlFrame(item.html, { height: item.height });
   if (item.type === "math") {          // inline ...: MathML made (and escaped) by the server
     return h("div", { class: "console-line math-line", title: item.text },
-      item.parts.map((p) => (p.mathml ? h("span", { class: "math", html: p.mathml }) : h("span", {}, p.text))));
+      item.parts.map((p) => (p.lines        // algebra.steps: a line per step; the words wrap
+        ? h("div", { class: "math-steps" }, p.lines.map((line) => h("div", { class: "math-step" },
+            line.map((q) => (q.mathml ? h("span", { class: "math-piece", html: q.mathml }) : q.text)))))
+        : p.mathml ? h("span", { class: "math", html: p.mathml }) : h("span", {}, p.text))));
   }
   if (item.type === "code") return h("pre", { class: "code", style: { fontSize: "0.75rem" } }, item.text);
   if (item.type === "table") return h("div", {}, item.title ? h("div", { class: "chart-title" }, item.title) : null, table(item.columns, item.rows));
@@ -751,6 +754,13 @@ module tools : start
   define twice(n) { return n * 2 }
 end
 tools.run()         # runs it; then tools.twice(4), use tools
+d = {"a": 1, c: 2, f = define() {}, (1,): "t",}
+d["a"]; d.c; d.f(); d[(1,)]   # quoted [], non-quoted .
+t = (4,)            # a tuple; (4) is just 4
+a, b = t + (5,)     # unpack: a = 4, b = 5
+j = JSON {"a": 1}   # JSON: j.parse() gives a dict
+d.dumps()           # a dict as JSON text
+dict(a = 1)         # {"a": 1};  dict(nq a = 1) is {a: 1}
 import maths        # a script you saved as "maths"
 from maths import sq, op   # or: from maths import *
 import "My maths" as mm    # a saved name with spaces`;

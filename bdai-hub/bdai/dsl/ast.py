@@ -70,7 +70,42 @@ class ListLit(Node):
 
 @dataclass
 class DictLit(Node):
-    pairs: list          # [(key_string, value_expr), ...]
+    """{"a": 2, c: 3, f = define() {}, (1,): "t"} -- each key is either a Key (a
+    non-quoted name, read as d.c) or an expression whose value is the key."""
+    pairs: list          # [(Key | key_expr, value_expr), ...]
+
+
+@dataclass
+class TupleLit(Node):
+    """(1, 2), (1,), () -- a tuple: like a list, but it can't change."""
+    items: list
+
+
+@dataclass
+class KeyLit(Node):
+    """nq c -- the non-quoted dict key c, as a value."""
+    name: str
+
+
+@dataclass
+class JsonLit(Node):
+    """JSON {"a": 1} -- JSON text, written as JSON."""
+    expr: Node
+
+
+@dataclass
+class NamedArg(Node):
+    """dict(a = 1) (the key "a") or dict(nq a = 1) (the non-quoted key a)."""
+    name: str
+    value: Node
+    bare: bool
+
+
+@dataclass
+class Unpack(Node):
+    """a, b = t -- one name for each item."""
+    names: list
+    value: Node
 
 
 @dataclass

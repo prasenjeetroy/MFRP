@@ -37,6 +37,182 @@ def _i():
     return interpreter
 
 
+# ---------------------------------------------------------------------------
+# Dicts, their two kinds of key, tuples and JSON
+# ---------------------------------------------------------------------------
+
+class Key(str):
+    """A NON-QUOTED dict key: the c of {c: 3} (or c = 3, or dict(nq c = 3)).
+
+    Read it as d.c.  It is not the same key as the text "c": {"c": 1, c: 2}
+    has two entries, and d["c"] finds only the first, as 1 and "1" are two
+    keys in Python.  `nq c` is this key as a value: nq c in d, d[nq c]."""
+
+    __slots__ = ()
+    dsl_type = "key"
+
+    def __eq__(self, other):
+        return isinstance(other, Key) and str.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    def __hash__(self):
+        return hash(("key", str.__str__(self)))
+
+    def __repr__(self):
+        return str.__str__(self)
+
+
+class DSLDict(dict):
+    """A dict made in a script.  Scripts look keys up strictly (dict_get,
+    dict_has): "title" and the non-quoted key title are different keys.  The
+    built-ins, written in Python, may also find a non-quoted key by its text,
+    so plot(f, {title: "Waves"}) still reads options.get("title")."""
+
+    def __missing__(self, key):                   # d["title"] from Python code
+        if type(key) is str and dict.__contains__(self, Key(key)):
+            return dict.__getitem__(self, Key(key))
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        if type(key) is str:
+            return dict.get(self, Key(key), default)
+        return default
+
+    def __contains__(self, key):
+        return dict.__contains__(self, key) or (type(key) is str and dict.__contains__(self, Key(key)))
+
+    def copy(self):
+        return DSLDict(self)
+
+
+MISSING = object()
+
+
+def dict_get(d, key, default=MISSING):
+    """A script's d[key]: only that exact key ("c" never finds the non-quoted c).
+    A dict with its own lookup (response headers ignore case) keeps it."""
+    if type(d) not in (dict, DSLDict):
+        return d.get(key, default)
+    return dict.get(d, key, default)
+
+
+def dict_has(d, key) -> bool:
+    if type(d) not in (dict, DSLDict):
+        return key in d
+    return dict.__contains__(d, key)
+
+
+def key_text(key) -> str:
+    """How a key is written: c for a non-quoted key, "c" for text, (1, 2) for a tuple."""
+    return _i().to_str(key, True)
+
+
+def record(d: dict) -> DSLDict:
+    """A built-in's result, read with dots: {accuracy: 0.9}, so scores.accuracy works."""
+    return DSLDict((Key(k) if isinstance(k, str) and k.isidentifier() else k, v) for k, v in d.items())
+
+
+def py_keys(d: dict) -> dict:
+    """For Python code: a dict whose non-quoted keys are plain text, so a built-in
+    can check {max_depth: 3} against its list of option names."""
+    return {str.__str__(k) if isinstance(k, Key) else k: v for k, v in d.items()}
+
+
+def check_key(key):
+    """A dict key must not be able to change, as in Python."""
+    try:
+        hash(key)
+    except TypeError:
+        kind = _i().type_name(key)
+        raise DSLRuntimeError(f"A {kind} can't be a dict key: it can change. Use a tuple, text "
+                              f"or a number instead, e.g. (1, 2) for [1, 2]", error_type="TypeError")
+    if isinstance(key, tuple):
+        for item in key:
+            check_key(item)
+    return key
+
+
+class JSONValue:
+    """JSON text, as a value: JSON {"a": 1}, d.dumps(), JSON("[1, 2]").
+    print shows the text; .parse() gives back a dict or list."""
+
+    dsl_type = "json"
+
+    def __init__(self, text: str):
+        self.text = text
+
+    def dsl_str(self, nested=False):
+        return self.text
+
+    def __eq__(self, other):
+        return isinstance(other, JSONValue) and other.text == self.text
+
+    def __hash__(self):
+        return hash(("json", self.text))
+
+    def __repr__(self):
+        return f"JSON {self.text}"
+
+
+def _jsonable(value, where="the value"):
+    import math as _math
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, Key):
+        return str.__str__(value)
+    if isinstance(value, (int, str)):
+        return value
+    if isinstance(value, float):
+        if _math.isnan(value) or _math.isinf(value):
+            raise DSLRuntimeError(f"JSON has no inf or nan ({where})", error_type="ValueError")
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v, where) for v in value]
+    if isinstance(value, JSONValue):
+        import json
+        return json.loads(value.text)
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if isinstance(k, Key):
+                k = str.__str__(k)
+            elif isinstance(k, bool) or k is None:
+                k = "true" if k is True else "false" if k is False else "null"
+            elif isinstance(k, (int, float)):
+                k = _i().to_str(k)
+            elif not isinstance(k, str):
+                raise DSLRuntimeError(f"A {_i().type_name(k)} can't be a JSON key: JSON keys are text "
+                                      f"({key_text(k)})", error_type="TypeError")
+            out[k] = _jsonable(v, f"the key {_i().to_str(k, True)}")
+        return out
+    raise DSLRuntimeError(f"A {_i().type_name(value)} can't go in JSON ({where}). JSON holds text, "
+                          f"numbers, true/false/null, lists and dicts", error_type="TypeError")
+
+
+def to_json(value, indent=None) -> str:
+    import json
+    return json.dumps(_jsonable(value), indent=indent, ensure_ascii=False)
+
+
+def from_json(text: str):
+    """JSON text -> BDAI values: objects become dicts with quoted keys, arrays lists."""
+    import json
+
+    def no_constant(name):
+        raise ValueError(f"{name} is not JSON")
+    try:
+        return json.loads(text, object_pairs_hook=DSLDict, parse_constant=no_constant)
+    except json.JSONDecodeError as exc:
+        raise DSLRuntimeError(f"Not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})",
+                              error_type="ValueError")
+    except ValueError as exc:
+        raise DSLRuntimeError(f"Not valid JSON: {exc}", error_type="ValueError")
+
+
 def _is_num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -306,6 +482,8 @@ STR_METHODS: dict = {}
 DICT_METHODS: dict = {}
 SET_METHODS: dict = {}
 MATRIX_METHODS: dict = {}
+TUPLE_METHODS: dict = {}
+JSON_METHODS: dict = {}
 
 
 def _alias(table, new, old):
@@ -453,22 +631,23 @@ def _d_values(interp, d, args, node):
     return list(d.values())
 
 
-@_method(DICT_METHODS, "items", 0, doc="dict.items() -- a list of [key, value] pairs.")
+@_method(DICT_METHODS, "items", 0, doc="dict.items() -- a list of (key, value) tuples.")
 def _d_items(interp, d, args, node):
-    return [[k, v] for k, v in d.items()]
+    return [(k, v) for k, v in d.items()]
 
 
 @_method(DICT_METHODS, "get", 1, 2, "dict.get(key, default?) -- the value, or default "
-                                    "(null) if the key is missing.")
+                                    "(null) if the key is missing. d.get(nq c) for a non-quoted key.")
 def _d_get(interp, d, args, node):
-    return d.get(args[0], args[1] if len(args) > 1 else None)
+    value = dict_get(d, check_key(args[0]))
+    return (args[1] if len(args) > 1 else None) if value is MISSING else value
 
 
 @_method(DICT_METHODS, "pop", 1, 2, "dict.pop(key, default?) -- remove the key and give "
                                     "back its value.")
 def _d_pop(interp, d, args, node):
-    if args[0] in d:
-        return d.pop(args[0])
+    if dict_has(d, check_key(args[0])):
+        return dict.pop(d, args[0])
     if len(args) > 1:
         return args[1]
     raise DSLRuntimeError(f"Key {_i().to_str(args[0], True)} not found")
@@ -491,7 +670,39 @@ def _d_setdefault(interp, d, args, node):
 
 @_method(DICT_METHODS, "copy", 0, doc="dict.copy() -- a new dict with the same entries.")
 def _d_copy(interp, d, args, node):
-    return dict(d)
+    return DSLDict(d)
+
+
+@_method(DICT_METHODS, "dumps", 0, 1, "dict.dumps(indent?) -- the dict as JSON text: "
+                                      "{'a': 2, b: 3}.dumps() is {\"a\": 2, \"b\": 3}. A non-quoted key "
+                                      "becomes text; dumps(2) lays it out over lines, indented 2.")
+def _d_dumps(interp, d, args, node):
+    indent = args[0] if args else None
+    if indent is not None and (not isinstance(indent, int) or isinstance(indent, bool) or not 0 <= indent <= 8):
+        raise DSLRuntimeError("dumps(indent) needs a whole number from 0 to 8")
+    return JSONValue(to_json(d, indent))
+
+
+# -- tuples --------------------------------------------------------------------
+
+@_method(TUPLE_METHODS, "count", 1, doc="tuple.count(x) -- how many times x is in the tuple.")
+def _t_count(interp, t, args, node):
+    return t.count(args[0])
+
+
+@_method(TUPLE_METHODS, "index", 1, doc="tuple.index(x) -- where x first is in the tuple.")
+def _t_index(interp, t, args, node):
+    if args[0] not in t:
+        raise DSLRuntimeError(f"{_i().to_str(args[0], True)} is not in the tuple", error_type="ValueError")
+    return t.index(args[0])
+
+
+# -- JSON ----------------------------------------------------------------------
+
+@_method(JSON_METHODS, "parse", 0, doc="json.parse() -- the JSON as BDAI values: an object is a dict "
+                                       "with quoted keys (d[\"a\"]), an array a list.")
+def _j_parse(interp, j, args, node):
+    return from_json(j.text)
 
 
 @_method(DICT_METHODS, "clear", 0, doc="dict.clear() -- remove every entry; gives the dict back.")
@@ -598,6 +809,10 @@ def method_table(value):
         return SET_METHODS
     if isinstance(value, Matrix):
         return MATRIX_METHODS
+    if isinstance(value, tuple):
+        return TUPLE_METHODS
+    if isinstance(value, JSONValue):
+        return JSON_METHODS
     return None
 
 
@@ -626,7 +841,8 @@ def method_docs() -> list[dict]:
     """Every method, for help() and the DSL Studio reference."""
     out = []
     for kind, table in [("list", LIST_METHODS), ("text", STR_METHODS), ("dict", DICT_METHODS),
-                        ("set", SET_METHODS), ("matrix", MATRIX_METHODS)]:
+                        ("set", SET_METHODS), ("matrix", MATRIX_METHODS), ("tuple", TUPLE_METHODS),
+                        ("json", JSON_METHODS)]:
         for name, (_, _, _, doc) in table.items():
             out.append({"name": f"{kind}.{name}", "doc": doc, "category": "methods"})
     return out
@@ -640,6 +856,8 @@ def _items(value, what="argument") -> list:
     """The items of anything you can loop over, as a list."""
     if isinstance(value, list):
         return value
+    if isinstance(value, tuple):
+        return list(value)
     if isinstance(value, str):
         return list(value)
     if isinstance(value, dict):

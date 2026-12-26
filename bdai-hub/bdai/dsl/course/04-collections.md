@@ -1,9 +1,9 @@
 ---
-title: Text, lists, sets, dicts and matrices
+title: Text, lists, sets, dicts, tuples and matrices
 summary: Storing many values, and the methods that work on them.
-minutes: 14
+minutes: 18
 ---
-# Text, lists, sets, dicts and matrices
+# Text, lists, sets, dicts, tuples and matrices
 
 ## Text
 
@@ -62,15 +62,53 @@ print(a + b, a ! b, a - b, {1, 2} <= a)
 
 ## Dicts
 
-A dict maps keys to values, like a little record:
+A dict maps keys to values. It has **two kinds of key**. A key written without quotes is a field, read with a dot:
 
 ```bdai
 person = {name: "Asha", age: 12}
 person.city = "Pune"
-print(person.name, person["age"], person.get("email", "none"))
+print(person.name, person.age, person.get("email", "none"))
 for key, value in person.items() {
   print(key, "→", value)
 }
+```
+
+Every other key follows Python's rules: text in quotes, numbers, tuples, `true`/`false`/`null`. Read those with brackets. `"c"` and `c` are different keys, and using the wrong one tells you which to use. Functions can be values too, written `name = ...`, and entries can go on separate lines without commas (a comma after the last is fine but optional):
+
+```bdai
+define shout(s) { return s.upper() }
+my_dict = {
+  "a": 2,
+  c: 3,
+  twice = (x) ==> x * 2
+  loud = shout
+  (1, 2): "a tuple key",
+}
+print(my_dict["a"], my_dict.c, my_dict.twice(4), my_dict.loud("hi"), my_dict[(1, 2)])
+print(dict(a = 1), dict(nq a = 1))     # {"a": 1} and {a: 1}
+```
+
+## Tuples
+
+A tuple is like a list that can't change, so it can be a dict key. One item needs a comma: `(4,)` is a tuple, `(4)` is just 4.
+
+```bdai
+point = (3, 4)
+x, y = point                 # unpack it
+print(point[0], len(point), (4,), (4), type(point))
+x, y = y, x                  # swap
+print(x, y, tuple([1, 2]))
+```
+
+## JSON
+
+`JSON {...}` is JSON written straight in (keys in quotes). `.parse()` turns it into a dict; `.dumps()` turns a dict into JSON:
+
+```bdai
+json_dict = JSON {"a": 1, "list": [true, null]}
+python_dict = json_dict.parse()
+print(python_dict["a"])
+print({'a': 2, b: 3,}.dumps())          # {"a": 2, "b": 3}
 ```
 
 ## Matrices

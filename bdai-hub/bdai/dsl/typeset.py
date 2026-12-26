@@ -76,7 +76,27 @@ class MathValue:
         return self.text()
 
     def part(self) -> dict:
-        return {"mathml": self.mathml(), "text": self.text()}
+        part = {"mathml": self.mathml(), "text": self.text()}
+        if self.box[0] == "table" and self.box[2] == "steps":
+            part["lines"] = step_lines_parts(self.box)   # words wrap; only the maths is typeset
+        return part
+
+
+def step_lines_parts(box) -> list:
+    """algebra.steps' working for the console: one line per step, each a list of
+    {"text"} and {"mathml"} pieces, so a long step wraps instead of being cut off."""
+    lines = []
+    for (row,) in box[1]:
+        pieces = []
+        for item in row[1] if row[0] == "row" else [row]:
+            if item[0] == "mtext":
+                pieces.append({"text": item[1]})
+            elif item[0] == "space":
+                pieces.append({"text": " "})
+            else:
+                pieces.append({"mathml": f'<math displaystyle="true">{_mathml(item)}</math>', "text": _text(item)})
+        lines.append(pieces)
+    return lines
 
 
 # ----------------------------------------------------------------- layout

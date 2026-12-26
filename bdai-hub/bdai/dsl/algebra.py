@@ -611,7 +611,8 @@ def _solve_system(texts, say):
         root = rows[i][n] / rows[i][i]
         say(_is(v, root))
         answer[v] = _value(root)
-    return answer
+    from .datatypes import record
+    return record(answer)                    # {x: 7, y: 3}: read as sol.x
 
 
 # ---------------------------------------------------------------------------

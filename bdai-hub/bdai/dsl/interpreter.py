@@ -46,7 +46,8 @@ import time
 from typing import Any, Callable
 
 from . import ast as A
-from .datatypes import DSLSet, Matrix, bound_method, items_of, matrix_op, method_names, set_op
+from .datatypes import (DSLDict, DSLSet, JSONValue, Key, MISSING, Matrix, bound_method, check_key, dict_get,
+                        dict_has, items_of, key_text, matrix_op, method_names, set_op, to_json)
 from .errors import (RENAMED_METHODS, DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError,
                      renamed, suggest)
 from . import numbers as N
@@ -329,6 +330,8 @@ def to_str(value, nested: bool = False) -> str:
         return format_number(value)
     if isinstance(value, complex):
         return N.complex_text(value)
+    if isinstance(value, Key):
+        return str.__str__(value)                  # a non-quoted key: c, never "c"
     if isinstance(value, str):
         if not nested:
             return value
@@ -338,8 +341,11 @@ def to_str(value, nested: bool = False) -> str:
             inner = ", ".join(to_str(v, True) for v in value[:50])
             return f"[{inner}, ... {len(value) - 50} more]"
         return "[" + ", ".join(to_str(v, True) for v in value) + "]"
+    if isinstance(value, tuple):
+        inner = ", ".join(to_str(v, True) for v in value)
+        return f"({inner},)" if len(value) == 1 else f"({inner})"
     if isinstance(value, dict):
-        return "{" + ", ".join(f"{k}: {to_str(v, True)}" for k, v in value.items()) + "}"
+        return "{" + ", ".join(f"{to_str(k, True)}: {to_str(v, True)}" for k, v in value.items()) + "}"
     if hasattr(value, "dsl_str"):
         return value.dsl_str(nested)
     return repr(value)
@@ -352,10 +358,14 @@ def type_name(value) -> str:
         return "bool"
     if isinstance(value, (int, float)):
         return "number"
+    if isinstance(value, Key):
+        return "key"
     if isinstance(value, str):
         return "string"
     if isinstance(value, list):
         return "list"
+    if isinstance(value, tuple):
+        return "tuple"
     if isinstance(value, dict):
         return "dict"
     if isinstance(value, (Function, Builtin)):
@@ -369,7 +379,7 @@ def truthy(value) -> bool:
         return False
     if isinstance(value, (int, float)):
         return value != 0
-    if isinstance(value, (str, list, dict)):
+    if isinstance(value, (str, list, dict, tuple)):
         return len(value) > 0
     if isinstance(value, (DSLSet, Matrix)):
         return value.dsl_len() > 0
@@ -635,6 +645,8 @@ class Interpreter:
         iterable = self.eval(node.iterable, env)
         if isinstance(iterable, dict):
             iterable = list(iterable.keys())
+        elif isinstance(iterable, tuple):
+            iterable = list(iterable)
         elif isinstance(iterable, str):
             iterable = list(iterable)
         elif hasattr(iterable, "dsl_iter"):
@@ -660,7 +672,7 @@ class Interpreter:
             item = list(item)
         if not isinstance(item, list):
             self.error(node, f"for {', '.join(node.names)} in ... needs each item to be a list of "
-                             f"{len(node.names)}, like the [key, value] pairs of d.items(); "
+                             f"{len(node.names)}, like the (key, value) pairs of d.items(); "
                              f"this item is a {type_name(item)}", "TypeError")
         if len(item) != len(node.names):
             self.error(node, f"for {', '.join(node.names)} in ... needs {len(node.names)} values "
@@ -926,7 +938,42 @@ class Interpreter:
         return [self.eval(item, env) for item in node.items]
 
     def eval_DictLit(self, node, env):
-        return {key: self.eval(value, env) for key, value in node.pairs}
+        out = DSLDict()
+        for key, value in node.pairs:
+            if not isinstance(key, Key):            # "a", 1, (1, 2), nq c: the key is a value
+                key = self.eval(key, env)
+                try:
+                    check_key(key)
+                except DSLRuntimeError as exc:
+                    self.error(node, exc.message, exc.error_type)
+            out[key] = self.eval(value, env)
+        return out
+
+    def eval_TupleLit(self, node, env):
+        return tuple(self.eval(item, env) for item in node.items)
+
+    def eval_KeyLit(self, node, env):
+        return Key(node.name)
+
+    def eval_JsonLit(self, node, env):
+        try:
+            return JSONValue(to_json(self.eval(node.expr, env)))
+        except DSLRuntimeError as exc:
+            self.error(node, exc.message, exc.error_type)
+
+    def eval_NamedArg(self, node, env):
+        self.error(node, "name = value only goes inside dict(...)")
+
+    def exec_Unpack(self, node, env):
+        value = self.eval(node.value, env)
+        if isinstance(value, (dict, DSLSet)) or not isinstance(value, (list, tuple, str)):
+            self.error(node, f"{', '.join(node.names)} = ... needs a tuple or list of {len(node.names)} "
+                             f"values, not a {type_name(value)}", "TypeError")
+        if len(value) != len(node.names):
+            self.error(node, f"{', '.join(node.names)} = ... needs {len(node.names)} values, "
+                             f"but got {len(value)}: {to_str(value, True)}", "ValueError")
+        for name, item in zip(node.names, value):
+            self.assign_name(node, env, name, item)
 
     def eval_SetLit(self, node, env):
         try:
@@ -1091,14 +1138,16 @@ class Interpreter:
                     return to_str(a) + to_str(b)       # friendly string building
                 if isinstance(a, list) and isinstance(b, list):
                     return a + b
+                if isinstance(a, tuple) and isinstance(b, tuple):
+                    return a + b
                 if isinstance(a, dict) and isinstance(b, dict):
-                    return {**a, **b}
+                    return DSLDict({**a, **b})
             elif op == "-" and is_num:
                 return a - b
             elif op == "*":
                 if is_num:
                     return a * b
-                if isinstance(a, (str, list)) and isinstance(b, int) and not isinstance(b, bool):
+                if isinstance(a, (str, list, tuple)) and isinstance(b, int) and not isinstance(b, bool):
                     if len(a) * b > 1_000_000:
                         self.error(node, "Result would be too large")
                     return a * b
@@ -1131,12 +1180,22 @@ class Interpreter:
             elif op == "!=":
                 return a != b
             elif op in ("<", ">", "<=", ">="):
-                if is_num or (isinstance(a, str) and isinstance(b, str)):
-                    return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+                if is_num or (isinstance(a, str) and isinstance(b, str)) \
+                        or (isinstance(a, tuple) and isinstance(b, tuple)):
+                    try:
+                        return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+                    except TypeError:
+                        self.error(node, f"Can't compare {to_str(a, True)} and {to_str(b, True)}: "
+                                         "their items are different kinds", "TypeError")
             elif op == "in":
                 if isinstance(b, (DSLSet, Matrix)):
                     return a in b.dsl_iter() if isinstance(b, Matrix) else a in b
-                if isinstance(b, (list, str, dict)):
+                if isinstance(b, dict):
+                    try:
+                        return dict_has(b, a)               # exactly that key: "c" isn't c
+                    except TypeError:
+                        return False                        # a list is never a key
+                if isinstance(b, (list, str, tuple)):
                     if isinstance(b, str) and not isinstance(a, str):
                         self.error(node, "Left side of 'in <string>' must be a string")
                     return a in b
@@ -1152,17 +1211,14 @@ class Interpreter:
         if isinstance(obj, DSLSet):
             self.error(node, "A set has no order, so it has no [index]. "
                              "Use 'x in my_set', or loop over it")
-        if isinstance(obj, (list, str)):
+        if isinstance(obj, (list, str, tuple)):
             if not isinstance(index, int) or isinstance(index, bool):
-                self.error(node, f"List index must be a whole number, got {type_name(index)}")
+                self.error(node, f"{type_name(obj).capitalize()} index must be a whole number, got {type_name(index)}")
             if not -len(obj) <= index < len(obj):
                 self.error(node, f"Index {index} out of range (length {len(obj)})")
             return obj[index]
         if isinstance(obj, dict):
-            if index not in obj:
-                self.error(node, f"Key {to_str(index, True)} not found." +
-                           suggest(str(index), [str(k) for k in obj]))
-            return obj[index]
+            return self.dict_item(node, obj, index)
         if hasattr(obj, "dsl_index"):
             try:
                 return obj.dsl_index(index)
@@ -1171,6 +1227,26 @@ class Interpreter:
                     self.error(node, exc.message)
                 raise
         self.error(node, f"Cannot index into a {type_name(obj)}")
+
+    def dict_item(self, node, d, key, dotted=False):
+        """d[key] (or d.key): only that exact key.  "c" and the non-quoted key c
+        are different keys, so the error says which one is there."""
+        try:
+            value = dict_get(d, key)
+        except TypeError:
+            self.error(node, f"A {type_name(key)} can't be a dict key: it can change. Use a tuple instead",
+                       "TypeError")
+        if value is not MISSING:
+            return value
+        name = node.name if dotted else None
+        if isinstance(key, Key) and dict_has(d, str(key)):
+            self.error(node, f'"{key}" is a quoted key, so read it with brackets: d["{key}"]. '
+                             f"Dots read non-quoted keys ({{{key}: ...}})", "KeyError")
+        if isinstance(key, str) and not isinstance(key, Key) and dict_has(d, Key(key)):
+            self.error(node, f"{key} is a non-quoted key, so read it with a dot: d.{key} "
+                             f'(or d[nq {key}]). "{key}" in quotes is a different key', "KeyError")
+        what = f"'{name}'" if dotted else key_text(key)
+        self.error(node, f"Key {what} not found." + suggest(str(key), [str(k) for k in d]), "KeyError")
 
     def slice(self, node, obj, env):
         """x[start:stop:step], exactly as in Python."""
@@ -1182,7 +1258,7 @@ class Interpreter:
             parts.append(value)
         if parts[2] == 0:
             self.error(node, "A slice step can't be 0")
-        if isinstance(obj, (list, str)):
+        if isinstance(obj, (list, str, tuple)):
             return obj[slice(*parts)]
         if isinstance(obj, Matrix):
             rows = obj.rows[slice(*parts)]
@@ -1194,12 +1270,13 @@ class Interpreter:
     def eval_Member(self, node, env):
         obj = self.eval(node.obj, env)
         if isinstance(obj, dict):
-            if node.name in obj:
-                return obj[node.name]
-            method = bound_method(obj, node.name)
+            value = dict_get(obj, Key(node.name))       # d.c: the non-quoted key c
+            if value is not MISSING:
+                return value
+            method = bound_method(obj, node.name)       # d.keys(), d.dumps() ...
             if method is not None:
                 return method
-            self.error(node, f"Dict has no key '{node.name}'." + suggest(node.name, obj.keys()))
+            self.dict_item(node, obj, Key(node.name), dotted=True)
         if isinstance(obj, (list, str)) and node.name == "length":
             return len(obj)
         if isinstance(obj, complex) and node.name in ("real", "imag", "re", "im"):
@@ -1263,13 +1340,18 @@ class Interpreter:
                     self.error(node, f"Index {to_str(key)} out of range")
                 obj[key] = value
             elif isinstance(obj, dict):
-                obj[key] = value
+                try:
+                    obj[check_key(key)] = value
+                except DSLRuntimeError as exc:
+                    self.error(node, exc.message, exc.error_type)
+            elif isinstance(obj, tuple):
+                self.error(node, "A tuple can't be changed. Make a new one, or use a list", "TypeError")
             else:
                 self.error(node, f"Cannot assign into a {type_name(obj)}")
         else:  # Member
             obj = self.eval(target.obj, env)
             if isinstance(obj, dict):
-                obj[target.name] = value
+                obj[Key(target.name)] = value             # d.c = 3: the non-quoted key c
             elif hasattr(obj, "dsl_set"):
                 obj.dsl_set(target.name, value)
             else:
@@ -1463,9 +1545,22 @@ class Interpreter:
 
     def eval_Call(self, node, env):
         callee = self.eval(node.callee, env)
+        if any(isinstance(arg, A.NamedArg) for arg in node.args):
+            return self.dict_call(node, callee, env)
         args = [self.eval(arg, env) for arg in node.args]
         self.call_env = env               # the caller's scope, for algebra to find constants
         return self.call(callee, args, node)
+
+    def dict_call(self, node, callee, env):
+        """dict(a = 1, nq b = 2): "a" is a quoted key, b a non-quoted one."""
+        if not (isinstance(callee, Builtin) and callee.name == "dict"):
+            self.error(node, "name = value arguments only go to dict(...)")
+        positional = [self.eval(a, env) for a in node.args if not isinstance(a, A.NamedArg)]
+        out = self.call(callee, positional, node)
+        for arg in node.args:
+            if isinstance(arg, A.NamedArg):
+                out[Key(arg.name) if arg.bare else str(arg.name)] = self.eval(arg.value, env)
+        return out
 
     # -- calling functions --------------------------------------------------
     def call(self, callee, args, node):
@@ -1544,6 +1639,7 @@ TYPE_TESTS = {
     "num": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
     "bool": lambda v: isinstance(v, bool),
     "dict": lambda v: isinstance(v, dict),
+    "tuple": lambda v: isinstance(v, tuple),
     "set": lambda v: isinstance(v, DSLSet),
     "matrix": lambda v: isinstance(v, Matrix),
     "function": lambda v: isinstance(v, (Function, Builtin)),

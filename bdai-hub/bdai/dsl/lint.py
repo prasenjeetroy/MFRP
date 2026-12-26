@@ -84,6 +84,8 @@ def _made_names(nodes) -> set:
             made.update(node.params)
         elif isinstance(node, (A.For, A.ListComp)):
             made.update(node.names or [node.var])
+        elif isinstance(node, A.Unpack):
+            made.update(node.names)
         elif isinstance(node, A.Try):
             made.update(alias for _, alias, _ in node.handlers if alias)
         elif isinstance(node, A.GroupDecl):

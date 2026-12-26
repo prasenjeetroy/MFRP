@@ -42,7 +42,7 @@ Try other algorithms in place of `"tree"`, or compare several (Examples 4–9 in
 r = requests.get("https://api.github.com/zen")
 print(r.status_code, r.text)
 p = requests.post("https://httpbin.org/post", {json: {name: "Asha"}})
-print(p.json().json.name)
+print(p.json()["json"]["name"])   # JSON keys are quoted
 ```
 
 ## Where next

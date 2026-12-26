@@ -117,7 +117,7 @@ print(out, j)
 
     def test_dicts_and_members(self):
         self.assertEqual(output('let d = {a: 1, "b c": 2}\nd.z = 3\nprint(d.a + d["b c"] + d.z, keys(d))'),
-                         ['6 ["a", "b c", "z"]'])
+                         ['6 [a, "b c", z]'])
 
     def test_strings(self):
         self.assertEqual(output('print(upper("hi") + "!", format("{} + {}", 1, 2), split("a,b", ","))'),
@@ -635,8 +635,8 @@ class SetTests(unittest.TestCase):
 class DictMethodTests(unittest.TestCase):
     def test_methods(self):
         self.assertEqual(output('d = {a: 1}\nd.update({b: 2})\nprint(d.keys(), d.values(), d.items(), d.get("z", 0), '
-                                'd.pop("a"), d, dict([["k", 1]]))'),
-                         ['["a", "b"] [1, 2] [["a", 1], ["b", 2]] 0 1 {b: 2} {k: 1}'])
+                                'd.pop(nq a), d, dict([["k", 1]]))'),
+                         ['[a, b] [1, 2] [(a, 1), (b, 2)] 0 1 {b: 2} {"k": 1}'])
 
     def test_a_key_wins_over_a_method(self):
         self.assertEqual(output("d = {keys: 5}\nprint(d.keys)"), ["5"])
@@ -861,7 +861,7 @@ class FunctionTests(unittest.TestCase):
                 self.assertIn(better, error_of(src)["message"])
         from bdai.dsl.lint import check
         self.assertIn("'true'", check("print(True)")[0]["message"])
-        self.assertEqual(output('print(reverse({1, 2}), reverse("abc"), sort("cab"), sort({b: 1, a: 2}))'),
+        self.assertEqual(output('print(reverse({1, 2}), reverse("abc"), sort("cab"), sort({"b": 1, "a": 2}))'),
                          ['[2, 1] cba ["a", "b", "c"] ["a", "b"]'])
 
     def test_the_operate_example(self):
@@ -1299,19 +1299,19 @@ class RequestsTests(unittest.TestCase):
     def test_get_with_params_headers_and_json(self):
         src = ('import requests\nr = requests.get("BASE/users", {params: {q: "cats", page: 2}, '
                'headers: {"X-Token": "abc"}})\n'
-               'print(r, r.status_code, r.ok, r.json()["path"], r.json().token, r.headers["content-type"])')
+               'print(r, r.status_code, r.ok, r.json()["path"], r.json()["token"], r.headers["content-type"])')
         self.assertEqual(self.texts(src),
                          ["<Response [200]> 200 true /users?q=cats&page=2 abc application/json"])
 
     def test_post_json_and_form(self):
         src = ('p = requests.post("BASE/p", {json: {name: "Asha", tags: {1, 2}}})\n'
-               'print(p.status_code, p.json().got, p.json().type)\n'
-               'print(requests.post("BASE/p", {data: {a: 1, b: true}}).json().got)')
+               'print(p.status_code, p.json()["got"], p.json()["type"])\n'
+               'print(requests.post("BASE/p", {data: {a: 1, b: true}}).json()["got"])')
         self.assertEqual(self.texts(src), ['201 {"name": "Asha", "tags": [1, 2]} application/json',
                                            "a=1&b=true"])
 
     def test_redirects_status_errors_and_from_import(self):
-        src = ('from requests import get\nr = get("BASE/redirect")\nprint(r.json().path)\n'
+        src = ('from requests import get\nr = get("BASE/redirect")\nprint(r.json()["path"])\n'
                'm = get("BASE/missing")\nprint(m.ok)\n'
                'try { m.raise_for_status() } except HTTPError { print("HTTPError") }\n'
                'try { requests.head("BASE/x").json() } except ValueError { print(err) }')
@@ -2148,6 +2148,93 @@ class ArrowBlockTests(unittest.TestCase):
         self.assertEqual(self.texts("o = (x) ==> {a: x}\nprint(o(2))"), ["{a: 2}"])
 
     def test_mistake_in_block(self):
-        r = run("bad = (x) ==> {\n  let = 3\n}")
+        r = run("bad = (x) ==> {\n  let y = = 3\n}")
         self.assertEqual(r["error"]["kind"], "SyntaxError")
-        self.assertIn("after 'let'", r["error"]["message"])
+        self.assertIn("expected a value", r["error"]["message"].lower())
+
+
+class TupleTests(unittest.TestCase):
+    def test_tuples(self):
+        self.assertEqual(output("print((4,), (4), type((4,)), type((4)), (), (1, 2,), tuple([1, 2]), tuple())"),
+                         ["(4,) 4 tuple number () (1, 2) (1, 2) ()"])
+        self.assertEqual(output("t = (1, 2, 3)\nprint(t[0], t[-1], t[1:], len(t), 2 in t, t + (4,), t * 2)"),
+                         ["1 3 (2, 3) 3 true (1, 2, 3, 4) (1, 2, 3, 1, 2, 3)"])
+        self.assertEqual(output("t = (3, 1, 3)\nprint(t.count(3), t.index(1), (1, 2) < (1, 3), list(t))"),
+                         ["2 1 true [3, 1, 3]"])
+        self.assertIn("can't be changed", error_of("t = (1, 2)\nt[0] = 5")["message"])
+
+    def test_unpacking(self):
+        self.assertEqual(output("a, b = (1, 2)\na, b = b, a\nprint(a, b)"), ["2 1"])
+        self.assertEqual(output('for k, v in {"x": 1}.items() { print(k, v) }'), ["x 1"])
+        self.assertIn("needs 2 values", error_of("a, b = (1, 2, 3)")["message"])
+
+
+class TrailingCommaTests(unittest.TestCase):
+    def test_optional(self):
+        for src, out in (("print([1, 2,])", "[1, 2]"), ("print({1, 2,})", "{1, 2}"), ("print({a: 1,})", "{a: 1}"),
+                         ("print((1, 2,))", "(1, 2)"), ("print(max(1, 2,))", "2"), ("print([\n  1,\n  2,\n])", "[1, 2]"),
+                         ("f = (a, b,) ==> a + b\nprint(f(1, 2,))", "3")):
+            with self.subTest(src=src):
+                self.assertEqual(output(src), [out])
+
+    def test_two_commas_are_an_error(self):
+        for src in ("print([1,, 2])", "print([1, 2,,])", "print({a: 1,, b: 2})", "print((1,,))", "print(max(1,, 2))",
+                    "print([,])", "f = (a,, b) ==> a"):
+            with self.subTest(src=src):
+                err = error_of(src)
+                self.assertEqual(err["kind"], "SyntaxError")
+                self.assertTrue("two commas" in err["message"].lower() or "comma needs" in err["message"].lower(),
+                                err["message"])
+
+
+class DictKeyTests(unittest.TestCase):
+    EXAMPLE = """define any_function() { return "any" }
+my_dict = {
+  "a": 2,
+  "b": 3,
+  c: 3,
+  my_function = define() { return "hi" } # called by my_dict.my_function(),
+  my_any_function = () ==> "arrow" # called by my_dict.my_any_function(),
+  new_function = any_function,
+  (1,): "a tuple", # trailing comma allowed
+}
+"""
+
+    def test_the_users_example(self):
+        out = output(self.EXAMPLE + 'print(my_dict["a"], my_dict.c, my_dict.my_function(), my_dict.my_any_function(), '
+                                    'my_dict.new_function(), my_dict[(1,)])')
+        self.assertEqual(out, ["2 3 hi arrow any a tuple"])
+
+    def test_two_kinds_of_key(self):
+        self.assertEqual(output('d = {"c": 1, c: 2}\nprint(d, d["c"], d.c, d[nq c], len(d))'), ['{"c": 1, c: 2} 1 2 2 2'])
+        self.assertIn("read it with a dot: d.c", error_of('d = {c: 1}\nprint(d["c"])')["message"])
+        self.assertIn('d["c"]', error_of('d = {"c": 1}\nprint(d.c)')["message"])
+        self.assertEqual(output('d = {c: 1}\nprint(nq c in d, "c" in d, type(keys(d)[0]))'), ["true false key"])
+        self.assertEqual(output("d = {}\nd.x = 1\nd[\"y\"] = 2\nprint(d)"), ['{x: 1, "y": 2}'])
+
+    def test_python_keys(self):
+        self.assertEqual(output('d = {1: "one", (1, 2): "pair", null: "none", \'\'\'long\'\'\': 4}\n'
+                                'print(d[1], d[(1, 2)], d[null], d["long"])'), ["one pair none 4"])
+        self.assertEqual(output('print({1: "one", true: "yes"})'), ['{1: "yes"}'])     # 1 == true, as in Python
+        self.assertEqual(output('k = "x"\nprint({(k): 1})'), ['{"x": 1}'])
+        self.assertIn("can't be a dict key", error_of("d = {[1]: 2}")["message"])
+        self.assertIn("can't be a dict key", error_of("d = {}\nd[[1]] = 2")["message"])
+
+    def test_dict_constructor(self):
+        self.assertEqual(output("print(dict(a = 1, b = 2), dict(nq a = 1, nq b = 2), dict([(\"k\", 1)]))"),
+                         ['{"a": 1, "b": 2} {a: 1, b: 2} {"k": 1}'])
+        self.assertIn("only go to dict", error_of("define f(x) { return x }\nf(nq a = 1)")["message"].replace("Only dict() takes", "only go to dict"))
+
+    def test_builtins_still_read_options(self):
+        self.assertEqual(output('print(algebra.solve(["x + y = 10", "x - y = 4"]).x)'), ["7"])
+        out = run('plot(sin, 0, 3, {title: "Waves", points: 20})')
+        self.assertEqual(out["output"][0]["spec"]["title"], "Waves")
+
+    def test_json(self):
+        out = output('j = JSON {"a": 1, "b": [true, null, 2.5]}\nd = j.parse()\n'
+                     "print(j, type(j), d, d[\"a\"], {\'a\': 2, b: 3,}.dumps(), JSON(\"[1, 2]\").parse())")
+        self.assertEqual(out, ['{"a": 1, "b": [true, null, 2.5]} json {"a": 1, "b": [true, null, 2.5]} 1 {"a": 2, "b": 3} [1, 2]'])
+        self.assertIn("JSON keys go in quotes", error_of("j = JSON {a: 1}")["message"])
+        self.assertIn("can't go in JSON", error_of("print({f: (x) ==> x}.dumps())")["message"])
+        self.assertIn("Not valid JSON", error_of('JSON("{a: 1}")')["message"])
+        self.assertEqual(output('print({a: (1, 2)}.dumps(2))')[0].split("\n")[0], "{")

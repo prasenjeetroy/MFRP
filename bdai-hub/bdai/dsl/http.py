@@ -89,7 +89,8 @@ class Response:
 
     def json(self):
         try:
-            return json.loads(self.text)
+            from .datatypes import DSLDict
+            return json.loads(self.text, object_pairs_hook=DSLDict)   # quoted keys: data["name"]
         except ValueError:
             snippet = self.text[:60].replace("\n", " ")
             raise DSLRuntimeError(f"The response is not JSON (it starts: {snippet!r})",
@@ -145,6 +146,8 @@ class HttpClient:
         options = options or {}
         if not isinstance(options, dict):
             _fail('The options are a dict, e.g. {params: {q: "cats"}, headers: {...}}', "TypeError")
+        from .datatypes import py_keys
+        options = py_keys(options)
         unknown = [k for k in options if k not in OPTIONS]
         if unknown:
             _fail(f"Unknown option '{unknown[0]}'; the options are: {', '.join(OPTIONS)}", "ValueError")
