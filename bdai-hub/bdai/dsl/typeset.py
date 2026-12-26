@@ -455,7 +455,8 @@ def _call(node, num):
         top = ("sup", d, order) if order else d
         bottom = ("row", [d, ("sup", var, order) if order else var])
         at = ("sub", ("mo", "|"), ("row", [var, ("mo", "="), lay(args[1])]))
-        return ("row", [("frac", top, bottom), ("fence", "(", body, ")"), at]), PRODUCT
+        inner = body if body[0] == "fence" else ("fence", "(", body, ")")    # d/dx (x³ − 3x), not ((...))
+        return ("row", [("frac", top, bottom), inner, at]), PRODUCT
     if name == "limit" and n in (2, 3):
         body, var = _function_body(args[0], "x", num)
         to = lay(args[1])

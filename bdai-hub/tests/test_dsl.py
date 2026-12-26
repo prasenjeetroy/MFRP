@@ -2048,6 +2048,10 @@ class InlineConstTests(unittest.TestCase):
         self.assertEqual(self.solve("(c + 1)x - 2c = 4"), '["(2c + 4) / (c + 1)"]')
         self.assertEqual(self.solve("k*x + c = 0", "c = inline_const\nk = inline_const\n"), '["-c / k"]')
 
+    def test_formula_with_constants(self):
+        setup = "u = inline_const\nv = inline_const\nt = inline_const\n"
+        self.assertEqual(self.solve("v = u + a*t", setup), '["(-u + v) / t"]')
+
     def test_quadratic(self):
         self.assertEqual(self.solve("x**2 = c"), '["sqrt(c)", "-sqrt(c)"]')
         self.assertEqual(self.solve("x**2 + c*x - 6 = 0"),
@@ -2082,3 +2086,9 @@ class InlineConstTests(unittest.TestCase):
     def test_constant_in_a_function_scope(self):
         src = 'define f() {\n  k = inline_const\n  return algebra.solve("k * x = 1")\n}\nprint(f())'
         self.assertEqual(self.out(src), ['["1 / k"]'])
+
+
+class InlineDerivativeBracketsTests(unittest.TestCase):
+    def test_one_pair_of_brackets(self):
+        out = run("inline derivative((x) ==> x ** 3 - 3 * x, 2) =\ninline derivative((x) ==> x ** 3, 2)")
+        self.assertEqual([o["text"] for o in out["output"]], ["d/(dx)(x³ − 3x)|ₓ₌₂ = 9", "d/(dx)(x³)|ₓ₌₂"])

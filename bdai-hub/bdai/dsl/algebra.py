@@ -533,6 +533,8 @@ def _solve_with_constants(poly, x, consts, say):
     zero = Poly()
     if degree == 1:
         a, rhs = parts[1], -parts.get(0, zero)
+        if _poly_text(a).startswith("-"):              # (v - u) / t, not (u - v) / (-t)
+            a, rhs = -a, -rhs
         say(f"${_times(a, x)} = {_poly_text(rhs)}$")
         if a.is_const():
             answer = _poly_text(rhs * Poly.const(1 / a.const_value()))
