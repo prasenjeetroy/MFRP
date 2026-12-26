@@ -32,8 +32,12 @@ A line starting with `*{{` continues the line above, like `|>` and `.`.
 `t"Hi {name}"` is a TEMPLATE token: the text between the quotes, which the
 parser splits into plain text and the {expressions} to fill in.
 
-`&# ... #&` is a LONG COMMENT, like  in Python: everything from &#
-to the next #& is skipped, over as many lines as it takes.
+`@# ... #@` (or `&# ... #&`) is a LONG COMMENT: everything from @# to the
+next #@ is skipped, over as many lines as it takes or within one line, and
+the code after #@ runs as usual:  x = 1 @# note #@ + 2  is x = 3.
+
+Three quotes (three ' or three ") make a LONG STRING, as in Python: they can run over
+several lines and hold ' and " freely.  t and three quotes is a long template.
 
 `4i`, `4j` and `4@e` are complex, hyperbolic and dual numbers (UNITNUM
 tokens): the unit comes straight after a number, so `i` alone is still an
@@ -122,8 +126,8 @@ class Lexer:
             line, col = self.line, self.col
             if ch in " \t\r":
                 self.advance()
-            elif ch == "&" and self.peek(1) == "#":
-                self._long_comment(line, col)
+            elif ch in "&@" and self.peek(1) == "#":
+                self._long_comment(line, col, ch)
             elif ch == "#":
                 while self.peek() and self.peek() != "\n":
                     self.advance()
@@ -157,11 +161,11 @@ class Lexer:
         self.add("EOF", None, self.line, self.col)
         return self.tokens
 
-    def _long_comment(self, line, col):
-        """&# ... #& -- skip it all, keeping the line count right."""
-        end = self.src.find("#&", self.pos + 2)
+    def _long_comment(self, line, col, mark="@"):
+        """@# ... #@ or &# ... #& -- skip it all, keeping the line count right."""
+        end = self.src.find("#" + mark, self.pos + 2)
         if end < 0:
-            raise DSLSyntaxError("This long comment has no end: close &# with #&", line, col)
+            raise DSLSyntaxError(f"This long comment has no end: close {mark}# with #{mark}", line, col)
         while self.pos < end + 2:
             self.advance()
 
@@ -199,8 +203,8 @@ class Lexer:
             ch = self.src[i]
             if ch in " \t\r\n":
                 i += 1
-            elif self.src.startswith("&#", i):
-                end = self.src.find("#&", i + 2)
+            elif self.src.startswith("&#", i) or self.src.startswith("@#", i):
+                end = self.src.find("#" + ch, i + 2)
                 i = len(self.src) if end < 0 else end + 2
             elif ch == "#":
                 while i < len(self.src) and self.src[i] != "\n":
@@ -242,12 +246,22 @@ class Lexer:
 
     def _string(self, line, col, type_="STRING"):
         quote = self.advance()
+        long = self.peek() == quote and self.peek(1) == quote      # ''' or """: a long string
+        if long:
+            self.advance()
+            self.advance()
         chars = []
         while True:
-            if self.pos >= len(self.src) or self.peek() == "\n":
+            if self.pos >= len(self.src) or (self.peek() == "\n" and not long):
+                if long:
+                    raise DSLSyntaxError(f"This long string has no end: close it with {quote * 3}", line, col)
                 raise DSLSyntaxError("Unterminated string (missing closing quote)", line, col)
             ch = self.advance()
-            if ch == quote:
+            if ch == quote and not long:
+                break
+            if ch == quote and self.src.startswith(quote * 2, self.pos):
+                self.advance()
+                self.advance()
                 break
             if ch == "\\":
                 esc = self.advance() if self.pos < len(self.src) else ""

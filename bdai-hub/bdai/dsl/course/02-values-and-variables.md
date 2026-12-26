@@ -48,6 +48,18 @@ print(t"pi to two places: {3.14159:.2f}")
 print(t"right-aligned: [{42:>6}]")
 ```
 
+Three quotes make a **long string** that can run over several lines and hold `'` and `"` freely, as in Python. `t` works with them too:
+
+```bdai
+poem = '''Roses are red,
+"Violets" are blue,
+it's BDAI Script'''
+print(poem)
+name = "Asha"
+print(t"""Dear {name},
+  Welcome!""")
+```
+
 `{{` and `}}` give plain braces. A backslash escapes the next character: `"\""` is a quote, `"\n"` a new line, `"\t"` a tab.
 
 ## Changing kinds

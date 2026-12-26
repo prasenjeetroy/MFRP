@@ -22,17 +22,18 @@ print("2 + 3 is", 2 + 3)
 
 ## Comments
 
-A `#` starts a comment that runs to the end of the line. `&#` … `#&` is a long comment over as many lines as you like.
+A `#` starts a comment that runs to the end of the line. `@#` … `#@` is a long comment: over as many lines as you like, or just part of one line, and the code after `#@` runs as usual. (`&#` … `#&` works the same way.)
 
 ```bdai
 # This line is ignored
 print("This runs")   # so is this part
 
-&#
+@#
   Everything in here is skipped,
   however many lines it takes.
-#&
-print("Done")
+#@
+x = 1 @# a note in the middle #@ + 2
+print("Done", x)
 ```
 
 ## The editor helps you

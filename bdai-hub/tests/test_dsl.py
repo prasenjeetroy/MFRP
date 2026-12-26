@@ -300,6 +300,7 @@ class ModuleTests(unittest.TestCase):
   let factor = 2
   define scale(n) { return n * factor }
 end
+tools.run()
 print(tools.scale(5), tools.factor, tools)
 tools.factor = 10
 print(tools.scale(5))
@@ -308,7 +309,7 @@ print(scale(1), factor)"""
         self.assertEqual(output(src), ["10 2 <module tools>", "50", "10 10"])
 
     def test_the_example_shape(self):
-        src = "module module_name : start\n# Write your code\nlet hi = \"hello\"\nend\nprint(module_name.hi)"
+        src = "module module_name : start\n# Write your code\nlet hi = \"hello\"\nend\nmodule_name.run()\nprint(module_name.hi)"
         self.assertEqual(output(src), ["hello"])
 
     def test_module_errors(self):
@@ -317,12 +318,44 @@ print(scale(1), factor)"""
             "module m : begin\nend": "expected 'start'",
             "let x = 1\nuse x": "not a module",
             "use nothing": "undefined module",
-            "module m : start\nreturn 1\nend": "directly inside a module",
-            "module m : start\nend\nprint(m.zzz)": "has no field",
+            "module m : start\nreturn 1\nend\nm.run()": "directly inside a module",
+            "module m : start\nend\nm.run()\nprint(m.zzz)": "has no field",
+            "module m : start\nlet a = 1\nend\nprint(m.a)": "hasn't run yet: call m.run() first",
+            "module m : start\nlet a = 1\nend\nuse m": "hasn't run yet",
+            "module m : start\ndefine run() { return 1 }\nend\nm.run()": "can't define 'run'",
         }
         for src, fragment in cases.items():
             with self.subTest(src=src):
                 self.assertIn(fragment, error_of(src)["message"].lower())
+
+
+class ModuleRunTests(unittest.TestCase):
+    def test_runs_only_on_run(self):
+        src = 'module t : start\n  print("t runs")\n  define twice(n) { return n * 2 }\nend\nprint("before")\nt.run()\nprint(t.twice(4))'
+        self.assertEqual(output(src), ["before", "t runs", "8"])
+        self.assertEqual(output('module t : start\n  print("t runs")\nend'), [])          # never run
+
+    def test_run_gives_the_module_and_starts_afresh(self):
+        src = "module t : start\n  let n = 0\n  define twice(x) { return x * 2 }\nend\nprint(t.run().twice(5))\nt.n = 9\nt.run()\nprint(t.n)"
+        self.assertEqual(output(src), ["10", "0"])
+
+
+class LongStringAndCommentTests(unittest.TestCase):
+    def test_long_strings(self):
+        self.assertEqual(output("s = \'\'\'one\ntwo\'\'\'\nprint(s)"), ["one\ntwo"])
+        self.assertEqual(output('print("""She said "hi", it\'s fine""")'), ['She said "hi", it\'s fine'])
+        self.assertEqual(output('n = "A"\nprint(t"""Hi {n},\nbye""")'), ["Hi A,\nbye"])
+        self.assertEqual(output("print(len(\'\'), len(\"\"))"), ["0 0"])
+        self.assertIn("long string has no end", error_of("s = \'\'\'open\nprint(1)")["message"])
+        self.assertEqual(error_of("print(\'\'\'a\nb\'\'\')\nbad here")["line"], 3)
+
+    def test_at_comments(self):
+        self.assertEqual(output("x = 1 @# note #@ + 2\nprint(x)"), ["3"])
+        self.assertEqual(output("@# many\n  lines\n#@\nprint(3)"), ["3"])
+        self.assertEqual(output("@#print(1)#@ print(2)"), ["2"])
+        self.assertEqual(output("x = 1 &# old #& + 1\nprint(x)"), ["2"])
+        self.assertEqual(output('print("@# kept #@")'), ["@# kept #@"])
+        self.assertIn("close @# with #@", error_of("@# open\nprint(1)")["message"])
 
 
 class ContextualKeywordTests(unittest.TestCase):

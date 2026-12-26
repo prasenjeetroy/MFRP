@@ -161,19 +161,28 @@ class Instance:
 
 
 class Module:
-    """`module name : start ... end` -- everything the body defined, under one name."""
+    """`module name : start ... end` -- everything the body defined, under one name.
+
+    A module written in a script waits: its body runs when the script calls
+    name.run(), and only then are its members there.  (`start` is what runs
+    it; saved scripts and built-in modules have none: they are ready.)"""
 
     dsl_type = "module"
 
-    def __init__(self, name, members):
+    def __init__(self, name, members, start=None):
         self.name = name
         self.members = members        # the module scope's own variables
+        self.start = start            # run() for a module written in the script
+        self.ran = start is None
 
     @property
     def dsl_fields(self):
-        return list(self.members)
+        return (["run"] if self.start else []) + list(self.members)
 
     def dsl_member(self, name):
+        if name == "run" and self.start:
+            return Builtin(f"{self.name}.run", lambda interp, args, node: self.start(node),
+                           f"{self.name}.run() -- run the module's code; then its members are there", 0, 0)
         return self.members[name]     # KeyError -> "module has no field ..."
 
     def dsl_set(self, name, value):
@@ -771,14 +780,30 @@ class Interpreter:
         return instance
 
     def exec_ModuleDecl(self, node, env):
-        scope = Environment(env)
-        try:
-            self.execute_block(node.body, scope)
-        except ReturnSignal:
-            self.error(node, "'return' can't be used directly inside a module")
-        except (BreakSignal, ContinueSignal):
-            self.error(node, "'break'/'continue' can't be used directly inside a module")
-        env.define(node.name, Module(node.name, scope.vars))
+        """module name : start ... end -- nothing runs yet: name.run() runs the body."""
+        module = Module(node.name, {})
+
+        def start(call_node):
+            scope = Environment(env)
+            try:
+                self.execute_block(node.body, scope)
+            except ReturnSignal:
+                self.error(node, "'return' can't be used directly inside a module")
+            except (BreakSignal, ContinueSignal):
+                self.error(node, "'break'/'continue' can't be used directly inside a module")
+            if "run" in scope.vars:
+                self.error(node, f"A module can't define 'run': {node.name}.run() is what runs the module. "
+                                 "Give it another name, such as start or main")
+            module.members = scope.vars             # shared: tools.factor = 10 reaches its functions
+                                                    # (run() again: a fresh scope, a fresh start)
+            module.ran = True
+            return module                           # anim.run().countdown(3)
+        module.start, module.ran = start, False
+        env.define(node.name, module)
+
+    def not_run(self, node, module):
+        self.error(node, f"The module '{module.name}' hasn't run yet: call {module.name}.run() first. "
+                         "A module's code runs only when you call run()", "AttributeError")
 
     def exec_Use(self, node, env):
         scope = env.lookup(node.name)
@@ -787,6 +812,8 @@ class Interpreter:
         module = scope.vars[node.name]
         if not isinstance(module, Module):
             self.error(node, f"'{node.name}' is a {type_name(module)}, not a module")
+        if not module.ran:
+            self.not_run(node, module)
         for name, value in module.members.items():
             env.define(name, value)
 
@@ -1185,6 +1212,8 @@ class Interpreter:
             hint = renamed(node.name, RENAMED_METHODS) if RENAMED_METHODS.get(node.name) in names else ""
             self.error(node, f"A {type_name(obj)} has no method '{node.name}'."
                        + (hint or suggest(node.name, names) or f" It has: {', '.join(names)}"))
+        if isinstance(obj, Module) and not obj.ran and node.name != "run":
+            self.not_run(node, obj)
         if hasattr(obj, "dsl_member"):
             try:
                 return obj.dsl_member(node.name)

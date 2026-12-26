@@ -1,7 +1,7 @@
 ---
 title: Groups and modules
 summary: Making your own kinds of object with group, and organising code with modules and import.
-minutes: 12
+minutes: 13
 ---
 # Groups and modules
 
@@ -46,12 +46,15 @@ module geometry : start
   define area(w, h) { return w * h }
   define perimeter(w, h) { return 2 * (w + h) }
 end
+geometry.run()        # now its code runs
 print(geometry.area(3, 4), geometry.perimeter(3, 4))
 use geometry          # copy every member in
 print(area(5, 5))
 ```
 
-The code between `start` and `end` runs once, where the module is written. Whatever it defines (functions, `let` values, groups) is kept under the module's name, so names inside it don't clash with names outside, and `use` copies them all in when you want them without the prefix. An animation toolkit:
+Writing a module doesn't run it: the code between `start` and `end` waits until you call `name.run()`. Until then, `name.area` or `use name` is an error that says to call `run()` first. After `run()`, whatever the module defined (functions, `let` values, groups) is kept under its name, so names inside it don't clash with names outside, and `use` copies them all in when you want them without the prefix. `run()` gives back the module, so `geometry.run().area(2, 3)` works, and calling it again starts the module afresh. A module can't define its own `run`.
+
+An animation toolkit:
 
 ```bdai
 module anim : start
@@ -70,6 +73,7 @@ module anim : start
     print("")
   }
 end
+anim.run()
 anim.typewriter("Get ready")
 anim.countdown(3)
 ```

@@ -422,6 +422,7 @@ module stats : start
     return max(xs) - min(xs)
   }
 end
+stats.run()               # a module's code runs only when you call run()
 
 print("spread:", stats.spread([3, 9, 4]), "version", stats.version)
 use stats

@@ -16,7 +16,7 @@ const LANGS = {
     constants: "true false null pi e inf self err",
     builtins: "print warn inline_var inline_const terms TermError html plot plot3d requests algebra clr_scrn time clock len range map filter reduce sort reverse dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std variance mode sqrt root abs exp log log2 log10 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh sec csc cot erf gamma hypot degrees radians sign clamp floor ceil factorial gcd lcm comb perm is_prime primes factors divisors linspace poly_roots complex hyperbolic dual re im conj arg derivative gradient integral limit solve sigma product str num int float bool list set dict matrix identity zeros any all chr ord divmod bin oct hex isinstance help keys values push pop zip enumerate Error ZeroDivisionError ValueError TypeError IndexError KeyError NameError AttributeError EOFError AssertionError ImportError ConnectionError TimeoutError HTTPError",
     comment: "#",
-    longComment: "&#[^]*?(?:#&|$(?![^]))",     // &# ... #&, over several lines
+    longComment: "@#[^]*?(?:#@|$(?![^]))|&#[^]*?(?:#&|$(?![^]))",     // @# ... #@ and &# ... #&, over several lines
   },
   python: {
     keywords: "def return if elif else while for in break continue and or not import from as class with try except finally raise lambda yield pass global nonlocal assert is async await del",
@@ -50,7 +50,7 @@ function compile(lang) {
   const com = spec.comment.replace(/[/]/g, "\\/");
   const re = new RegExp([
     `(${spec.longComment ? spec.longComment + "|" : ""}${com}.*)`,  // 1 comment
-    `((?:\\b[tfrbnTFRB]{1,2})?"(?:\\\\.|[^"\\\\\\n])*"|(?:\\b[tfrbnTFRB]{1,2})?'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\`)`, // 2 string
+    `((?:\\b[tfrbnTFRB]{1,2})?(?:'''[^]*?(?:'''|$(?![^]))|"""[^]*?(?:"""|$(?![^])))|(?:\\b[tfrbnTFRB]{1,2})?"(?:\\\\.|[^"\\\\\\n])*"|(?:\\b[tfrbnTFRB]{1,2})?'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\`)`, // 2 string
     `(\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[+-]?\\d+)?(?:[ij]|@e|ε)?(?![\\w]))`,  // 3 number (4i, 4j, 4@e too)
     `(@\\w+)`,                                        // 4 decorator
     `([A-Za-z_]\\w*)`,                                // 5 word
@@ -127,7 +127,13 @@ function interpolated(text, lang) {
     if (!wanted || !prefix.includes(wanted)) return null;
     open = "{"; start = prefix.length + 1;
   }
-  const body = text.slice(start, -1), close = text.slice(-1);
+  let quotes = 1;                            // t"""...""": three quotes each end
+  const q = text[start - 1];
+  if (open === "{" && text.startsWith(q.repeat(3), start - 1)) {
+    quotes = text.length - start >= 5 && text.endsWith(q.repeat(3)) ? 3 : 0;
+    start += 2;
+  }
+  const body = text.slice(start, text.length - quotes), close = text.slice(text.length - quotes);
   let out = tok("str", text.slice(0, start)), buf = "", i = 0;
   const flush = () => { if (buf) out += tok("str", buf); buf = ""; };
   while (i < body.length) {

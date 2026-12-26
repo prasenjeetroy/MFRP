@@ -674,8 +674,10 @@ warn("Careful")     # yellow, carries on
 err("Bad input")    # red, stops (try/except can catch it)
 err(true, "Odd")    # red, but carries on
 num(n"pi")          # 3.14159...; also n"e", n"tau"
-&# a long comment,
-   over several lines #&
+@# a long comment, over lines
+   or inside one #@
+s = '''a long string
+over two lines'''
 while x > 0 { x -= 1 }
 d = {k: 5}          # dict: d.k, d.keys()
 l = [1, 2, 3]       # list: l[0], l[-1], l[1:3]
@@ -747,7 +749,8 @@ r = requests.get(url, {params: {q: "cats"}})
 r.status_code; r.json(); r.text   # also post/put/delete
 module tools : start
   define twice(n) { return n * 2 }
-end                 # tools.twice(4), use tools
+end
+tools.run()         # runs it; then tools.twice(4), use tools
 import maths        # a script you saved as "maths"
 from maths import sq, op   # or: from maths import *
 import "My maths" as mm    # a saved name with spaces`;
