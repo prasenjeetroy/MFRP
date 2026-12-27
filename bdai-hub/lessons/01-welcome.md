@@ -4,7 +4,7 @@
 
 BDAI stands for **Big Data + AI**. The Hub is a complete, working system you can read from top to bottom. Nothing is hidden inside a framework: the HTTP server, the login system, every ML algorithm and the language interpreter are written in plain Python using only the standard library, so you can open any file and see exactly how it works.
 
-You told me you already know Python, you want to learn **machine learning**, and you are studying **full-stack development**. This course is built around those three goals:
+The course follows three tracks:
 
 | Goal | Lessons | Apps to play with |
 |---|---|---|

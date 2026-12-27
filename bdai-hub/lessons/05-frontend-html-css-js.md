@@ -2,7 +2,7 @@
 
 > How the Hub's single-page app is built from plain web standards — semantic HTML, CSS variables and grid, ES modules, fetch, a router, a tiny createElement and canvas charts. Everything React does for you, done by hand once.
 
-You are learning full-stack development on Mimo. Frameworks like React come and go, but the platform underneath (DOM, events, fetch, CSS layout) stays the same. The Hub's frontend uses **no framework and no build step**, so everything React normally hides is visible here.
+Frameworks like React come and go, but the platform underneath (DOM, events, fetch, CSS layout) stays the same. The Hub's frontend uses **no framework and no build step**, so everything React normally hides is visible here.
 
 ## 1. One HTML page
 

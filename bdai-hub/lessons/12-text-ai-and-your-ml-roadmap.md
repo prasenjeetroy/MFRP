@@ -155,7 +155,7 @@ Start from lesson 9's comparison table. Train an MLP on MNIST digits, then a sma
 
 ### Stage 6: LLMs and applications
 
-Calling LLM APIs, embeddings and vector search (kNN!), retrieval-augmented generation, and evaluating outputs. Your full-stack skills matter here: most AI products are **web apps around a model**, exactly like this Hub.
+Calling LLM APIs, embeddings and vector search (kNN!), retrieval-augmented generation, and evaluating outputs. Full-stack skills matter here: most AI products are **web apps around a model**, exactly like this Hub.
 
 ## 4. Putting a model behind an API (full-stack + ML)
 

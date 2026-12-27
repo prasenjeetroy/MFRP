@@ -2,7 +2,7 @@
 
 > What actually travels between browser and server, and how bdai/web/framework.py turns it into routes, handlers and middleware — the same ideas as Flask, Express and FastAPI.
 
-On Mimo you write front-end code that calls APIs. This lesson shows what happens on the other side of that call. By the end you will be able to read `bdai/web/framework.py`, about 450 lines that do the core job of Flask.
+Front-end code calls APIs. This lesson shows what happens on the other side of that call. By the end you will be able to read `bdai/web/framework.py`, about 450 lines that do the core job of Flask.
 
 ## 1. HTTP is just text
 
