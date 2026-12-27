@@ -176,7 +176,7 @@ pre.code, .code-block {
 }
 code.inline { background: rgba(130, 160, 255, 0.12); padding: 1px 6px; border-radius: 5px; color: #e2e8ff; }
 .tok-kw { color: #c792ea; } .tok-str { color: #c3e88d; } .tok-num { color: #f78c6c; }
-.tok-com { color: #2f9e5b; font-style: normal; } .tok-fn { color: #82aaff; } .tok-op { color: #89ddff; }
+.tok-com { color: #6a9955; font-style: normal; }   /* Colab's dark-theme comment green */ .tok-fn { color: #82aaff; } .tok-op { color: #89ddff; }
 .tok-bi { color: #ffcb6b; } .tok-const { color: #ff9cac; } .tok-dec { color: #ffcb6b; }
 
 /* ---------------------------------------------------------------- toasts */
