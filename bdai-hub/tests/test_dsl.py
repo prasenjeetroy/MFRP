@@ -2024,6 +2024,11 @@ class InlineVarTests(unittest.TestCase):
                           ("inline 2*3", "2 × 3"), ("inline 2*x", "2x")):
             self.assertEqual(self.out(src), [text], src)
         self.assertEqual(self.out("x = inline_var\ny = 7 * x**4\nprint(x * 2, 2 * y)"), ["2x 14x⁴"])
+        for src, text in (("inline 4*x/2", "2x"), ("inline 6*x/4", "3x/2"), ("inline 2*x/2", "x"),
+                          ("inline -4*x/2", "−2x"), ("inline 4*x/(2*y)", "2x/y"), ("inline 3*x/2/2", "3x/4"),
+                          ("inline x/2", "x/2"), ("inline 3*x/2", "3x/2"), ("inline 4/2", "4/2")):
+            self.assertEqual(self.out(src), [text], src)
+        self.assertEqual(self.out("x = inline_var\nprint(4*x/2, -6*x/4, 10*x**2/5)"), ["2x −3x/2 2x²"])
         # numbers of two or more digits in the working stay whole (14x, not 1 × 4x)
         self.assertEqual(self.out('inline @{algebra.steps("14x = 28")}'),
                          ["Solve 14x = 28; Everything on one side: 14x − 28 = 0; 14x = 28; x = 28/14; x = 2"])

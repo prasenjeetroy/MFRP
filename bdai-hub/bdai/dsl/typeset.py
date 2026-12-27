@@ -423,9 +423,61 @@ def tidy_product(node):
     return A.Unary("-", body) if coef < 0 else body
 
 
+def _whole_coefficient(node):
+    """4 * x -> (4, x); x -> (1, x); 6 -> (6, None).  None when a number in it isn't whole."""
+    factors = _factors(node, [])
+    coef, rest = 1, []
+    for f in factors:
+        v = _number_factor(f)
+        if v is None:
+            rest.append(f)
+        elif isinstance(v, int) or (isinstance(v, float) and v.is_integer()):
+            coef *= int(v)
+        else:
+            return None
+    body = None
+    for f in rest:
+        body = f if body is None else A.Binary("*", body, f)
+    return coef, body
+
+
+def _with_coefficient(coef, body):
+    """coef * body as a flat product: 2 * x * y, -x, 3."""
+    out = A.Number(abs(coef)) if abs(coef) != 1 or body is None else None
+    for f in (_factors(body, []) if body is not None else []):
+        out = f if out is None else A.Binary("*", out, f)
+    return A.Unary("-", out) if coef < 0 else out
+
+
+def tidy_division(node):
+    """4x/2 -> 2x, 6x/4 -> 3x/2, 4x/(2y) -> 2x/y: whole numbers above and below
+    the line are cancelled.  A division of numbers only (8/2, a step of the
+    working) is left as written."""
+    left, right = node.left, node.right
+    if isinstance(left, A.Binary) and left.op == "/":      # 3x/2/2 is 3x/(2 * 2)
+        left, right = left.left, A.Binary("*", left.right, right)
+    top, bottom = _whole_coefficient(left), _whole_coefficient(right)
+    if top is None or bottom is None or (top[1] is None and bottom[1] is None):
+        return node
+    (a, upper), (b, lower) = top, bottom
+    if b == 0 or a == 0:
+        return node
+    g = math.gcd(a, b) * (-1 if b < 0 else 1)
+    if g == 1 and left is node.left:
+        return node
+    a, b = a // g, b // g
+    numerator = _with_coefficient(abs(a), upper)
+    out = numerator if b == 1 and lower is None else A.Binary("/", numerator, _with_coefficient(b, lower))
+    return A.Unary("-", out) if a < 0 else out                 # −3x/2, not (−3x)/2
+
+
 def _binary(node, num):
     if node.op == "*":
         tidy = tidy_product(node)
+        if tidy is not node:
+            return _lay(tidy, num)
+    if node.op == "/":
+        tidy = tidy_division(node)
         if tidy is not node:
             return _lay(tidy, num)
     op = node.op
