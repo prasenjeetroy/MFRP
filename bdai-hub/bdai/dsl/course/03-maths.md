@@ -114,6 +114,8 @@ inline x + 2 * x + 3                 # x + 2x + 3, as written
 inline [x + 2 * x + 3]               # 3x + 3
 inline [4 * x / (6 * x)]             # 2/3
 inline [(x ** 2 - 1) / (x - 1)]      # x + 1
+inline [(x + y) * a / ((x + y) * b)] # a/b: the shared bracket cancels
+inline [(x ** 2 - y ** 2) / (x + y)] # x − y
 x = inline_var
 r = 3 * x + 3
 inline @{x + 3 * r + 3}              # x + 3(3x + 3) + 3

@@ -2040,7 +2040,12 @@ class InlineVarTests(unittest.TestCase):
                           ("inline [x/2 + x/3]", "5x/6"), ("inline [6*x**2*y/(4*x*y**3)]", "3x/(2y²)"),
                           ("inline [(x+y)**2 - (x-y)**2]", "4xy"), ("inline [x + sin(x) + 2*x]", "3x + sin(x)"),
                           ("inline [sin(x + 2*x)]", "sin(3x)"), ("inline [2*x + x = 6*2]", "3x = 12"),
-                          ("inline [x - x]", "0"), ("inline [eq]", "[eq]"), ("inline [1, 2]", "[1, 2]")):
+                          ("inline [x - x]", "0"), ("inline [eq]", "[eq]"), ("inline [1, 2]", "[1, 2]"),
+                          # shared brackets cancel, in any number of letters
+                          ("inline [(x + y)*a/((x + y)*b)]", "a/b"), ("inline [(x**2 - y**2)/(x + y)]", "x − y"),
+                          ("inline [(a*x + a*y)/(b*x + b*y)]", "a/b"), ("inline [(x + y)**3/(x + y)**2]", "x + y"),
+                          ("inline [(x**3 - y**3)/(x**2 + x*y + y**2)]", "x − y"), ("inline [(y - x)/(x - y)]", "−1"),
+                          ("inline [(x + y)/(x - y)]", "(x + y)/(x − y)"), ("inline [(x + y)/(y - x)]", "−(x + y)/(x − y)")):
             self.assertEqual(self.out(src), [text], src)
         src = "x = inline_var\nr = 3*x + 3\n"
         self.assertEqual(self.out(src + "inline @{x + 3*r + 3}"), ["x + 3(3x + 3) + 3"])   # as built

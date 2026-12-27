@@ -783,6 +783,10 @@ def simplify(node):
     if bottom.is_const():
         c = bottom.const_value()
         return _poly_node(top * _poly_const(1 / c if isinstance(c, _Fraction) else 1.0 / c), atoms)
+    names = _letters(top)
+    lead = top.terms[max(top.terms, key=lambda m: (sum(p for _, p in m), _lex(m, names)))]
+    if lead < 0 and len(top.terms) > 1:      # −(x + y)/(x − y), not (−x − y)/(x − y)
+        return A.Unary("-", A.Binary("/", _poly_node(-top, atoms), _poly_node(bottom, atoms)))
     return A.Binary("/", _poly_node(top, atoms), _poly_node(bottom, atoms))
 
 
@@ -862,21 +866,19 @@ def _cancel(top, bottom):
         divide = lambda poly: Poly({tuple((v, p - shared.get(v, 0)) for v, p in m if p - shared.get(v, 0) > 0): c
                                     for m, c in poly.terms.items()})
         top, bottom = divide(top), divide(bottom)
-    # one letter: a common polynomial factor
-    names = set(top.variables()) | set(bottom.variables())
-    if exact and len(names) == 1 and not bottom.is_const() and not top.is_const():
-        (x,) = names
-        g = _poly_gcd(top.coefficients(x), bottom.coefficients(x))
-        if len(g) > 1:
-            top = _from_coeffs(_exact_divide(top.coefficients(x), g), x)
-            bottom = _from_coeffs(_exact_divide(bottom.coefficients(x), g), x)
+    # a common polynomial factor, in any number of letters: (x + y)a / ((x + y)b) is a/b
+    if exact and not bottom.is_const() and not top.is_const():
+        g = _mgcd(top, bottom)
+        if not g.is_const():
+            top, bottom = _mdivide(top, g), _mdivide(bottom, g)
     # numbers: whole-number coefficients with nothing in common, bottom positive
     if exact:
         top_c, bottom_c = _content(top), _content(bottom)
         ratio = top_c / bottom_c
         top = Poly({m: c / top_c * ratio.numerator for m, c in top.terms.items()})
         bottom = Poly({m: c / bottom_c * ratio.denominator for m, c in bottom.terms.items()})
-        lead = bottom.terms[max(bottom.terms, key=lambda m: (sum(p for _, p in m), m))]
+        names = _letters(bottom)                 # the term shown first: highest power, x before y
+        lead = bottom.terms[max(bottom.terms, key=lambda m: (sum(p for _, p in m), _lex(m, names)))]
         if lead < 0:
             top, bottom = -top, -bottom
     return top, bottom
@@ -892,41 +894,6 @@ def _content(poly):
     for v in dens:
         d = lcm(d, v)
     return _Fraction(n or 1, d)
-
-
-def _poly_gcd(a, b):
-    """gcd of two polynomials given as coefficient lists (highest power first), monic."""
-    def trim(p):
-        while p and p[0] == 0:
-            p = p[1:]
-        return p
-    a, b = trim(list(a)), trim(list(b))
-    while b:
-        r = list(a)
-        while len(r) >= len(b) and r:
-            factor = r[0] / b[0]
-            for k in range(len(b)):
-                r[k] -= factor * b[k]
-            r = trim(r[1:]) if r[0] == 0 else trim(r)
-        a, b = b, r
-    return [c / a[0] for c in a] if a else [_Fraction(1)]
-
-
-def _exact_divide(a, g):
-    a, out = list(a), []
-    while len(a) >= len(g):
-        factor = a[0] / g[0]
-        out.append(factor)
-        for k in range(len(g)):
-            a[k] -= factor * g[k]
-        a = a[1:]
-    return out
-
-
-def _from_coeffs(coeffs, x):
-    from .algebra import Poly
-    n = len(coeffs) - 1
-    return Poly({(((x, n - k),) if n - k else ()): c for k, c in enumerate(coeffs)})
 
 
 def _poly_node(poly, atoms):
@@ -967,3 +934,109 @@ def _term_node(c, mono, atoms):
     if isinstance(c, _Fraction) and c.denominator != 1:       # 2x/3
         return A.Binary("/", out, A.Number(c.denominator))
     return out
+
+
+# -- gcd of polynomials in several letters (exact Fraction coefficients) ------
+# The usual recursive method: pick a main letter, write both polynomials with
+# coefficients that are polynomials in the other letters, take out their
+# contents (gcd of those coefficients, found the same way), and run Euclid's
+# algorithm on what is left using pseudo-remainders, which never divide.
+def _letters(*polys):
+    return sorted({v for p in polys for m in p.terms for v, _ in m})
+
+
+def _lex(m, names):
+    powers = dict(m)
+    return tuple(powers.get(v, 0) for v in names)
+
+
+def _mdivide(a, b):
+    """a / b when b divides a exactly, else None."""
+    from .algebra import Poly
+    names = _letters(a, b)
+    lead_b = max(b.terms, key=lambda m: _lex(m, names))
+    lb, quotient, rest = _lex(lead_b, names), Poly(), a
+    while rest.terms:
+        lead = max(rest.terms, key=lambda m: _lex(m, names))
+        la = _lex(lead, names)
+        if any(x < y for x, y in zip(la, lb)):
+            return None
+        step = Poly({tuple((v, e) for v, e in zip(names, (x - y for x, y in zip(la, lb))) if e):
+                     rest.terms[lead] / b.terms[lead_b]})
+        quotient, rest = quotient + step, rest - step * b
+    return quotient
+
+
+def _in_letter(p, v):
+    """p as {power of v: coefficient polynomial in the other letters}."""
+    from .algebra import Poly
+    out = {}
+    for m, c in p.terms.items():
+        k = dict(m).get(v, 0)
+        rest = tuple((name, e) for name, e in m if name != v)
+        out.setdefault(k, Poly())
+        out[k] = out[k] + Poly({rest: c})
+    return out
+
+
+def _monic(p):
+    """Scaled so the numbers have nothing in common and the leading one is positive."""
+    from .algebra import Poly
+    if not p.terms:
+        return p
+    names = _letters(p)
+    c = _content(p)
+    lead = p.terms[max(p.terms, key=lambda m: _lex(m, names))]
+    sign = -1 if lead < 0 else 1
+    return Poly({m: v / c * sign for m, v in p.terms.items()})
+
+
+def _mgcd(a, b, depth=0):
+    from .algebra import Poly
+    one = Poly.const(_Fraction(1))
+    if not a.terms:
+        return _monic(b) if b.terms else one
+    if not b.terms:
+        return _monic(a)
+    names = _letters(a, b)
+    if not names or depth > 12:
+        return one
+    v = names[0]
+    if v not in _letters(a):
+        return _mgcd(a, _vcontent(b, v, depth), depth + 1)
+    if v not in _letters(b):
+        return _mgcd(_vcontent(a, v, depth), b, depth + 1)
+    ca, cb = _vcontent(a, v, depth), _vcontent(b, v, depth)
+    pa, pb = _mdivide(a, ca), _mdivide(b, cb)
+    common = _mgcd(ca, cb, depth + 1)
+    while pb.terms and _degree(pb, v) > 0:
+        r = _pseudo_remainder(pa, pb, v)
+        pa, pb = pb, (_mdivide(r, _vcontent(r, v, depth)) if r.terms else r)
+    g = pa if not pb.terms else one        # a constant remainder: nothing in common in v
+    g = _mdivide(g, _vcontent(g, v, depth)) if g.terms and not g.is_const() else one
+    return _monic(common * g)
+
+
+def _vcontent(p, v, depth):
+    """gcd of p's coefficients as a polynomial in v."""
+    from .algebra import Poly
+    g = Poly()
+    for coeff in _in_letter(p, v).values():
+        g = _mgcd(g, coeff, depth + 1)
+    return g if g.terms else Poly.const(_Fraction(1))
+
+
+def _degree(p, v):
+    return max((dict(m).get(v, 0) for m in p.terms), default=0)
+
+
+def _pseudo_remainder(a, b, v):
+    from .algebra import Poly
+    db = _degree(b, v)
+    lb = _in_letter(b, v)[db]
+    while a.terms and _degree(a, v) >= db:
+        da = _degree(a, v)
+        la = _in_letter(a, v)[da]
+        shift = Poly({((v, da - db),) if da - db else (): _Fraction(1)})
+        a = lb * a - la * shift * b
+    return a
