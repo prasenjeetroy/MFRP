@@ -1208,6 +1208,11 @@ class Parser:
     def _inline_body(self, t):
         if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
             self.error("inline needs something to write as maths: inline sqrt(a) + 1 / 2")
+        if self.tok.type == "IDENT" and self.tok.value == "_" and not self.at_end_of_statement(1):
+            self.advance()                       # inline _ @{eq}: exactly as written
+            inner = self._inline_body(t)
+            inner.raw = True
+            return inner
         if self.check_op("["):                   # inline [x + 2 * x]: simplified as a whole
             simplified = self.inline_simplified(t)
             if simplified is not None:

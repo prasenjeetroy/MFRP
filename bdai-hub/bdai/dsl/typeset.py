@@ -53,6 +53,7 @@ ARROWS = {"=>": "⇒", "->": "→", "<=>": "⇔", "<=": "⇐"}     # inline "=>"
 # While an inline is laid out, @{expression} needs the interpreter to work the
 # expression out: eval_Inline puts a function here (per thread, per run).
 EVALUATE = contextvars.ContextVar("inline_evaluate", default=None)
+RAW = contextvars.ContextVar("inline_raw", default=False)      # inline _ ...: nothing worked out
 
 # How tightly each kind of expression binds, to know where brackets go back in
 # (the syntax tree has no brackets: a * (b + c) is just Binary(*, a, Binary(+, ...))).
@@ -150,6 +151,8 @@ def _lay(node, num):
         return ("mtext", node.value), ATOM
     if isinstance(node, A.Splice):
         return _splice(node, num)
+    if isinstance(node, A.Named):                     # y = x ** 2 + c, inside 3y: shown as y
+        return _name(node.name), ATOM
     if isinstance(node, A.Bool):
         return ("mtext", "true" if node.value else "false"), ATOM
     if isinstance(node, A.Null):
@@ -219,7 +222,8 @@ def _splice(node, num):
     if isinstance(value, str):
         return math_box(value), ATOM                 # eq = "x + 2 = 4"; inline @{eq}
     if getattr(value, "dsl_type", None) == "symbol" and hasattr(value, "node"):
-        return _lay(value.node, num)
+        # @{eq}: like terms collected, numbers worked out, y kept as y;  _ @{eq}: as built
+        return _lay(value.node if RAW.get() else plain_simplify(value.node), num)
     box = value_box(value, num)
     return box, (NEGATIVE if box_is_negative(box) else ATOM)
 
@@ -472,11 +476,11 @@ def tidy_division(node):
 
 
 def _binary(node, num):
-    if node.op == "*":
+    if node.op == "*" and not RAW.get():
         tidy = tidy_product(node)
         if tidy is not node:
             return _lay(tidy, num)
-    if node.op == "/":
+    if node.op == "/" and not RAW.get():
         tidy = tidy_division(node)
         if tidy is not node:
             return _lay(tidy, num)
@@ -739,19 +743,23 @@ def _evaluate_splice(node):
     return evaluate(node.expr)
 
 
-def _resolve(node):
-    """@{...} inside the brackets: put the value's formula in its place."""
+def _resolve(node, consts):
+    """@{...} inside the brackets: put the value's formula in its place
+    (and the formulas of the letters stored in it: y becomes x ** 2 + c)."""
+    if isinstance(node, A.Named):
+        return _resolve(node.node, consts)
     if isinstance(node, A.Splice):
         value = _evaluate_splice(node)
         if getattr(value, "dsl_type", None) == "symbol" and hasattr(value, "node"):
-            return value.node
+            consts |= set(getattr(value, "consts", ()))
+            return _resolve(value.node, consts)
         if isinstance(value, str) and not hasattr(value, "step_lines"):
             return math_node(value)
         if isinstance(value, (int, float, complex)) and not isinstance(value, bool):
             from .symbolic import node_of
             return node_of(value)
         return node                                     # steps, a matrix...: shown as it is
-    return _map_children(node, _resolve)
+    return _map_children(node, lambda child: _resolve(child, consts))
 
 
 def _map_children(node, fn):
@@ -773,21 +781,35 @@ def _map_children(node, fn):
     return _replace(node, **changes) if changes else node
 
 
-def simplify(node):
-    node = _resolve(node)
+def simplify(node, plain=False):
+    """inline [ ... ]: everything (y's formula put in, brackets multiplied out,
+    shared brackets cancelled).  plain=True is @{eq} without brackets: like
+    terms collected and numbers worked out, but a stored formula stays its
+    letter (y), a bracket stays a bracket, and the terms keep their order."""
+    consts = set()
+    node = node if plain else _resolve(node, consts)
     atoms = []
-    rational = _to_rational(node, atoms)
+    rational = _to_rational(node, atoms, plain)
     if rational is None:
         return node
-    top, bottom = _cancel(*rational)
+    brackets = {f"\0{k}" for k, (atom, _) in enumerate(atoms) if _is_sum(atom)}
+    top, bottom = _cancel(*rational, shared_brackets=not plain, keep=brackets if plain else ())
+    if plain and not bottom.is_const() and len(top.terms) > 1 and _is_sum(node):
+        # x/(x + 1) + 1: plain inline doesn't add fractions over letters; each term on its own
+        return _map_children(node, plain_simplify)
+    show = lambda poly: _poly_node(poly, atoms, keep_order=plain, last=consts)
     if bottom.is_const():
         c = bottom.const_value()
-        return _poly_node(top * _poly_const(1 / c if isinstance(c, _Fraction) else 1.0 / c), atoms)
+        return show(top * _poly_const(1 / c if isinstance(c, _Fraction) else 1.0 / c))
     names = _letters(top)
     lead = top.terms[max(top.terms, key=lambda m: (sum(p for _, p in m), _lex(m, names)))]
     if lead < 0 and len(top.terms) > 1:      # −(x + y)/(x − y), not (−x − y)/(x − y)
-        return A.Unary("-", A.Binary("/", _poly_node(-top, atoms), _poly_node(bottom, atoms)))
-    return A.Binary("/", _poly_node(top, atoms), _poly_node(bottom, atoms))
+        return A.Unary("-", A.Binary("/", show(-top), show(bottom)))
+    return A.Binary("/", show(top), show(bottom))
+
+
+def plain_simplify(node):
+    return simplify(node, plain=True)
 
 
 def _poly_const(c):
@@ -795,9 +817,10 @@ def _poly_const(c):
     return Poly.const(c)
 
 
-def _atom(node, atoms):
+def _atom(node, atoms, plain=False):
     """sin(x), sqrt(2), i ...: one more 'letter' for the polynomial maths."""
-    node = _map_children(node, simplify)                # sin(x + 2x) is sin(3x)
+    if not isinstance(node, A.Named):
+        node = _map_children(node, lambda child: simplify(child, plain))   # sin(x + 2x) is sin(3x)
     for k, (seen, _) in enumerate(atoms):
         if seen == node:
             return f"\0{k}"
@@ -805,33 +828,48 @@ def _atom(node, atoms):
     return f"\0{len(atoms) - 1}"
 
 
-def _to_rational(node, atoms):
-    """node as (top, bottom) polynomials, or None if it isn't maths at all."""
+def _is_sum(node):
+    return isinstance(node, A.Binary) and node.op in ("+", "-") or \
+        (isinstance(node, A.Unary) and node.op == "-" and _is_sum(node.operand))
+
+
+def _to_rational(node, atoms, plain=False):
+    """node as (top, bottom) polynomials, or None if it isn't maths at all.
+    plain: a stored formula (y) and a bracket that would be multiplied out
+    (3(x + 1), (x + 1)², 1/(x + 1)) stay whole, as one more letter."""
     from .algebra import Poly
     from .symbolic import _coefficient
     one = Poly.const(_Fraction(1))
+    if plain and (isinstance(node, A.Named) or (isinstance(node, A.Binary) and node.op == "**" and _is_sum(node.left))):
+        return Poly.var(_atom(node, atoms, plain)), one
+    if isinstance(node, A.Named):
+        return _to_rational(node.node, atoms, plain)
+    def part(child, keep_bracket):
+        if plain and keep_bracket and _is_sum(child):   # 3(x + 1) + 2(x + 1) is 5(x + 1)
+            return Poly.var(_atom(child, atoms, plain)), one
+        return _to_rational(child, atoms, plain)
     if isinstance(node, A.Number):
         c = _coefficient(node.value)
         return None if c is None else (Poly.const(c), one)
     if isinstance(node, A.Name):
         return Poly.var(node.id), one
     if isinstance(node, A.Unary) and node.op == "-":
-        inner = _to_rational(node.operand, atoms)
+        inner = _to_rational(node.operand, atoms, plain)
         return None if inner is None else (-inner[0], inner[1])
     if isinstance(node, A.Binary) and node.op in ("+", "-", "*", "/", "**"):
-        left = _to_rational(node.left, atoms)
+        left = part(node.left, node.op == "*")
         if left is None:
             return None
         if node.op == "**":
-            power = _to_rational(node.right, atoms)
+            power = _to_rational(node.right, atoms, plain)
             n = None
             if power is not None and power[0].is_const() and power[1].is_const():
                 n = power[0].const_value() / power[1].const_value()
             if n is not None and n == int(n) and abs(n) <= 50:
                 top, bottom = left
                 return (top ** int(n), bottom ** int(n)) if n >= 0 else (bottom ** -int(n), top ** -int(n))
-            return Poly.var(_atom(node, atoms)), one
-        right = _to_rational(node.right, atoms)
+            return Poly.var(_atom(node, atoms, plain)), one
+        right = part(node.right, node.op in ("*", "/"))
         if right is None:
             return None
         (a, b), (c, d) = left, right
@@ -845,11 +883,11 @@ def _to_rational(node, atoms):
             return None                                  # / 0: leave it as written
         return a * d, b * c
     if isinstance(node, (A.Call, A.UnitNumber, A.Splice)) or (isinstance(node, A.Unary) and node.op == "±"):
-        return Poly.var(_atom(node, atoms)), one
+        return Poly.var(_atom(node, atoms, plain)), one
     return None
 
 
-def _cancel(top, bottom):
+def _cancel(top, bottom, shared_brackets=True, keep=()):
     """Cancel what the top and bottom share: numbers, letters, and (in one
     letter) any common polynomial factor, so (x**2 - 1)/(x - 1) is x + 1."""
     from .algebra import Poly
@@ -865,13 +903,13 @@ def _cancel(top, bottom):
     for m in list(top.terms) + list(bottom.terms):
         powers = dict(m)
         shared = powers if shared is None else {v: min(p, powers.get(v, 0)) for v, p in shared.items()}
-    shared = {v: p for v, p in (shared or {}).items() if p > 0}
+    shared = {v: p for v, p in (shared or {}).items() if p > 0 and v not in keep}   # plain: brackets stay
     if shared:
         divide = lambda poly: Poly({tuple((v, p - shared.get(v, 0)) for v, p in m if p - shared.get(v, 0) > 0): c
                                     for m, c in poly.terms.items()})
         top, bottom = divide(top), divide(bottom)
     # a common polynomial factor, in any number of letters: (x + y)a / ((x + y)b) is a/b
-    if exact and not bottom.is_const() and not top.is_const():
+    if shared_brackets and exact and not bottom.is_const() and not top.is_const():
         g = _mgcd(top, bottom)
         if not g.is_const():
             top, bottom = _mdivide(top, g), _mdivide(bottom, g)
@@ -900,14 +938,16 @@ def _content(poly):
     return _Fraction(n or 1, d)
 
 
-def _poly_node(poly, atoms):
-    """A polynomial as a syntax tree, highest powers first: 3x² − 2x/3 + 1."""
+def _poly_node(poly, atoms, keep_order=False, last=()):
+    """A polynomial as a syntax tree, highest powers first: 3x² − 2x/3 + 1
+    (keep_order: the terms in the order they were first written)."""
     if not poly.terms:
         return A.Number(0)
-    names = poly.variables()
+    names = sorted(poly.variables(), key=lambda v: v in last)   # constants (inline_const) after x
     # highest power first; terms with sin(x) and the like after the plain letters
-    order = sorted(poly.terms, key=lambda m: (any(v.startswith("\0") for v, _ in m), -sum(p for _, p in m),
-                                              tuple(-dict(m).get(v, 0) for v in names)))
+    order = list(poly.terms) if keep_order else \
+        sorted(poly.terms, key=lambda m: (any(v.startswith("\0") for v, _ in m), -sum(p for _, p in m),
+                                          tuple(-dict(m).get(v, 0) for v in names)))
     out = None
     for m in order:
         c = poly.terms[m]

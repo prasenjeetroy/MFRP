@@ -521,8 +521,11 @@ class Interpreter:
 
     def eval_Inline(self, node, env):
         token = T.EVALUATE.set(lambda expr: self.eval(expr, env))      # for @{...}
+        raw = T.RAW.set(node.raw)
         try:
-            if node.simplify:                                          # inline [ ... ]
+            if node.raw:                                               # inline _ ...: as written
+                expr, rhs = node.expr, node.rhs
+            elif node.simplify:                                          # inline [ ... ]
                 expr, rhs = T.simplify_inline(node.expr, node.rhs)
             elif node.compute:          # inline 1 / 3 + 1 / 6 = : the sum as written, then its value
                 expr, rhs = node.expr, node.rhs
@@ -539,6 +542,7 @@ class Interpreter:
             raise
         finally:
             T.EVALUATE.reset(token)
+            T.RAW.reset(raw)
         return T.MathValue(box)
 
     def eval_InlineLine(self, node, env):
@@ -1392,9 +1396,11 @@ class Interpreter:
             return self.ask_until_valid(node, env, name)
         value = self.eval(node, env)
         if value is S.UNNAMED or (isinstance(value, Builtin) and value.name == "inline_var"):
-            return S.Symbolic.symbol(name)            # x = inline_var: the maths symbol x
+            return S.Symbolic.symbol(name).named(name)   # x = inline_var: the maths symbol x
         if value is S.UNNAMED_CONST or (isinstance(value, Builtin) and value.name == "inline_const"):
-            return S.Symbolic.symbol(name, const=True)   # c = inline_const: a constant symbol
+            return S.Symbolic.symbol(name, const=True).named(name)   # c = inline_const: a constant
+        if isinstance(value, S.Symbolic):
+            return value.named(name)                  # y = x ** 2 + c: 3 * y later shows 3y
         return value
 
     def ask_until_valid(self, node, env, name):

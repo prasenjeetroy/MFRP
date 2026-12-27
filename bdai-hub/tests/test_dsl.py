@@ -2010,7 +2010,7 @@ class InlineVarTests(unittest.TestCase):
 
     def test_symbols_build_formulas(self):
         src = "x = inline_var\nr = 3 * x\ny = x ** 2\nn = 3 * r + 4 * y\n"
-        self.assertEqual(self.out(src + "print(r, type(r), n)"), ["3x symbol 9x + 4x²"])
+        self.assertEqual(self.out(src + "print(r, type(r), n)"), ["3x symbol 3r + 4y"])
         self.assertEqual(self.out(src + "print(n in terms(x))"), ["4x² + 9x"])
         self.assertEqual(self.out(src + "inline @{r in terms(x)} + 1 = 0"), ["3x + 1 = 0"])
         self.assertEqual(self.out(src + "print(sqrt(x) + 1, (x + 1) ** 2 in terms(x), x - x in terms(x))"),
@@ -2034,7 +2034,8 @@ class InlineVarTests(unittest.TestCase):
                           ("inline 0.5*x*2", "x"), ("inline 2*(7*x**4)", "14x⁴"), ("inline (x + 1)*2", "2(x + 1)"),
                           ("inline 2*3", "6"), ("inline 2*x", "2x")):
             self.assertEqual(self.out(src), [text], src)
-        self.assertEqual(self.out("x = inline_var\ny = 7 * x**4\nprint(x * 2, 2 * y)"), ["2x 14x⁴"])
+        self.assertEqual(self.out("x = inline_var\ny = 7 * x**4\nprint(x * 2, 2 * y, inline [@{2 * y}])"),
+                         ["2x 2y 14x⁴"])
         for src, text in (("inline 4*x/2", "2x"), ("inline 6*x/4", "3x/2"), ("inline 2*x/2", "x"),
                           ("inline -4*x/2", "−2x"), ("inline 4*x/(2*y)", "2x/y"), ("inline 3*x/2/2", "3x/4"),
                           ("inline x/2", "x/2"), ("inline 3*x/2", "3x/2"), ("inline 4/2", "2")):
@@ -2059,10 +2060,30 @@ class InlineVarTests(unittest.TestCase):
                           ("inline [(x + y)/(x - y)]", "(x + y)/(x − y)"), ("inline [(x + y)/(y - x)]", "−(x + y)/(x − y)")):
             self.assertEqual(self.out(src), [text], src)
         src = "x = inline_var\nr = 3*x + 3\n"
-        self.assertEqual(self.out(src + "inline @{x + 3*r + 3}"), ["x + 3(3x + 3) + 3"])   # as built
+        self.assertEqual(self.out(src + "inline @{x + 3*r + 3}"), ["x + 3r + 3"])          # r stays r
         self.assertEqual(self.out(src + "inline [@{x + 3*r + 3}]"), ["10x + 12"])
         self.assertEqual(self.out('eq = "x + 2x = 4 + 2"\ninline [@{eq}]'), ["3x = 6"])
         self.assertEqual(self.out("c = inline_const\nx = inline_var\nprint(inline [@{c*x + 2*c*x}])"), ["3cx"])
+
+    def test_three_ways_to_show_a_formula(self):
+        src = ("x = inline_var\nc = inline_const\ny = x**2 + c\n"
+               "eq = 3 * x ** 2 + 2 * y + 3 * y + 2 * x + c\n")
+        self.assertEqual(self.out(src + 'print(inline c, "is a constant and", inline y = @{y})'),
+                         ["c is a constant and y = x² + c"])
+        self.assertEqual(self.out(src + "print(inline _ @{eq})\nprint(inline @{eq})\nprint(inline [@{eq}])"),
+                         ["3x² + 2y + 3y + 2x + c",      # _: exactly as built
+                          "3x² + 5y + 2x + c",           # like terms collected, y stays y, order kept
+                          "8x² + 2x + 6c"])              # [ ]: y's formula put in, simplified
+        src = "x = inline_var\ny = x\n"
+        self.assertEqual(self.out(src + "inline @{x + 3*y + 2*y/2}\ninline [@{x + 3*y + 2*y/2}]"), ["x + 4y", "5x"])
+        x = "x = inline_var\n"
+        for code, text in (("inline @{3*(x + 1) + 2*(x + 1)}", "5(x + 1)"), ("inline @{4*x/(6*x)}", "2/3"),
+                           ("inline @{1/x + 1/x}", "2/x"), ("inline @{x/(x + 1) + 1}", "x/(x + 1) + 1"),
+                           ("inline [@{x/(x + 1) + 1}]", "(2x + 1)/(x + 1)"),
+                           ("inline [@{2*(x+1)/(x+1)}]", "2"), ("inline _ x*2", "x × 2"), ("inline _ 2 + 3", "2 + 3"),
+                           ("print(x*2 + x)", "3x")):
+            self.assertEqual(self.out(x + code), [text], code)
+        self.assertEqual(self.out('t = inline_var("theta")\nprint(2*t)'), ["2θ"])     # a symbol is not a stored formula
 
     def test_pi_cancels(self):
         self.assertEqual(self.out("inline [pi/pi]\ninline [2*pi*x/(4*pi)]"), ["1", "x/2"])

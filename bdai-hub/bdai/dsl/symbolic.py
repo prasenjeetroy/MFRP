@@ -31,19 +31,32 @@ class Symbolic:
     """A formula in maths symbols: x, 3x, sqrt(x) + 1, ..."""
     dsl_type = "symbol"
 
-    def __init__(self, node, names, consts=()):
+    def __init__(self, node, names, consts=(), label=None):
         self.node = node
         self.names = frozenset(names)
         self.consts = frozenset(consts) & self.names   # c = inline_const: a fixed, unknown number
+        self.label = label        # y = x ** 2 + c: the name it was stored in (shown inside bigger formulas)
+        self.fresh = False        # inline_var("theta"): a new symbol, not yet stored anywhere
 
     @classmethod
     def symbol(cls, name, const=False):
-        return cls(A.Name(name), {name}, {name} if const else ())
+        out = cls(A.Name(name), {name}, {name} if const else ())
+        out.fresh = True
+        return out
+
+    def named(self, name):
+        """This formula stored as `name`: inside a bigger formula it is shown as name."""
+        if self.fresh:                         # t = inline_var("theta"): t is the symbol θ itself
+            self.fresh = False
+            return self
+        if isinstance(self.node, A.Name) and self.node.id == name:
+            return self
+        return Symbolic(self.node, self.names, self.consts, name)
 
     def dsl_str(self, nested=False):
         from .interpreter import format_number
-        from .typeset import _text, layout
-        return _text(layout(self.node, format_number))
+        from .typeset import _text, layout, plain_simplify
+        return _text(layout(plain_simplify(self.node), format_number))
 
 
 class Terms:
@@ -75,7 +88,7 @@ UNNAMED_CONST = Unnamed(True)
 def node_of(value):
     """The syntax tree for a value inside a formula."""
     if isinstance(value, Symbolic):
-        return value.node
+        return A.Named(value.label, value.node) if value.label else value.node
     if isinstance(value, bool) or value is None:
         raise DSLRuntimeError(f"A formula can't hold {str(value).lower() if value is not None else 'null'}: "
                               "use numbers and maths symbols", error_type="TypeError")
@@ -148,6 +161,8 @@ def to_poly(node):
         return None if c is None else Poly.const(c)
     if isinstance(node, A.Name):
         return Poly.var(node.id)
+    if isinstance(node, A.Named):                       # y inside 3y: its formula
+        return to_poly(node.node)
     if isinstance(node, A.Unary) and node.op == "-":
         inner = to_poly(node.operand)
         return None if inner is None else -inner

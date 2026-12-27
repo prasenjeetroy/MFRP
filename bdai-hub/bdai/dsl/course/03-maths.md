@@ -107,6 +107,18 @@ v = w in terms(x) *{{if TermError print("w can't be written in terms of x alone"
 
 ## Simplifying with [ ]
 
+A formula held in a variable can be shown three ways:
+
+```
+x = inline_var
+c = inline_const
+y = x ** 2 + c
+eq = 3 * x ** 2 + 2 * y + 3 * y + 2 * x + c
+inline _ @{eq}       # 3x² + 2y + 3y + 2x + c: exactly as built
+inline @{eq}         # 3x² + 5y + 2x + c: like terms collected, y stays y
+inline [@{eq}]       # 8x² + 2x + 6c: y's formula put in, then simplified
+```
+
 On its own, `inline` shows the maths as you wrote it, except that arithmetic with plain numbers is worked out: `2 + 3` is 5, `2 ** 3` is 8, `6 / 4` is 3/2, `x * 2` is 2x and `4 * x / 2` is 2x. Terms with letters are not collected, nothing cancels and nothing is multiplied out. Put the maths in **square brackets** to simplify it as a whole: brackets are multiplied out, like terms collected, and common factors cancelled. For a variable's value, use `[@{...}]` (plain `[eq]` is just the letters eq in a list):
 
 ```bdai

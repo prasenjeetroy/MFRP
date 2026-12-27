@@ -223,6 +223,15 @@ class Inline(Node):
     rhs: list = field(default_factory=list)     # inline a = b = c: [b, c]
     compute: bool = False
     simplify: bool = False                      # inline [x + 2 * x]: shown simplified, 3x
+    raw: bool = False                           # inline _ @{eq}: exactly as written, nothing worked out
+
+
+@dataclass
+class Named(Node):
+    """A formula stored in a variable, used inside a bigger one: with
+    y = x ** 2 + c, the y in 3 * y.  Shown as y; inline [ ] puts the formula in."""
+    name: str
+    node: Node
 
 
 @dataclass
