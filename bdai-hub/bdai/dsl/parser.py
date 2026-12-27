@@ -561,9 +561,10 @@ class Parser:
         return self.node(A.Let, t, name, self.expression())
 
     def params(self) -> tuple[list[str], dict]:
-        """(a, items: list, n: int *{{if ValueError print("n is a whole number")}}*)
+        """(a, items: list, n: int *{{if ValueError print("n is a whole number")}}*, b = 1)
 
-        Gives the names and {name: ParamCheck} for the ones with a type or checks."""
+        Gives the names and {name: ParamCheck} for the ones with a type, checks
+        or a default value (b = 1, or b: int = 1)."""
         self.expect_op("(", " to start the parameter list")
         params, checks = [], {}
         while not self.check_op(")"):
@@ -578,6 +579,13 @@ class Parser:
             if self.check_op(":"):
                 self.advance()
                 kind = self.expect_ident(f" after '{name}:' (a type, e.g. {name}: list)")
+            default = None
+            if self.check_op("="):                   # a = 1: the value when the call leaves it out
+                self.advance()
+                default = self.conditional()
+            elif any(c.default is not None for c in checks.values()):
+                self.error(f"'{name}' needs a default value too: once a parameter has one "
+                           f"(name = value), every parameter after it needs one")
             if self.check_op("*{{"):
                 self.advance()
                 clauses = self.catch_clauses()
@@ -585,8 +593,8 @@ class Parser:
                     self.error("Inside *{{ }}* write which error to catch, e.g. "
                                f"{name}: list *{{{{if ValueError print(\"{name} should be a list\")}}}}*")
                 self.expect_op("}}*", " to close the error handler")
-            if kind is not None or clauses:
-                checks[name] = self.node(A.ParamCheck, t, kind, clauses)
+            if kind is not None or clauses or default is not None:
+                checks[name] = self.node(A.ParamCheck, t, kind, clauses, default)
             if not self.check_op(")"):
                 self.expect_op(",", " between parameters")
         self.advance()
@@ -1038,15 +1046,15 @@ class Parser:
                 return expr
 
     def call_arg(self, callee):
-        """One argument.  dict(a = 1) and dict(nq a = 1) name a key."""
+        """One argument.  dict(a = 1) and dict(nq a = 1) name a key; add(b = 5) names a parameter."""
         t = self.tok
         bare = t.type == "IDENT" and t.value == "nq" and self.peek_tok().type in ("IDENT", "KEYWORD")
         name_tok = self.peek_tok() if bare else t
         after = self.peek_tok(2 if bare else 1)
         named = name_tok.type in ("IDENT", "KEYWORD") and after.type == "OP" and after.value == "="
         is_dict = isinstance(callee, A.Name) and callee.id == "dict"
-        if named and (bare or is_dict):
-            if not is_dict:
+        if named and (bare or is_dict or name_tok.type == "IDENT"):
+            if bare and not is_dict:
                 self.error("Only dict() takes nq name = value: dict(nq a = 1)")
             if bare:
                 self.advance()

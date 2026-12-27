@@ -313,9 +313,11 @@ class ChainEnd(Node):
 class ParamCheck(Node):
     """define f(items: list *{{if ValueError print("Give a list")}}*) { }
 
-    kind: the type the argument must be (or None); clauses: as in Guard."""
+    kind: the type the argument must be (or None); clauses: as in Guard;
+    default: define f(a = 1): the value used when the call leaves a out (or None)."""
     kind: str | None
     clauses: list
+    default: Node | None = None
 
 
 @dataclass

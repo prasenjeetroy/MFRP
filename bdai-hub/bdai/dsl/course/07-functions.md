@@ -16,6 +16,25 @@ print(greet("Asha", "Hello"))
 
 `return` gives a value back. A function without `return` gives back `null`.
 
+## Default values and named arguments
+
+`name = value` in the brackets gives a parameter a **default value**, used when the call leaves it out. In a call, `name = value` gives an argument by its name, in any order:
+
+```bdai
+define add(a = 1, b = 1) {
+  return a + b
+}
+print(add(), add(5), add(2, 3))     # 2 6 5
+print(add(b = 10))                  # 11: a keeps its default
+
+define box(width, height = width * 2) {
+  return t"{width} x {height}"
+}
+print(box(3), box(3, height = 1))   # 3 x 6  3 x 1
+```
+
+Once a parameter has a default, the ones after it need one too. A default is worked out at each call, so it can use the parameters before it (`height = width * 2`), and `items = []` gives a new list each time. Plain arguments come first, then the named ones.
+
 ## Short functions
 
 `(params) ==> expression` is a function in one line. With one parameter the brackets are optional:

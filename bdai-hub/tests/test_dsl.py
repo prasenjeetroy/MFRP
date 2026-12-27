@@ -2181,6 +2181,34 @@ class TupleTests(unittest.TestCase):
         self.assertIn("needs 2 values", error_of("a, b = (1, 2, 3)")["message"])
 
 
+class DefaultParamTests(unittest.TestCase):
+    def test_defaults_and_named_arguments(self):
+        src = "define add(a = 1, b = 1) {\n  return a + b\n}\nprint(add(), add(5), add(2, 3), add(b = 10), add(4, b = 6))"
+        self.assertEqual(output(src), ["2 6 5 11 10"])
+        self.assertEqual(output('define greet(name, greeting = "Hello") { return t"{greeting}, {name}!" }\n'
+                                'print(greet("Ada"), greet(greeting = "Hey", name = "Bo"))'), ["Hello, Ada! Hey, Bo!"])
+        self.assertEqual(output("f = (a, b = 2) ==> a * b\nprint(f(3), f(3, 3))"), ["6 9"])
+        self.assertEqual(output("define box(w, h = w * 2) { return [w, h] }\nprint(box(3), box(3, 1))"), ["[3, 6] [3, 1]"])
+        self.assertEqual(output("define f(n, items = []) {\n  items.send(n)\n  return items\n}\nprint(f(1), f(2))"),
+                         ["[1] [2]"])                 # a new list at each call
+        self.assertEqual(output('define f(a: int = 5) { return a }\nprint(f(), f(2))'), ["5 2"])
+        self.assertIn("should be an int", error_of('define f(a: int = 5) { return a }\nf("x")')["message"])
+        group = ("group P {\n  define __constructor__(x = 0, y = 0) { self.x = x; self.y = y }\n"
+                 '  @show() ==> t"({self.x}, {self.y})"\n}\nprint(P().show(), P(1).show(), P(y = 5).show())')
+        self.assertEqual(output(group), ["(0, 0) (1, 0) (0, 5)"])
+
+    def test_mistakes(self):
+        self.assertIn("needs a default value too", error_of("define f(a = 1, b) { }")["message"])
+        self.assertIn("takes 1-2 arguments, got 0", error_of("define f(a, b = 1) { }\nf()")["message"])
+        self.assertIn("got 3", error_of("define f(a, b = 1) { }\nf(1, 2, 3)")["message"])
+        self.assertIn("no parameter called 'z'", error_of("define f(a) { }\nf(z = 1)")["message"])
+        self.assertIn("got 'a' twice", error_of("define f(a) { }\nf(1, a = 2)")["message"])
+        self.assertIn("(missing: a)", error_of("define f(a, b = 1) { }\nf(b = 2)")["message"])
+        self.assertIn("plain arguments first", error_of("define f(a = 1, b = 2) { }\nf(b = 1, 3)")["message"])
+        self.assertIn("only go to dict", error_of("max(a = 1)")["message"])
+        self.assertEqual(output("print(dict(a = 1, nq b = 2))"), ['{"a": 1, b: 2}'])
+
+
 class GroupFieldTests(unittest.TestCase):
     def test_fields_with_or_without_let(self):
         src = "group P {\n  x = 1\n  let y = 2\n  define total() { return self.x + self.y }\n}\nprint(P().total())"

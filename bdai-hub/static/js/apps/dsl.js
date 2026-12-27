@@ -659,6 +659,8 @@ define add(a, b) {      # function
 define hi(name) {   # a function
   return t"Hi, {name}"
 }
+define add(a = 1, b = 1) { return a + b }
+add(b = 5)          # default values; arguments by name
 define total(xs: list *{{if ValueError print("A list!")}}*) { }
                     # a type (and checks) for a parameter
 define f(p: list *{{if ValueError and p != "Hi" print("No")}}*) { }

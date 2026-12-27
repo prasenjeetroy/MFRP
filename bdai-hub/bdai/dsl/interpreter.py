@@ -780,15 +780,15 @@ class Interpreter:
         methods = {m.name: m for m in node.methods}
         env.define(node.name, Group(node.name, node.fields, methods, env, self.file))
 
-    def instantiate(self, group, args, node):
+    def instantiate(self, group, args, node, named=None):
         instance = Instance(group)
         for name, default in group.fields:
             instance.fields[name] = None if default is None else self.eval(default, group.closure)
         if "__constructor__" in group.methods:
-            self.call(group.bind(instance, "__constructor__"), args, node)
-        elif args:
+            self.call(group.bind(instance, "__constructor__"), args, node, named)
+        elif args or named:
             self.error(node, f"{group.name} has no __constructor__, so it takes no values "
-                             f"(got {len(args)})")
+                             f"(got {len(args) + len(named or {})})")
         return instance
 
     def exec_ModuleDecl(self, node, env):
@@ -1561,9 +1561,28 @@ class Interpreter:
         return self.call(callee, args, node)
 
     def dict_call(self, node, callee, env):
-        """dict(a = 1, nq b = 2): "a" is a quoted key, b a non-quoted one."""
+        """dict(a = 1, nq b = 2): "a" is a quoted key, b a non-quoted one.
+        add(b = 5): a named argument to a function you made."""
+        if isinstance(callee, (Function, Group)):
+            positional, named = [], {}
+            for arg in node.args:
+                if isinstance(arg, A.NamedArg):
+                    if arg.bare:
+                        self.error(arg, "nq only goes in dict(...): write name = value", "TypeError")
+                    if arg.name in named:
+                        self.error(arg, f"'{arg.name}' is given twice", "TypeError")
+                    named[arg.name] = self.eval(arg.value, env)
+                elif named:
+                    self.error(arg, "Put the plain arguments first, then the name = value ones", "SyntaxError")
+                else:
+                    positional.append(self.eval(arg, env))
+            self.call_env = env
+            if isinstance(callee, Group):
+                return self.instantiate(callee, positional, node, named)
+            return self.call(callee, positional, node, named)
         if not (isinstance(callee, Builtin) and callee.name == "dict"):
-            self.error(node, "name = value arguments only go to dict(...)")
+            self.error(node, "name = value arguments only go to dict(...) and to functions you made "
+                             "with define or ==>")
         positional = [self.eval(a, env) for a in node.args if not isinstance(a, A.NamedArg)]
         out = self.call(callee, positional, node)
         for arg in node.args:
@@ -1572,7 +1591,7 @@ class Interpreter:
         return out
 
     # -- calling functions --------------------------------------------------
-    def call(self, callee, args, node):
+    def call(self, callee, args, node, named=None):
         if isinstance(callee, ErrorText):           # err("...") inside a handler
             callee = self._builtins["err"]
         if isinstance(callee, Builtin) and callee.category == "math" \
@@ -1597,9 +1616,22 @@ class Interpreter:
             except (ValueError, TypeError, ZeroDivisionError, KeyError, IndexError) as exc:
                 self.error(node, f"{callee.name}(): {exc}")
         if isinstance(callee, Function):
-            if len(args) != len(callee.params):
-                self.error(node, f"{callee.name}() takes {len(callee.params)} arguments, "
-                                 f"got {len(args)}")
+            defaults = {n: c.default for n, c in callee.checks.items() if c.default is not None}
+            named = named or {}
+            for name in named:
+                if name not in callee.params:
+                    self.error(node, f"{callee.name}() has no parameter called '{name}'. "
+                                     f"Its parameters are: {', '.join(callee.params) or 'none'}", "TypeError")
+                if callee.params.index(name) < len(args):
+                    self.error(node, f"{callee.name}() got '{name}' twice: as argument "
+                                     f"{callee.params.index(name) + 1} and as {name} = ...", "TypeError")
+            given = len(args) + len(named)
+            missing = [p for p in callee.params[len(args):] if p not in named and p not in defaults]
+            if len(args) > len(callee.params) or missing:
+                need = len(callee.params) - len(defaults)
+                expected = str(need) if not defaults else f"{need}-{len(callee.params)}"
+                extra = f" (missing: {', '.join(missing)})" if missing and given else ""
+                self.error(node, f"{callee.name}() takes {expected} arguments, got {given}{extra}")
             self.depth += 1
             if self.depth > self.max_depth:
                 self.depth = 0
@@ -1610,6 +1642,9 @@ class Interpreter:
                 scope.define(name, value)
             caller_file, self.file = self.file, callee.origin
             try:
+                for name in callee.params[len(args):]:     # named, else the default (worked out now,
+                    scope.define(name, named[name] if name in named     # so b = a * 2 can use a)
+                                 else self.eval(defaults[name], scope))
                 if callee.checks:
                     caught = self.check_params(callee, scope, node)
                     if caught is not None:          # say what was wrong; the body doesn't run

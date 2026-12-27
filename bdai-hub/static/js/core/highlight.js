@@ -17,6 +17,7 @@ const LANGS = {
     builtins: "print warn tuple JSON nq inline_var inline_const terms TermError html plot plot3d requests algebra clr_scrn time clock len range map filter reduce sort reverse dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std variance mode sqrt root abs exp log log2 log10 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh sec csc cot erf gamma hypot degrees radians sign clamp floor ceil factorial gcd lcm comb perm is_prime primes factors divisors linspace poly_roots complex hyperbolic dual re im conj arg derivative gradient integral limit solve sigma product str num int float bool list set dict matrix identity zeros any all chr ord divmod bin oct hex isinstance help keys values push pop zip enumerate Error ZeroDivisionError ValueError TypeError IndexError KeyError NameError AttributeError EOFError AssertionError ImportError ConnectionError TimeoutError HTTPError",
     comment: "#",
     longComment: "@#[^]*?(?:#@|$(?![^]))|&#[^]*?(?:#&|$(?![^]))",     // @# ... #@ and &# ... #&, over several lines
+    numVar: true,      // n{name}: the number name held in a variable
   },
   python: {
     keywords: "def return if elif else while for in break continue and or not import from as class with try except finally raise lambda yield pass global nonlocal assert is async await del",
@@ -53,8 +54,9 @@ function compile(lang) {
     `((?:\\b[tfrbnTFRB]{1,2})?(?:'''[^]*?(?:'''|$(?![^]))|"""[^]*?(?:"""|$(?![^])))|(?:\\b[tfrbnTFRB]{1,2})?"(?:\\\\.|[^"\\\\\\n])*"|(?:\\b[tfrbnTFRB]{1,2})?'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\`)`, // 2 string
     `(\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[+-]?\\d+)?(?:[ij]|@e|ε)?(?![\\w]))`,  // 3 number (4i, 4j, 4@e too)
     `(@\\w+)`,                                        // 4 decorator
-    `([A-Za-z_]\\w*)`,                                // 5 word
-    `(\\\\\\\\|\\*\\{\\{|\\}\\}\\*|==>|-->|\\|>|=>|==|!=|<=|>=|\\*\\*|\\+\\/-|[-+*/%=<>!?@±])`,    // 6 operator
+    `(${spec.numVar ? "(?<![\\w.])n\\{\\s*[A-Za-z_]\\w*\\s*\\}" : "(?!)"})`,  // 5 n{name}
+    `([A-Za-z_]\\w*)`,                                // 6 word
+    `(\\\\\\\\|\\*\\{\\{|\\}\\}\\*|==>|-->|\\|>|=>|==|!=|<=|>=|\\*\\*|\\+\\/-|[-+*/%=<>!?@±])`,    // 7 operator
   ].join("|"), "g" + (spec.caseInsensitive ? "i" : ""));
   const norm = (s) => (spec.caseInsensitive ? s.toLowerCase() : s);
   cache[lang] = {
@@ -181,13 +183,18 @@ export function highlight(code, lang = "bdai") {
     }
     else if (m[3]) cls = "num";
     else if (m[4]) cls = "dec";
-    else if (m[5]) {
-      const w = norm(m[5]);
+    else if (m[5]) {                           // n{name}: n{ } coloured, the name a plain variable
+      const [, open, name, close] = /^(n\{\s*)(\w+)(\s*\})$/.exec(m[0]);
+      out += tok("const", open) + escapeHtml(name) + tok("const", close);
+      continue;
+    }
+    else if (m[6]) {
+      const w = norm(m[6]);
       if (kw.has(w)) cls = "kw";
       else if (consts.has(w)) cls = "const";
       else if (bi.has(w)) cls = "bi";
       else if (code[last] === "(") cls = "fn";
-    } else if (m[6]) cls = "op";
+    } else if (m[7]) cls = "op";
     out += cls ? `<span class="tok-${cls}">${text}</span>` : text;
     if (m[0].length === 0) re.lastIndex++;
   }
