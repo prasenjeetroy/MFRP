@@ -4,7 +4,7 @@ bdai.dsl.symbolic -- maths symbols: x = inline_var.
     x = inline_var            # x is a symbol now, not a number
     r = 3 * x                 # r is the formula 3x
     y = x ** 2
-    n = 3 * r + 4 * y         # 3(3x) + 4x², kept as it was built
+    n = 3 * r + 4 * y         # 9x + 4x²: numbers in a product are multiplied (see typeset.tidy_product)
     m = n in terms(x)         # 4x² + 9x: multiplied out and collected
     inline @{m} = 0           # shown as maths
 

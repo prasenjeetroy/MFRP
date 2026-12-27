@@ -225,7 +225,8 @@ def _splice(node, num):
 
 
 # ------------------------------------------------- maths written as text
-_MATH_TOKEN = re.compile(r"\s*(?:(\d+\.?\d*(?:e[+-]?\d+)?[ij]?(?![A-Za-z_])|\.\d+[ij]?(?![A-Za-z_])|\d+\.?\d*)"
+# (?![\w.]): a whole number only, so 14x is 14 * x (not 1 * 4x after backtracking)
+_MATH_TOKEN = re.compile(r"\s*(?:(\d+\.?\d*(?:e[+-]?\d+)?[ij]?(?![\w.])|\.\d+[ij]?(?![\w.])|\d+\.?\d*)"
                          r"|([A-Za-z_]\w*)|(\*\*|\+/-|<=|>=|!=|==|[-+*/^()=×·±,<>≤≥≠%]))")
 _OPS = {"^": "**", "×": "*", "·": "*", "+/-": "±", "≤": "<=", "≥": ">=", "≠": "!="}
 _WORDS = set(GREEK) | {"pi", "inf", "sqrt", "root", "abs", "exp", "log", "ln", "sin", "cos", "tan"}
@@ -382,7 +383,51 @@ def _starts_with_number(box):
     return box[0] == "mn" or box == ("mo", "−")
 
 
+def _number_factor(node):
+    """2 or -2 in a product, as a number (else None)."""
+    if isinstance(node, A.Number) and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, A.Unary) and node.op == "-" and isinstance(node.operand, A.Number):
+        return -node.operand.value
+    return None
+
+
+def _factors(node, out):
+    if isinstance(node, A.Binary) and node.op == "*":
+        _factors(node.left, out)
+        _factors(node.right, out)
+    else:
+        out.append(node)
+    return out
+
+
+def tidy_product(node):
+    """x * 2 -> 2x and 2 * 7 * x**4 -> 14x^4: the numbers in a product are
+    multiplied together and put in front, as in maths.  A product of numbers
+    only (2 * 3) is left as written."""
+    factors = _factors(node, [])
+    numbers = [v for v in map(_number_factor, factors) if v is not None]
+    rest = [f for f in factors if _number_factor(f) is None]
+    if not numbers or not rest or (len(numbers) == 1 and _number_factor(factors[0]) is not None):
+        return node
+    coef = 1
+    for v in numbers:
+        coef *= v
+    if coef == 0:
+        return node
+    if isinstance(coef, float) and coef.is_integer():
+        coef = int(coef)
+    body = A.Number(abs(coef)) if abs(coef) != 1 else None
+    for f in rest:                                   # 2 * a * b, built left to right like the parser
+        body = f if body is None else A.Binary("*", body, f)
+    return A.Unary("-", body) if coef < 0 else body
+
+
 def _binary(node, num):
+    if node.op == "*":
+        tidy = tidy_product(node)
+        if tidy is not node:
+            return _lay(tidy, num)
     op = node.op
     (left, lp), (right, rp) = _lay(node.left, num), _lay(node.right, num)
     if op in ("+", "-", "±"):
@@ -399,7 +444,7 @@ def _binary(node, num):
         left, right = _wrap(left, lp, PRODUCT), _wrap(right, rp, PRODUCT + 1)
         if box_is_negative(right):
             right = ("fence", "(", right, ")")
-        # 2x, 3 sin(x), x y: written side by side; 2 × 3 and x × 2 keep a ×
+        # 2x, 3 sin(x), x y: written side by side; 2 × 3 keeps a × (x * 2 became 2x above)
         times = [] if not _starts_with_number(right) and not right[0] == "mtext" else [("mo", "×")]
         return ("row", [left] + times + [right]), PRODUCT
     if op == "%":

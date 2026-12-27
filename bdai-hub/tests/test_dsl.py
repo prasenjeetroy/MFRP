@@ -2010,12 +2010,23 @@ class InlineVarTests(unittest.TestCase):
 
     def test_symbols_build_formulas(self):
         src = "x = inline_var\nr = 3 * x\ny = x ** 2\nn = 3 * r + 4 * y\n"
-        self.assertEqual(self.out(src + "print(r, type(r), n)"), ["3x symbol 3(3x) + 4x²"])
+        self.assertEqual(self.out(src + "print(r, type(r), n)"), ["3x symbol 9x + 4x²"])
         self.assertEqual(self.out(src + "print(n in terms(x))"), ["4x² + 9x"])
         self.assertEqual(self.out(src + "inline @{r in terms(x)} + 1 = 0"), ["3x + 1 = 0"])
         self.assertEqual(self.out(src + "print(sqrt(x) + 1, (x + 1) ** 2 in terms(x), x - x in terms(x))"),
                          ["√x + 1 x² + 2x + 1 0"])
         self.assertEqual(self.out("t = inline_var(\"theta\")\nprint(2 * t / 3 in terms(t))"), ["2θ/3"])
+
+    def test_numbers_in_a_product_go_in_front(self):
+        for src, text in (("inline x*2", "2x"), ("inline 2 * 7 * x**4", "14x⁴"), ("inline x**4 * 7 * 2", "14x⁴"),
+                          ("inline 3 * x * 2", "6x"), ("inline a*b*2", "2ab"), ("inline -2*x*3", "−6x"),
+                          ("inline 0.5*x*2", "x"), ("inline 2*(7*x**4)", "14x⁴"), ("inline (x + 1)*2", "2(x + 1)"),
+                          ("inline 2*3", "2 × 3"), ("inline 2*x", "2x")):
+            self.assertEqual(self.out(src), [text], src)
+        self.assertEqual(self.out("x = inline_var\ny = 7 * x**4\nprint(x * 2, 2 * y)"), ["2x 14x⁴"])
+        # numbers of two or more digits in the working stay whole (14x, not 1 × 4x)
+        self.assertEqual(self.out('inline @{algebra.steps("14x = 28")}'),
+                         ["Solve 14x = 28; Everything on one side: 14x − 28 = 0; 14x = 28; x = 28/14; x = 2"])
 
     def test_term_error(self):
         src = "x = inline_var\nz = inline_var\nn = x + z\n"
