@@ -1157,6 +1157,18 @@ class Part2Tests(unittest.TestCase):
         self.assertIn('write num(n"pi")', e["message"])
         self.assertIn("not a number name", error_of('n"two"')["message"])
 
+    def test_number_name_from_a_variable(self):
+        self.assertEqual(output('define constant(name) {\n  return num(n{name})\n}\n'
+                                'print(constant("e"), constant("PI"))\nc = n"tau"\nprint(num(n{ c }))'),
+                         ["2.718282 3.141593", "6.283185"])
+        e = error_of('define f(x) { return num(n{x}) }\nf("abc")')
+        self.assertEqual(e["kind"], "ValueError")
+        self.assertIn('x is "abc", not a number name', e["message"])
+        self.assertIn("'nope'", error_of("print(num(n{nope}))")["message"])
+        # n with a space, or a block that isn't a bare name, is still n and a block
+        self.assertEqual(output('n = 2\nwhile n {n -= 1}\nif n == 0{print("zero")}\nprint(n)'), ["zero", "0"])
+        self.assertEqual(output('n = 1\nif n{print("block")}'), ["block"])
+
     def test_long_comments(self):
         self.assertEqual(output('&# a long\ncomment # with a hash\nover lines #&\nprint("hi" &# here #&)\nprint(2)'),
                          ["hi", "2"])

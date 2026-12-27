@@ -1079,6 +1079,9 @@ class Parser:
         if t.type == "NUMNAME":
             self.advance()
             return self.node(A.NumberName, t, t.value.strip().lower())
+        if t.type == "NUMVAR":                   # n{c}: the number name in variable c
+            self.advance()
+            return self.node(A.NumberNameVar, t, t.value)
         if self.check_op("?"):
             return self.input_expr()
         if self.check_op("."):

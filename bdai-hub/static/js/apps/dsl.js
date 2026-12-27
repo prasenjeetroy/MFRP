@@ -677,6 +677,7 @@ warn("Careful")     # yellow, carries on
 err("Bad input")    # red, stops (try/except can catch it)
 err(true, "Odd")    # red, but carries on
 num(n"pi")          # 3.14159...; also n"e", n"tau"
+num(n{name})        # the number name in a variable, e.g. a parameter
 @# a long comment, over lines
    or inside one #@
 s = '''a long string

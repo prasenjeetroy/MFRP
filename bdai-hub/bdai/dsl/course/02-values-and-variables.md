@@ -71,4 +71,13 @@ print(num(n"pi"), num(n"e"))      # n"pi" is the NAME of a number
 
 `n"pi"`, `n"e"`, `n"tau"`, `n"phi"`, `n"inf"` and `n"nan"` name numbers. `num("pi")` is an error, because `"pi"` is just text.
 
+When the name is in a variable, such as a parameter, write `n{variable}` (no space before the `{`):
+
+```bdai
+define constant(name) {
+  return num(n{name})
+}
+print(constant("e"), constant("pi"))
+```
+
 **Your turn:** make a `const` for your birth year and use a template string to print how old you'll be in 2030.

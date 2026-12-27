@@ -46,11 +46,14 @@ the dual unit ε (4ε works too).  See bdai/dsl/numbers.py.
 
 `n"pi"` is a NUMBER NAME: the name of a number (e, pi, tau, phi, inf, nan),
 which num() turns into its value.  (num("pi") is an error: "pi" is text.)
+`n{name}` (no spaces before the brace) is a number name held in the variable
+`name`, e.g. a parameter: define f(c) { return num(n{c}) }  then f("e").
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 from .errors import DSLSyntaxError
@@ -73,12 +76,15 @@ NUMBER_NAMES = {
     "inf": math.inf, "-inf": -math.inf, "nan": math.nan,
 }
 
+# n{name}: the number name held in a variable (a NUMVAR token).
+NUMVAR = re.compile(r"n\{\s*([A-Za-z_]\w*)\s*\}")
+
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "'": "'", "0": "\0"}
 
 
 @dataclass(frozen=True)
 class Token:
-    type: str      # NUMBER, UNITNUM, STRING, TEMPLATE, NUMNAME, IDENT, KEYWORD, OP, NEWLINE, EOF
+    type: str      # NUMBER, UNITNUM, STRING, TEMPLATE, NUMNAME, NUMVAR, IDENT, KEYWORD, OP, NEWLINE, EOF
     value: object
     line: int
     col: int
@@ -148,6 +154,11 @@ class Lexer:
                 if name.strip().lower() not in NUMBER_NAMES:
                     raise DSLSyntaxError(f'n"{name}" is not a number name. n"..." can be: '
                                          + ", ".join(NUMBER_NAMES), line, col)
+            elif ch == "n" and self.peek(1) == "{" and (m := NUMVAR.match(self.src, self.pos)) \
+                    and not (self.pos and (self.src[self.pos - 1].isalnum() or self.src[self.pos - 1] in "_.")):
+                for _ in range(m.end() - m.start()):
+                    self.advance()
+                self.add("NUMVAR", m.group(1), line, col)
             elif ch == "-" and self.peek(1) == "-" and self._at_statement_start():
                 marker = "---" if self.peek(2) == "-" else "--"
                 for _ in marker:

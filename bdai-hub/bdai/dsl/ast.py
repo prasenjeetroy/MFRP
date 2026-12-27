@@ -149,6 +149,12 @@ class NumberName(Node):
 
 
 @dataclass
+class NumberNameVar(Node):
+    """n{c} -- the number name held in the variable c (e.g. a parameter)."""
+    var: str
+
+
+@dataclass
 class Input(Node):
     """? "Your age: " input_type = int -- ask the user for a value."""
     prompt: Node | None

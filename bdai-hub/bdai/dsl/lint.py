@@ -156,6 +156,8 @@ def check(source: str, importer=None) -> list[dict]:
                 known |= star
     if names_unknowable:                # any name might come from that script
         return sorted(problems, key=lambda p: (p["line"], p["col"]))
+    # n{c} uses the variable c too
+    nodes = [A.Name(n.var, line=n.line, col=n.col + 2) if isinstance(n, A.NumberNameVar) else n for n in nodes]
     for node in nodes:
         if not isinstance(node, A.Name) or node.id in known or id(node) in being_typed:
             continue

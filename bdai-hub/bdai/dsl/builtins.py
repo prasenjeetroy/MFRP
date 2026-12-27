@@ -604,7 +604,7 @@ def b_str(interp, args, node):
 
 @builtin("num", 1, 1, "core")
 def b_num(interp, args, node):
-    """num("3.5") -- convert text (or a bool) to a number. num(n"pi") and num(n"e") give π and e: n"..." is the name of a number (e, pi, tau, phi, inf, nan); num("pi") is an error, since "pi" is just text."""
+    """num("3.5") -- convert text (or a bool) to a number. num(n"pi") and num(n"e") give π and e: n"..." is the name of a number (e, pi, tau, phi, inf, nan); n{c} is the name held in the variable c; num("pi") is an error, since "pi" is just text."""
     v = args[0]
     if isinstance(v, NumberText):
         return v.value

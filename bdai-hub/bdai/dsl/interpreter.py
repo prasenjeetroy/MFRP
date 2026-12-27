@@ -1049,6 +1049,15 @@ class Interpreter:
     def eval_NumberName(self, node, env):
         return NumberText(node.name)
 
+    def eval_NumberNameVar(self, node, env):
+        """n{c}: c holds a number name ("e", "pi", ... or n"e") -- the same as writing n"e"."""
+        value = self.eval(A.Name(node.var, line=node.line, col=node.col), env)
+        name = value.strip().lower() if isinstance(value, str) else None
+        if name not in NUMBER_NAMES:
+            self.error(node, f"n{{{node.var}}}: {node.var} is {to_str(value, True)}, not a number name. "
+                             "It can be: " + ", ".join(NUMBER_NAMES), "ValueError")
+        return NumberText(name)
+
     def eval_Unary(self, node, env):
         value = self.eval(node.operand, env)
         if isinstance(value, S.Symbolic):
