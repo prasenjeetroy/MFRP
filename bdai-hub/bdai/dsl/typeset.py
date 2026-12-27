@@ -855,6 +855,10 @@ def _cancel(top, bottom):
     from .algebra import Poly
     if not top.terms:
         return top, Poly.const(_Fraction(1))
+    # decimals (3.141593...) become exact fractions for the working, so they cancel too
+    as_exact = lambda p: Poly({m: _Fraction(c) if isinstance(c, float) and math.isfinite(c) else c
+                               for m, c in p.terms.items()})
+    top, bottom = as_exact(top), as_exact(bottom)
     exact = all(isinstance(c, _Fraction) for p in (top, bottom) for c in p.terms.values())
     # letters: x**2 y / (x y**3) -> x / y**2
     shared = None
@@ -917,6 +921,8 @@ def _poly_node(poly, atoms):
 
 
 def _number(c):
+    if isinstance(c, _Fraction) and c.denominator > 10 ** 6:
+        c = float(c)                                  # a decimal that went through the working
     if isinstance(c, _Fraction):
         return A.Number(c.numerator) if c.denominator == 1 else A.Binary("/", A.Number(c.numerator), A.Number(c.denominator))
     return A.Number(int(c) if isinstance(c, float) and c.is_integer() else c)
@@ -924,6 +930,8 @@ def _number(c):
 
 def _term_node(c, mono, atoms):
     """One term, a flat product built left to right: 3 * x * y, 2x/3."""
+    if isinstance(c, _Fraction) and c.denominator > 10 ** 6:
+        c = float(c)                                  # a decimal: 3.141593x, not a huge fraction
     whole = c.numerator if isinstance(c, _Fraction) and c.denominator != 1 else c
     out = None if whole == 1 and mono else (A.Number(whole) if isinstance(c, _Fraction) and c.denominator != 1
                                              else _number(c))

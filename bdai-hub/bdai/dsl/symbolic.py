@@ -18,6 +18,7 @@ terms, using the algebra module's exact polynomials.
 
 from __future__ import annotations
 
+import math
 from fractions import Fraction
 
 from . import ast as A
@@ -78,6 +79,8 @@ def node_of(value):
     if isinstance(value, bool) or value is None:
         raise DSLRuntimeError(f"A formula can't hold {str(value).lower() if value is not None else 'null'}: "
                               "use numbers and maths symbols", error_type="TypeError")
+    if isinstance(value, float) and abs(value) == math.pi:     # pi * x is πx, not 3.141593x
+        return A.Unary("-", A.Name("pi")) if value < 0 else A.Name("pi")
     if isinstance(value, (int, float)):
         return A.Unary("-", A.Number(-value)) if value < 0 else A.Number(value)
     if isinstance(value, complex):

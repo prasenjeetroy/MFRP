@@ -2053,6 +2053,14 @@ class InlineVarTests(unittest.TestCase):
         self.assertEqual(self.out('eq = "x + 2x = 4 + 2"\ninline [@{eq}]'), ["3x = 6"])
         self.assertEqual(self.out("c = inline_const\nx = inline_var\nprint(inline [@{c*x + 2*c*x}])"), ["3cx"])
 
+    def test_pi_cancels(self):
+        self.assertEqual(self.out("inline [pi/pi]\ninline [2*pi*x/(4*pi)]"), ["1", "x/2"])
+        src = "x = inline_var\ny = inline_var\n"
+        self.assertEqual(self.out(src + "print(pi*x, -pi*x, x/pi)"), ["πx −πx x/π"])     # π stays π
+        self.assertEqual(self.out(src + "inline [@{(pi*x + pi*y)/(x + y)}]"), ["π"])
+        self.assertEqual(self.out(src + "inline [@{(pi*x + pi*y)/(pi*x)}]"), ["(x + y)/x"])
+        self.assertEqual(self.out(src + "inline [@{2.5*x/(1.25*x)}]"), ["2"])          # decimals cancel too
+
     def test_term_error(self):
         src = "x = inline_var\nz = inline_var\nn = x + z\n"
         self.assertEqual(self.out(src + 'm = n in terms(x) *{{if TermError print("not in x")}}*'), ["not in x"])
