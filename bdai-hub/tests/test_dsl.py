@@ -2085,6 +2085,31 @@ class InlineVarTests(unittest.TestCase):
             self.assertEqual(self.out(x + code), [text], code)
         self.assertEqual(self.out('t = inline_var("theta")\nprint(2*t)'), ["2θ"])     # a symbol is not a stored formula
 
+    def test_eqtn(self):
+        src = ("x = inline_var\nc = inline_const\ny = x**2 + c\n"
+               "eq = eqtn 3 * x ** 2 + 2 * y + 3 * y + 2 * x + c = 0\n")
+        self.assertEqual(self.out(src + "print(inline @{eq})\nprint(inline [@{eq}])\nprint(inline _ @{eq})\n"
+                                        "print(eq, type(eq), len(eq), eq[1])"),
+                         ["3x² + 5y + 2x + c = 0", "8x² + 2x + 6c = 0", "3x² + 2y + 3y + 2x + c = 0",
+                          "3x² + 5y + 2x + c = 0 eqtn 2 0"])
+        self.assertEqual(self.out(src + "sol = algebra.solve(eq, \"x\")\nprint(sol)"),
+                         ['["(-2 + sqrt(-192c + 4)) / 16", "(-2 - sqrt(-192c + 4)) / 16"]'])
+        # letters with no value are symbols; as many = as you like
+        self.assertEqual(self.out('eq = eqtn x + 1 + y = 0\nprint(eq, algebra.solve(eq, "x"))'),
+                         ['x + 1 + y = 0 ["-y - 1"]'])
+        self.assertEqual(self.out("eq = eqtn x + y = 3 = 2*x - y\nprint(eq, len(eq), algebra.solve(eq))"),
+                         ["x + y = 3 = 2x − y 3 {x: 2, y: 1}"])
+        self.assertEqual(self.out("print(algebra.solve(eqtn 1/x = 2), algebra.solve(eqtn 3*x + 4*x = 14))"),
+                         ["[0.5] [2]"])
+        self.assertEqual(self.out("eq = eqtn x + y = 3\nprint(algebra.solve([eq, \"x - y = 1\"]))"), ["{x: 2, y: 1}"])
+        self.assertIn("2x - 8 = 0", self.out("print(algebra.steps(eqtn 2*x + 3 = 11))")[0])
+        self.assertEqual(self.out("x = 5\nprint(eqtn x + 1 = 6)"), ["6 = 6"])       # x has a value here
+        for code, message in (("eq = eqtn x + 1", "at least one '='"), ('eq = eqtn "a" = 1', "not a string"),
+                              ("print((eqtn x = 1)[5])", "out of range"),
+                              ("print(algebra.solve(eqtn sqrt(x) = 2))", "polynomials"),
+                              ('print(algebra.solve(eqtn x + y = 3 = 2*x - y, "x"))', "leave out the variable")):
+            self.assertIn(message, run(code)["error"]["message"], code)
+
     def test_pi_cancels(self):
         self.assertEqual(self.out("inline [pi/pi]\ninline [2*pi*x/(4*pi)]"), ["1", "x/2"])
         src = "x = inline_var\ny = inline_var\n"

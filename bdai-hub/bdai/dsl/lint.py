@@ -139,6 +139,10 @@ def check(source: str, importer=None) -> list[dict]:
     spliced = {id(m) for n in nodes if isinstance(n, A.Splice) for m in _walk(n.expr)}   # @{q}: a real q
     being_typed |= {id(m) for n in nodes if isinstance(n, A.Inline) and not n.compute
                     for m in _walk(n) if isinstance(m, A.Name) and id(m) not in spliced}
+    # eqtn x + 1 = 0: a letter with no value is a maths symbol there (a called function still counts)
+    eqtn_callees = {id(m.callee) for n in nodes if isinstance(n, A.Eqtn) for m in _walk(n) if isinstance(m, A.Call)}
+    being_typed |= {id(m) for n in nodes if isinstance(n, A.Eqtn)
+                    for m in _walk(n) if isinstance(m, A.Name) and id(m) not in eqtn_callees}
     problems, seen = [], set()
     names_unknowable = False
     for node in nodes:

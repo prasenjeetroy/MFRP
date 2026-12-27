@@ -23,6 +23,8 @@ import math
 import re
 from fractions import Fraction
 
+from . import ast as _A
+
 from .builtins import builtin
 from .errors import DSLRuntimeError
 from .interpreter import format_number, to_str, type_name
@@ -240,7 +242,7 @@ class _Reader:
 
 def _text(value, what):
     if not isinstance(value, str):
-        _fail(f"{what} is text, like \"3x = 2\", not a {type_name(value)}", "TypeError")
+        _fail(f"{what} is text, like \"3x = 2\", or an eqtn (eqtn 3 * x = 2), not a {type_name(value)}", "TypeError")
     if len(value) > MAX_TEXT:
         _fail(f"{what} is longer than {MAX_TEXT:,} characters")
     return value
@@ -446,16 +448,97 @@ def _no_functions(text):
               "solve((x) ==> ..., a, b) between two x values where the sides cross")
 
 
+def _eqtn_parts(eq):
+    """An eqtn as [(text, polynomial)], one for each '=': a = b = c is a = b and b = c.
+    Stored formulas are put in (y becomes x**2 + c); fractions are cleared."""
+    from . import typeset as T
+    from .symbolic import _coefficient
+    sides = []
+    for node in eq.nodes():
+        node = T._resolve(node, set())
+        sides.append(_known_numbers(node))
+    parts = []
+    for left, right in zip(sides, sides[1:]):
+        atoms = []
+        rational = T._to_rational(_A.Binary("-", left, right), atoms)
+        if rational is None or atoms:
+            _fail("algebra.solve solves an eqtn when both sides are polynomials or fractions of them "
+                  "(no sqrt, sin or other functions of the unknown)")
+        top, bottom = T._cancel(*rational)
+        lhs, rhs = (T._to_rational(side, []) for side in (left, right))
+        text = f"{_fraction_text(*lhs)} = {_fraction_text(*rhs)}"
+        parts.append((text, top, bottom))
+    return parts
+
+
+def _known_numbers(node):
+    """pi and e inside a formula are the numbers, not letters to solve for."""
+    from . import typeset as T
+    if isinstance(node, _A.Name) and node.id in ("pi", "e"):
+        return _A.Number(math.pi if node.id == "pi" else math.e)
+    return T._map_children(node, _known_numbers)
+
+
+def _fraction_text(top, bottom):
+    if bottom.is_const() and bottom.const_value() == 1:
+        return _poly_text(top)
+    wrap = lambda p: f"({_poly_text(p)})" if len(p.terms) > 1 else _poly_text(p)
+    return f"{wrap(top)} / {wrap(bottom)}"
+
+
+def _poly_at(poly, values):
+    total = 0
+    for mono, c in poly.terms.items():
+        term = c
+        for v, p in mono:
+            term = term * values[v] ** p
+        total += term
+    return total
+
+
 def _solve(target, variable, say, constant=lambda name: False):
+    from .symbolic import Equation
+    if isinstance(target, Equation):
+        parts = _eqtn_parts(target)
+        if len(parts) > 1:                       # a = b = c: solved together
+            if variable is not None:
+                _fail(f"This eqtn has {len(parts) + 1} sides, so it is {len(parts)} equations solved together, "
+                      "for every letter; leave out the variable (or solve two sides: "
+                      "algebra.solve(eqtn eq[0] = eq[1], \"x\"))", "TypeError")
+            return _solve_system([(text, top) for text, top, _ in parts], say)
+        text, poly, bottom = parts[0]
+        say(f"Solve ${text}$")
+        if not bottom.is_const():
+            say(f"Multiply both sides by ${_poly_text(bottom)}$")
+        roots = _solve_poly(poly, text, variable, say, constant)
+        if bottom.is_const() or not poly.variables() or len(poly.variables()) > 1:
+            return roots
+        x = poly.variables()[0]
+        kept = [r for r in roots if not isinstance(r, str) and _poly_at(bottom, {x: r}) != 0]
+        if len(kept) < len(roots):
+            say(f"${x}$ can't make ${_poly_text(bottom)}$ zero, so that answer is left out")
+        return kept
     if isinstance(target, list):
         if variable is not None:
             _fail("algebra.solve of several equations finds every variable; leave out the variable",
                   "TypeError")
+        if any(isinstance(t, Equation) for t in target):
+            parts = []
+            for t in target:
+                if isinstance(t, Equation):
+                    parts += [(text, top) for text, top, _ in _eqtn_parts(t)]
+                else:
+                    parts.append((_text(t, "Each equation"), _equation(_text(t, "Each equation"))))
+            return _solve_system(parts, say)
         return _solve_system([_text(t, "Each equation") for t in target], say)
     text = _text(target, "algebra.solve's equation")
     _no_functions(text)
     poly = _equation(text)
     say(f"Solve ${text.strip()}$")
+    return _solve_poly(poly, text, variable, say, constant)
+
+
+def _solve_poly(poly, text, variable, say, constant):
     names = poly.variables()
     if variable is not None:
         variable = _text(variable, "algebra.solve's variable")
@@ -602,7 +685,10 @@ def _make_subject(poly, x, others, say):
 def _solve_system(texts, say):
     if not texts:
         _fail("algebra.solve needs at least one equation")
-    polys = [_equation(t) for t in texts]
+    if isinstance(texts[0], tuple):                 # [(text, polynomial)]: from an eqtn
+        texts, polys = [t for t, _ in texts], [p for _, p in texts]
+    else:
+        polys = [_equation(t) for t in texts]
     names = sorted({v for p in polys for v in p.variables()})
     say("Solve together: " + "; ".join(f"${t.strip()}$" for t in texts))
     if any(p.degree() > 1 for p in polys):
@@ -638,7 +724,7 @@ def _solve_system(texts, say):
 
 @builtin("algebra.solve", 1, 2, "algebra")
 def b_solve(interp, args, node):
-    """algebra.solve(equation, variable?) -- solve an equation written as text, the way you would on paper: algebra.solve("3x = 2") is [0.666667], algebra.solve("3x**2 + 4x + 3 = 0") gives its two complex solutions, algebra.solve("x**3 = 8x") is [-2.828427, 0, 2.828427]. Always a list: every solution, each once ([] if there is none). Several equations at once, if they are linear: algebra.solve(["x + y = 3", "x - y = 1"]) is {x: 2, y: 1}. With a variable, it makes that the subject: algebra.solve("2x + 3y = 6", "x") is ["3 - 3y/2"]. 3x and 2(x + 1) multiply; ^ is a power like **."""
+    """algebra.solve(equation, variable?) -- solve an equation written as text, the way you would on paper: algebra.solve("3x = 2") is [0.666667], algebra.solve("3x**2 + 4x + 3 = 0") gives its two complex solutions, algebra.solve("x**3 = 8x") is [-2.828427, 0, 2.828427]. Always a list: every solution, each once ([] if there is none). Several equations at once, if they are linear: algebra.solve(["x + y = 3", "x - y = 1"]) is {x: 2, y: 1}. With a variable, it makes that the subject: algebra.solve("2x + 3y = 6", "x") is ["3 - 3y/2"]. 3x and 2(x + 1) multiply; ^ is a power like **. An equation value works too: algebra.solve(eqtn x + 1 + y = 0, "x") is ["-y - 1"]."""
     return _solve(args[0], args[1] if len(args) > 1 else None, lambda line: None, _constants(interp))
 
 

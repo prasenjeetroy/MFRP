@@ -1128,6 +1128,8 @@ class Parser:
                 return self.piecewise()
             if t.value == "inline":
                 return self.inline_math()
+            if t.value == "eqtn":
+                return self.eqtn()
         if self.check_op("@") and self.peek_tok().type == "OP" and self.peek_tok().value == "{":
             if not self.inline_depth:
                 self.error("@{...} puts a variable's value into an inline: inline @{q}")
@@ -1197,6 +1199,21 @@ class Parser:
         """inline <expression> [= <expression> ... | =] -- maths notation."""
         self.advance()
         return self.inline_body(self.tok)
+
+    def eqtn(self):
+        """eqtn x + 1 + y = 0, eqtn a = b = c: an equation, as many = as you like."""
+        t = self.advance()
+        if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
+            self.error("eqtn needs an equation: eq = eqtn x + 1 + y = 0")
+        sides = [self.conditional()]
+        while self.check_op("="):
+            self.advance()
+            if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
+                self.error("An eqtn needs something after each '=': eq = eqtn x + 1 = 0")
+            sides.append(self.conditional())
+        if len(sides) < 2:
+            self.error("An eqtn has at least one '=': eq = eqtn x + 1 + y = 0")
+        return self.node(A.Eqtn, t, sides)
 
     def inline_body(self, t):
         self.inline_depth += 1

@@ -227,6 +227,12 @@ class Inline(Node):
 
 
 @dataclass
+class Eqtn(Node):
+    """eqtn x + 1 + y = 0 -- an equation value, with as many = as you like."""
+    sides: list
+
+
+@dataclass
 class Named(Node):
     """A formula stored in a variable, used inside a bigger one: with
     y = x ** 2 + c, the y in 3 * y.  Shown as y; inline [ ] puts the formula in."""

@@ -545,6 +545,30 @@ class Interpreter:
             T.RAW.reset(raw)
         return T.MathValue(box)
 
+    def eval_Eqtn(self, node, env):
+        """eqtn x + 1 + y = 0: each side worked out as a formula.  A letter with
+        no value is a maths symbol here (as if it were x = inline_var)."""
+        from .lint import _children
+
+        def every(n):
+            for child in _children(n):
+                yield child
+                yield from every(child)
+        nodes = list(every(node))
+        callees = {id(n.callee) for n in nodes if isinstance(n, A.Call)}
+        letters = Environment(env)
+        for n in nodes:
+            if isinstance(n, A.Name) and id(n) not in callees and env.lookup(n.id) is None:
+                letters.define(n.id, S.Symbolic.symbol(n.id))
+        sides = []
+        for side in node.sides:
+            value = self.eval(side, letters)
+            if isinstance(value, bool) or not isinstance(value, (int, float, complex, S.Symbolic)):
+                self.error(side, f"Each side of an eqtn is a formula or a number, not a {type_name(value)}",
+                           "TypeError")
+            sides.append(value)
+        return S.Equation(sides)
+
     def eval_InlineLine(self, node, env):
         return [self.eval(part, env) for part in node.parts]
 

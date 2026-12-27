@@ -210,3 +210,37 @@ def express(value, terms):
     from .algebra import _poly_text
     from .typeset import math_node
     return Symbolic(math_node(_poly_text(poly)), poly.variables(), value.consts)
+
+
+class Equation:
+    """eqtn x + 1 + y = 0 -- an equation: its sides, as many as there are =.
+    print shows it like inline @{eq}; inline [@{eq}] simplifies each side;
+    algebra.solve(eq, "x") solves it.  eq[0] is the first side, len(eq) how many."""
+    dsl_type = "eqtn"
+
+    def __init__(self, sides):
+        self.sides = list(sides)
+
+    def nodes(self):
+        return [node_of(side) for side in self.sides]
+
+    def dsl_str(self, nested=False):
+        from .interpreter import format_number
+        from .typeset import _text, layout, plain_simplify
+        return " = ".join(_text(layout(plain_simplify(n), format_number)) for n in self.nodes())
+
+    def dsl_len(self):
+        return len(self.sides)
+
+    def dsl_index(self, index):
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise DSLRuntimeError("An eqtn's index is a whole number: eq[0] is its first side", error_type="TypeError")
+        if not -len(self.sides) <= index < len(self.sides):
+            raise DSLRuntimeError(f"Index {index} out of range: this eqtn has {len(self.sides)} sides",
+                                  error_type="IndexError")
+        return self.sides[index]
+
+    def __eq__(self, other):
+        return isinstance(other, Equation) and self.dsl_str() == other.dsl_str()
+
+    __hash__ = None

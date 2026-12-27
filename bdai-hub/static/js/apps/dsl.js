@@ -750,6 +750,8 @@ factorial gcd lcm comb perm is_prime primes factors divisors gamma erf
 hypot degrees radians sign clamp linspace variance mode poly_roots
 algebra.solve("3x**2 + 4x - 3 = 0")   # equations as text: 3x and 2(x+1) multiply
 algebra.solve(["x + y = 3", "x - y = 1"])  # {x: 2, y: 1}
+eq = eqtn x + 1 + y = 0   # an equation value: as many = as you like
+algebra.solve(eq, "x")    # ["-y - 1"]
 print(algebra.steps("3x = 2"))  # the working, as text: x = 2/3
 algebra.expand("(x + 1)**2"); algebra.factor("x**2 - 5x + 6")
 html("<button onclick='this.textContent++'>0</button>")  # a live web page

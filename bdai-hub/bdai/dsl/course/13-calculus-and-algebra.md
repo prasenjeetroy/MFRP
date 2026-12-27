@@ -85,4 +85,6 @@ inline x = @{s[0]}
 inline @{algebra.steps("c*x = 6")}
 ```
 
+An equation made with `eqtn` works too, and it can use your formulas: with `x = inline_var` and `y = x ** 2`, `algebra.solve(eqtn y + 2 * x = 3)` is `[-3, 1]`. An `eqtn` with more than one `=` is several equations solved together.
+
 **Your turn:** a ball thrown up at 20 m/s is at height `20t - 4.9t**2`. Use `algebra.solve` to find when it lands, then `plot` its height.

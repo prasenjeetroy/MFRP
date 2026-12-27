@@ -130,13 +130,28 @@ inline [(x + y) * a / ((x + y) * b)] # a/b: the shared bracket cancels
 inline [(x ** 2 - y ** 2) / (x + y)] # x − y
 x = inline_var
 r = 3 * x + 3
-inline @{x + 3 * r + 3}              # x + 3(3x + 3) + 3
+inline @{x + 3 * r + 3}              # x + 3r + 3: r stays r
 inline [@{x + 3 * r + 3}]            # 10x + 12
 eq = "x + 2x = 4 + 2"
 inline [@{eq}]                       # 3x = 6: each side simplified
 ```
 
 The brackets only simplify: they never move terms across the `=` or solve the equation (that is `algebra.solve`).
+
+## Equations with eqtn
+
+`eqtn` makes an equation value, with as many `=` as you like. A letter with no value is a maths symbol inside it, so you don't need `inline_var` first:
+
+```bdai
+eq = eqtn x + 1 + y = 0
+print(eq)                            # x + 1 + y = 0
+print(algebra.solve(eq, "x"))        # ["-y - 1"]
+both = eqtn x + y = 3 = 2 * x - y    # two equations: x + y = 3 and 3 = 2x − y
+print(len(both), both[0])            # 3 x + y: its sides
+print(algebra.solve(both))           # {x: 2, y: 1}
+```
+
+An `eqtn` shows the same three ways as a formula: `inline @{eq}`, `inline [@{eq}]` and `inline _ @{eq}`. Unlike a text equation, it uses your variables: with `y = x ** 2 + c`, `eqtn 3 * x ** 2 + 2 * y = 0` really has `x ** 2 + c` in it, so `algebra.solve` can solve it for x.
 
 Several parts can share a line: a string is words, and `"=>"` is an arrow. `±` (or `+/-`) is plus-or-minus:
 

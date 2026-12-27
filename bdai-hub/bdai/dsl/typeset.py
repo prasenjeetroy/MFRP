@@ -224,6 +224,12 @@ def _splice(node, num):
     if getattr(value, "dsl_type", None) == "symbol" and hasattr(value, "node"):
         # @{eq}: like terms collected, numbers worked out, y kept as y;  _ @{eq}: as built
         return _lay(value.node if RAW.get() else plain_simplify(value.node), num)
+    if getattr(value, "dsl_type", None) == "eqtn":       # eq = eqtn x + 1 + y = 0
+        boxes = [layout(n if RAW.get() else plain_simplify(n), num) for n in value.nodes()]
+        out = boxes[0]
+        for box in boxes[1:]:
+            out = ("row", [out, ("mo", "="), box])
+        return out, ATOM
     box = value_box(value, num)
     return box, (NEGATIVE if box_is_negative(box) else ATOM)
 
@@ -733,6 +739,10 @@ def simplify_inline(expr, rhs):
         if isinstance(value, str) and not hasattr(value, "step_lines"):
             parsed = _parse_inline(value)          # eq = "x + 2x = 6"; inline [@{eq}]
             expr, rhs = parsed.expr, parsed.rhs
+        elif getattr(value, "dsl_type", None) == "eqtn":   # eq = eqtn ...; inline [@{eq}]: each side
+            consts = {c for side in value.sides for c in getattr(side, "consts", ())}
+            expr, *rhs = (simplify(n, consts=consts) for n in value.nodes())
+            return expr, rhs
     return simplify(expr), [simplify(side) for side in rhs]
 
 
@@ -781,12 +791,12 @@ def _map_children(node, fn):
     return _replace(node, **changes) if changes else node
 
 
-def simplify(node, plain=False):
+def simplify(node, plain=False, consts=None):
     """inline [ ... ]: everything (y's formula put in, brackets multiplied out,
     shared brackets cancelled).  plain=True is @{eq} without brackets: like
     terms collected and numbers worked out, but a stored formula stays its
     letter (y), a bracket stays a bracket, and the terms keep their order."""
-    consts = set()
+    consts = set(consts or ())
     node = node if plain else _resolve(node, consts)
     atoms = []
     rational = _to_rational(node, atoms, plain)
