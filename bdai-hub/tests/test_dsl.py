@@ -1903,7 +1903,7 @@ class InlineMathTests(unittest.TestCase):
     def test_brackets_come_back_only_where_needed(self):
         self.assertEqual(self.text("inline (a - b) * (c + d)"), "(a − b)(c + d)")
         self.assertEqual(self.text("inline a - (b - c) + (d + e)"), "a − (b − c) + d + e")
-        self.assertEqual(self.text("inline (a / b) ** 2 + (-2) ** 2 + 2 * 3 + 3 * -x"), "(a/b)² + (−2)² + 2 × 3 + 3(−x)")
+        self.assertEqual(self.text("inline (a / b) ** 2 + (-y) ** 2 + 2 * z + 3 * -x"), "(a/b)² + (−y)² + 2z + 3(−x)")
         self.assertEqual(self.text("inline 0 <= x <= 10"), "0 ≤ x ≤ 10")
 
     def test_mathml(self):
@@ -2017,16 +2017,27 @@ class InlineVarTests(unittest.TestCase):
                          ["√x + 1 x² + 2x + 1 0"])
         self.assertEqual(self.out("t = inline_var(\"theta\")\nprint(2 * t / 3 in terms(t))"), ["2θ/3"])
 
+    def test_plain_inline_works_out_numbers_only(self):
+        for src, text in (("inline 2 + 3", "5"), ("inline 2**3", "8"), ("inline x + 2 + 3", "x + 5"),
+                          ("inline x - 2 - 3", "x − 5"), ("inline x + 2 - 2", "x"), ("inline 6/4", "3/2"),
+                          ("inline 2**-1", "1/2"), ("inline 0.1 + 0.2", "0.3"), ("inline x + 0.5 + 0.25", "x + 0.75"),
+                          ("inline (2+3)*x", "5x"), ("inline x**(1+1)", "x²"), ("inline 2 + 3 = 5", "5 = 5"),
+                          ("inline x + 2*x", "x + 2x"), ("inline 4*x/(6*x)", "2x/(3x)"),       # letters stay
+                          ("inline 1/3 + 1/6 =", "1/3 + 1/6 = 0.5")):                         # bare =: as written
+            self.assertEqual(self.out(src), [text], src)
+        # the working of algebra.steps keeps its divisions
+        self.assertIn("x = 8/2; x = 4", self.out('inline @{algebra.steps("2x = 8")}')[0])
+
     def test_numbers_in_a_product_go_in_front(self):
         for src, text in (("inline x*2", "2x"), ("inline 2 * 7 * x**4", "14x⁴"), ("inline x**4 * 7 * 2", "14x⁴"),
                           ("inline 3 * x * 2", "6x"), ("inline a*b*2", "2ab"), ("inline -2*x*3", "−6x"),
                           ("inline 0.5*x*2", "x"), ("inline 2*(7*x**4)", "14x⁴"), ("inline (x + 1)*2", "2(x + 1)"),
-                          ("inline 2*3", "2 × 3"), ("inline 2*x", "2x")):
+                          ("inline 2*3", "6"), ("inline 2*x", "2x")):
             self.assertEqual(self.out(src), [text], src)
         self.assertEqual(self.out("x = inline_var\ny = 7 * x**4\nprint(x * 2, 2 * y)"), ["2x 14x⁴"])
         for src, text in (("inline 4*x/2", "2x"), ("inline 6*x/4", "3x/2"), ("inline 2*x/2", "x"),
                           ("inline -4*x/2", "−2x"), ("inline 4*x/(2*y)", "2x/y"), ("inline 3*x/2/2", "3x/4"),
-                          ("inline x/2", "x/2"), ("inline 3*x/2", "3x/2"), ("inline 4/2", "4/2")):
+                          ("inline x/2", "x/2"), ("inline 3*x/2", "3x/2"), ("inline 4/2", "2")):
             self.assertEqual(self.out(src), [text], src)
         self.assertEqual(self.out("x = inline_var\nprint(4*x/2, -6*x/4, 10*x**2/5)"), ["2x −3x/2 2x²"])
         # numbers of two or more digits in the working stay whole (14x, not 1 × 4x)

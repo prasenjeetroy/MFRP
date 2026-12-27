@@ -1048,3 +1048,108 @@ def _pseudo_remainder(a, b, v):
         shift = Poly({((v, da - db),) if da - db else (): _Fraction(1)})
         a = lb * a - la * shift * b
     return a
+
+
+# ------------------------------------------------- plain inline: numbers
+# Plain `inline` works out + - * / ** between plain numbers (2 + 3 is 5,
+# 2 ** 3 is 8, 6 / 4 is 3/2, x + 2 + 3 is x + 5) and nothing else: x + 2x,
+# letters and brackets stay as written.  (inline [ ... ] does the rest.)
+def _num_value(node):
+    """The exact value of a plain number node (2, -2, 3/2), else None."""
+    from .symbolic import _coefficient
+    if isinstance(node, A.Number):
+        return _coefficient(node.value)
+    if isinstance(node, A.Unary) and node.op == "-":
+        v = _num_value(node.operand)
+        return None if v is None else -v
+    if isinstance(node, A.Binary) and node.op == "/" and isinstance(node.left, A.Number) \
+            and isinstance(node.right, A.Number):
+        a, b = _num_value(node.left), _num_value(node.right)
+        if a is not None and b is not None and b != 0 and isinstance(a, _Fraction) and isinstance(b, _Fraction):
+            return a / b
+    return None
+
+
+def _value_node(v):
+    if isinstance(v, _Fraction) and v.denominator > 10 ** 6:
+        v = float(v)
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    negative = v < 0
+    out = _number(abs(v) if not isinstance(v, _Fraction) else abs(v))
+    return A.Unary("-", out) if negative else out
+
+
+def _signed_terms(node, sign, out):
+    if isinstance(node, A.Binary) and node.op in ("+", "-"):
+        _signed_terms(node.left, sign, out)
+        _signed_terms(node.right, sign if node.op == "+" else -sign, out)
+    else:
+        out.append((sign, node))
+    return out
+
+
+def _decimal(node):
+    """Was a number in it written as a decimal (0.1)?  Then the answer is a decimal too."""
+    if isinstance(node, A.Number):
+        return isinstance(node.value, float)
+    return any(_decimal(v) for v in vars(node).values() if isinstance(v, A.Node))
+
+
+def fold_numbers(node):
+    """Work out the plain-number arithmetic in a written formula (see above)."""
+    if isinstance(node, A.Splice):
+        return node                                     # @{...}: its value, shown as it is
+    return _fold(_map_children(node, fold_numbers))
+
+
+def _fold(node):
+    decimal = _decimal(node)
+    def _make(v):                                       # 0.1 + 0.2 is 0.3, not 3/10
+        if decimal and isinstance(v, _Fraction) and v.denominator != 1:
+            v = float(v)
+        return _value_node(v)
+    if isinstance(node, A.Binary) and node.op in ("+", "-"):
+        terms = _signed_terms(node, 1, [])
+        values = [_num_value(t) for _, t in terms]
+        if sum(v is not None for v in values) < 2:
+            return node
+        total = sum(sign * v for (sign, _), v in zip(terms, values) if v is not None)
+        first = next(k for k, v in enumerate(values) if v is not None)
+        kept = []
+        for k, ((sign, t), v) in enumerate(zip(terms, values)):
+            if v is None:
+                kept.append((sign, t))
+            elif k == first and (total != 0 or len(kept) + sum(w is None for w in values[k + 1:]) == 0):
+                kept.append((1, _make(total)))
+        out = None
+        for sign, t in kept:
+            if out is None:
+                out = t if sign > 0 else A.Unary("-", t)
+            elif sign > 0 and isinstance(t, A.Unary) and t.op == "-" and _num_value(t) is not None:
+                out = A.Binary("-", out, t.operand)     # x + (−5) is x − 5
+            else:
+                out = A.Binary("+" if sign > 0 else "-", out, t)
+        return out
+    if isinstance(node, A.Binary) and node.op in ("*", "/", "**"):
+        a, b = _num_value(node.left), _num_value(node.right)
+        if a is None or b is None:
+            return node
+        if node.op == "*":
+            return _make(a * b)
+        if node.op == "/":
+            if b == 0:
+                return node
+            if isinstance(a, _Fraction) and isinstance(b, _Fraction):
+                return _make(a / b)              # 6/4 is 3/2: a fraction, in lowest terms
+            return _make(a / b)
+        if b == int(b) and abs(b) <= 64 and not (a == 0 and b < 0):
+            n = int(b)
+            if abs(a) > 1 and abs(n) * math.log10(float(abs(a))) > 30:
+                return node                             # too long to write out
+            return _make(a ** n if n >= 0 else 1 / (_Fraction(a) if isinstance(a, _Fraction) else a) ** -n)
+        return node                                     # 2 ** 0.5 stays √-like, as written
+    if isinstance(node, A.Unary) and node.op == "-" and isinstance(node.operand, A.Unary) \
+            and node.operand.op == "-":
+        return node.operand.operand                     # −(−2) is 2
+    return node

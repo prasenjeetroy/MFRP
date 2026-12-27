@@ -522,7 +522,12 @@ class Interpreter:
     def eval_Inline(self, node, env):
         token = T.EVALUATE.set(lambda expr: self.eval(expr, env))      # for @{...}
         try:
-            expr, rhs = (node.expr, node.rhs) if not node.simplify else T.simplify_inline(node.expr, node.rhs)
+            if node.simplify:                                          # inline [ ... ]
+                expr, rhs = T.simplify_inline(node.expr, node.rhs)
+            elif node.compute:          # inline 1 / 3 + 1 / 6 = : the sum as written, then its value
+                expr, rhs = node.expr, node.rhs
+            else:                                                      # 2 + 3 is 5; x + 2x stays
+                expr, rhs = T.fold_numbers(node.expr), [T.fold_numbers(side) for side in node.rhs]
             box = T.layout(expr, format_number)
             for side in rhs:
                 box = ("row", [box, ("mo", "="), T.layout(side, format_number)])
