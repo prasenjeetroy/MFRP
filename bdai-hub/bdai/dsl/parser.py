@@ -1208,6 +1208,10 @@ class Parser:
     def _inline_body(self, t):
         if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
             self.error("inline needs something to write as maths: inline sqrt(a) + 1 / 2")
+        if self.check_op("["):                   # inline [x + 2 * x]: simplified as a whole
+            simplified = self.inline_simplified(t)
+            if simplified is not None:
+                return simplified
         expr = self.conditional()
         if self.check_op("\\\\"):
             self.error("\\\\ goes after a bare =, to work the inline out: inline 1 / 2 = \\\\")
@@ -1227,6 +1231,29 @@ class Parser:
             self.advance()
             sides.append(self.conditional())
         return self.node(A.Inline, t, expr, sides)
+
+    def inline_simplified(self, t):
+        """inline [x + 2 * x] or inline [@{eq}]: the maths in the square brackets
+        is simplified (multiplied out, like terms collected, common factors
+        cancelled).  Anything else -- [1, 2], or [eq] with one plain name or
+        number -- is the list it always was (None)."""
+        start = self.i
+        try:
+            self.advance()
+            expr = self.conditional()
+            sides = []
+            while self.check_op("="):            # inline [2 * x + x = 6 * 2]
+                self.advance()
+                sides.append(self.conditional())
+            self.expect_op("]", "")
+            if not (self.at_end_of_statement(0) or self.check_op(")", ",", "]")):
+                raise DSLSyntaxError("not a simplified inline", 0, 0)
+            if not sides and isinstance(expr, (A.Name, A.Number)):
+                raise DSLSyntaxError("one plain name or number: a list", 0, 0)
+        except DSLSyntaxError:
+            self.i = start
+            return None
+        return self.node(A.Inline, t, expr, sides, False, True)
 
     def piecewise(self):
         """piecewise { x < 0: -x, x < 2: x ** 2, else: 4 } -- one piece per

@@ -2033,6 +2033,21 @@ class InlineVarTests(unittest.TestCase):
         self.assertEqual(self.out('inline @{algebra.steps("14x = 28")}'),
                          ["Solve 14x = 28; Everything on one side: 14x − 28 = 0; 14x = 28; x = 28/14; x = 2"])
 
+    def test_square_brackets_simplify(self):
+        for src, text in (("inline x + 2*x + 3", "x + 2x + 3"), ("inline [x + 2*x + 3]", "3x + 3"),
+                          ("inline 4*x/(6*x)", "2x/(3x)"), ("inline [4*x/(6*x)]", "2/3"),
+                          ("inline [(x**2 - 1)/(x - 1)]", "x + 1"), ("inline [(x + 1)**2]", "x² + 2x + 1"),
+                          ("inline [x/2 + x/3]", "5x/6"), ("inline [6*x**2*y/(4*x*y**3)]", "3x/(2y²)"),
+                          ("inline [(x+y)**2 - (x-y)**2]", "4xy"), ("inline [x + sin(x) + 2*x]", "3x + sin(x)"),
+                          ("inline [sin(x + 2*x)]", "sin(3x)"), ("inline [2*x + x = 6*2]", "3x = 12"),
+                          ("inline [x - x]", "0"), ("inline [eq]", "[eq]"), ("inline [1, 2]", "[1, 2]")):
+            self.assertEqual(self.out(src), [text], src)
+        src = "x = inline_var\nr = 3*x + 3\n"
+        self.assertEqual(self.out(src + "inline @{x + 3*r + 3}"), ["x + 3(3x + 3) + 3"])   # as built
+        self.assertEqual(self.out(src + "inline [@{x + 3*r + 3}]"), ["10x + 12"])
+        self.assertEqual(self.out('eq = "x + 2x = 4 + 2"\ninline [@{eq}]'), ["3x = 6"])
+        self.assertEqual(self.out("c = inline_const\nx = inline_var\nprint(inline [@{c*x + 2*c*x}])"), ["3cx"])
+
     def test_term_error(self):
         src = "x = inline_var\nz = inline_var\nn = x + z\n"
         self.assertEqual(self.out(src + 'm = n in terms(x) *{{if TermError print("not in x")}}*'), ["not in x"])

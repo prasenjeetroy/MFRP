@@ -105,6 +105,23 @@ w = x + z
 v = w in terms(x) *{{if TermError print("w can't be written in terms of x alone")}}*
 ```
 
+## Simplifying with [ ]
+
+On its own, `inline` shows the maths as you wrote it: numbers in a product are multiplied (`x * 2` is 2x, `4 * x / 2` is 2x), but terms are not collected, nothing cancels and nothing is multiplied out. Put the maths in **square brackets** to simplify it as a whole: brackets are multiplied out, like terms collected, and common factors cancelled. For a variable's value, use `[@{...}]` (plain `[eq]` is just the letters eq in a list):
+
+```bdai
+inline x + 2 * x + 3                 # x + 2x + 3, as written
+inline [x + 2 * x + 3]               # 3x + 3
+inline [4 * x / (6 * x)]             # 2/3
+inline [(x ** 2 - 1) / (x - 1)]      # x + 1
+x = inline_var
+r = 3 * x + 3
+inline @{x + 3 * r + 3}              # x + 3(3x + 3) + 3
+inline [@{x + 3 * r + 3}]            # 10x + 12
+eq = "x + 2x = 4 + 2"
+inline [@{eq}]                       # 3x = 6: each side simplified
+```
+
 Several parts can share a line: a string is words, and `"=>"` is an arrow. `±` (or `+/-`) is plus-or-minus:
 
 ```bdai

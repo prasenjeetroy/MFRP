@@ -222,6 +222,7 @@ class Inline(Node):
     expr: Node
     rhs: list = field(default_factory=list)     # inline a = b = c: [b, c]
     compute: bool = False
+    simplify: bool = False                      # inline [x + 2 * x]: shown simplified, 3x
 
 
 @dataclass

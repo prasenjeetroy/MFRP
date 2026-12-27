@@ -729,6 +729,7 @@ inline 1 / 3 = \\\\         # \\\\ after a bare = is optional: "nothing more com
 x = inline_var; r = 3 * x # a maths symbol: r is the formula 3x
 c = inline_const          # a constant: algebra.solve("3x + c = 6") is ["-c/3 + 2"]
 inline @{r in terms(x)} + 1 = 0   # @{...}: a value; "in terms(x)" multiplies out
+inline [x + 2 * x]        # [ ]: simplified, 3x;  inline [@{eq}] for a variable's value
 inline "=>", @{algebra.steps("x + 2 = 4")}  # the working, typeset
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function
 plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})

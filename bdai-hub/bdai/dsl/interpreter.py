@@ -522,8 +522,9 @@ class Interpreter:
     def eval_Inline(self, node, env):
         token = T.EVALUATE.set(lambda expr: self.eval(expr, env))      # for @{...}
         try:
-            box = T.layout(node.expr, format_number)
-            for side in node.rhs:
+            expr, rhs = (node.expr, node.rhs) if not node.simplify else T.simplify_inline(node.expr, node.rhs)
+            box = T.layout(expr, format_number)
+            for side in rhs:
                 box = ("row", [box, ("mo", "="), T.layout(side, format_number)])
             if node.compute:
                 box = ("row", [box, ("mo", "="), T.value_box(self.eval(node.expr, env), format_number)])
