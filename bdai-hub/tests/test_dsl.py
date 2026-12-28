@@ -482,7 +482,7 @@ class InputTests(unittest.TestCase):
 
     def test_console_asks_when_out_of_answers(self):
         # DSL Studio's console: out of answers, the script stops and says what it asks.
-        src = 'age = ? "Age: " input_type = int\nprint(age + 1)\nname = ? "Name: "\nprint(name, random(100))'
+        src = 'age = ? "Age: " input_type = int\nprint(age + 1)\nname = ? "Name: "\nprint(name, random(0, 100))'
         def ask(answers):
             interp = Interpreter()
             interp.ask = True
@@ -496,6 +496,7 @@ class InputTests(unittest.TestCase):
                                        {"type": "text", "text": "13"}])
         first = ask(["12", "Bo"])
         self.assertIsNone(first["input"])
+        self.assertTrue(first["ok"], first["error"])
         self.assertEqual(first["output"][:2], r["output"])          # the replay prints the same
         self.assertEqual(first["output"], ask(["12", "Bo"])["output"])   # random() too
         self.assertEqual(ask([""])["output"][0]["text"], "Age: ")     # an empty answer is still an answer
@@ -2000,6 +2001,39 @@ class InlineBackslashTests(unittest.TestCase):
         self.assertIn("bare =", run(r"x = 2 + \\")["error"]["message"])
 
 
+class RandomTests(unittest.TestCase):
+    def many(self, call, n=400):
+        return output(f"seed(3)\nxs = [{call} for i in range({n})]\nprint(min(xs), max(xs), xs[0])")[0].split()
+
+    def test_random(self):
+        self.assertEqual(self.many("random()")[:2], ["0", "1"])                  # 0 or 1, both included
+        self.assertEqual(self.many("random(1, 6)")[:2], ["1", "6"])
+        low, high, one = self.many('random(0, 2, "float", 2)', 3000)
+        self.assertEqual((low, high), ("0", "2"))
+        self.assertLessEqual(len(one.split(".")[-1]), 2)
+        low, high, _ = self.many('random(10, 23, "float")')
+        self.assertTrue(10 <= float(low) and float(high) <= 23)
+        self.assertEqual(self.many("random(second = 3)")[:2], ["0", "3"])        # named arguments
+        self.assertEqual(self.many('random(value = "float", fdigits = 0, first = 5, second = 6)')[:2], ["5", "6"])
+
+    def test_rdignum(self):
+        out = output('print(rdignum(10), rdignum(10, "float", 2), rdignum(1), rdignum(3, fdigits = 1, value = "float"))')[0]
+        whole, two, one, named = out.split()
+        self.assertEqual(len(whole), 10)
+        self.assertEqual([len(p) for p in two.split(".")], [10, 2] if "." in two else [10])
+        self.assertEqual(len(one), 1)
+        self.assertEqual(len(named.split(".")[0]), 3)
+        self.assertLessEqual(len(output('print(rdignum(4, "float"))')[0].split(".")[-1]), 6)
+
+    def test_bad_arguments_are_value_errors(self):
+        for code in ("random(10)", "random(5, 2)", 'random(1, 2, "word")', 'random(1, 2, "int", 2)',
+                     'random(0, 1, "float", 7)', "random(0.5, 0.7)", "rdignum(0)", 'rdignum(2, "text")'):
+            self.assertEqual(error_of(f"print({code})")["kind"], "ValueError", code)
+        self.assertEqual(output('n = rdignum(0) *{{if ValueError print("bad digits")}}*'), ["bad digits"])
+        self.assertIn("no parameter called 'x'", error_of("print(random(x = 1))")["message"])
+        self.assertIn("twice", error_of("print(random(1, first = 2))")["message"])
+
+
 class InlineVarTests(unittest.TestCase):
     """x = inline_var, @{...}, n in terms(x), TermError, inline a, b, ± and typeset steps."""
 
@@ -2110,6 +2144,18 @@ class InlineVarTests(unittest.TestCase):
                               ('print(algebra.solve(eqtn x + y = 3 = 2*x - y, "x"))', "leave out the variable")):
             self.assertIn(message, run(code)["error"]["message"], code)
 
+    def test_held_numbers(self):
+        self.assertEqual(self.out("r = @(2 * pi)\nprint(r, r + 1, type(r), @(2 * pi))\ninline @{r}\ninline @(2 * pi)\n"
+                                  "inline @(3 * e) + @(2 * 2)\ninline @(2 * pi) ="),
+                         ["6.283185 7.283185 number 6.283185", "2π", "2π", "3e + 2 × 2", "2π = 6.283185"])
+        self.assertEqual(self.out("eq = eqtn x ** 2 = @(2 * pi)\nprint(eq)\ninline @{eq}\nprint(algebra.solve(eq))"),
+                         ["x² = 6.283185", "x² = 2π", "[-2.506628, 2.506628]"])
+        src = "x = inline_var\nf = @(2 * pi) * x\n"
+        self.assertEqual(self.out(src + "print(f)\ninline @{f}\ninline [@{x ** 2 + f + 1}]\ninline [@{f / @(2 * pi)}]"),
+                         ["6.283185x", "2πx", "x² + 2πx + 1", "x"])
+        self.assertEqual(self.out("r = 3\nh = @(2 * r)\nprint(h)\ninline @{h}"), ["6", "2r"])
+        self.assertIn("keeps a number", run('print(@("a"))')["error"]["message"])
+
     def test_pi_cancels(self):
         self.assertEqual(self.out("inline [pi/pi]\ninline [2*pi*x/(4*pi)]"), ["1", "x/2"])
         src = "x = inline_var\ny = inline_var\n"
@@ -2137,7 +2183,8 @@ class InlineVarTests(unittest.TestCase):
         self.assertEqual(self.out('inline @{"3x**2 + 4x = 0"}'), ["3x² + 4x = 0"])
         self.assertEqual(self.out('inline @{"not maths!"}'), ["not maths!"])
         result = run("q = 3\nprint(@{q})")
-        self.assertEqual(result["error"]["kind"], "SyntaxError")
+        self.assertEqual(result["error"]["kind"], "SyntaxError")                  # @{...} is for inline only
+        self.assertIn("@(2 * pi)", result["error"]["message"])
 
     def test_parts_and_arrows(self):
         self.assertEqual(self.out('inline "=>", x**2 + 200*x + 12*pi + 32i = 0'), ["⇒ x² + 200x + 12π + 32i = 0"])
@@ -2341,8 +2388,8 @@ my_dict = {
   "a": 2,
   "b": 3,
   c: 3,
-  my_function = define() { return "hi" } # called by my_dict.my_function(),
-  my_any_function = () ==> "arrow" # called by my_dict.my_any_function(),
+  my_function = define() { return "hi" }, # called by my_dict.my_function()
+  my_any_function = () ==> "arrow", # called by my_dict.my_any_function()
   new_function = any_function,
   (1,): "a tuple", # trailing comma allowed
 }
@@ -2352,6 +2399,19 @@ my_dict = {
         out = output(self.EXAMPLE + 'print(my_dict["a"], my_dict.c, my_dict.my_function(), my_dict.my_any_function(), '
                                     'my_dict.new_function(), my_dict[(1,)])')
         self.assertEqual(out, ["2 3 hi arrow any a tuple"])
+
+    def test_commas_are_needed(self):
+        self.assertIn("Put a comma between dict entries", error_of("any_dict = {\n  a: 1\n  b: 2\n}")["message"])
+        self.assertEqual(output("d = {\n  a: 1,\n  b: 2,\n}\nprint(d)"), ["{a: 1, b: 2}"])    # trailing comma: optional
+        self.assertEqual(output("print([1, 2,], (1, 2,), {1, 2,}, {a: 1,})"), ["[1, 2] (1, 2) {1, 2} {a: 1}"])
+
+    def test_this(self):
+        src = ("shop = {\n  price: 20,\n  count: 3,\n  total: this.price * this.count,\n"
+               "  show: () ==> print(\"Total:\", this.total),\n  inner: { a: 1, b: this.a + 1 },\n}\n")
+        self.assertEqual(output(src + "shop.show()\nprint(shop.inner.b)\nshop.total = 0\nshop.show()"),
+                         ["Total: 60", "2", "Total: 0"])
+        self.assertIn("Outside a dict", error_of("print(this)")["message"])
+        self.assertIn("not found", error_of("d = {a: this.b, b: 1}")["message"])       # b isn't there yet
 
     def test_two_kinds_of_key(self):
         self.assertEqual(output('d = {"c": 1, c: 2}\nprint(d, d["c"], d.c, d[nq c], len(d))'), ['{"c": 1, c: 2} 1 2 2 2'])

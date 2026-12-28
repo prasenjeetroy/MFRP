@@ -143,6 +143,9 @@ def check(source: str, importer=None) -> list[dict]:
     eqtn_callees = {id(m.callee) for n in nodes if isinstance(n, A.Eqtn) for m in _walk(n) if isinstance(m, A.Call)}
     being_typed |= {id(m) for n in nodes if isinstance(n, A.Eqtn)
                     for m in _walk(n) if isinstance(m, A.Name) and id(m) not in eqtn_callees}
+    # { a: 1, b: this.a + 1 }: this is the dict being built
+    being_typed |= {id(m) for n in nodes if isinstance(n, A.DictLit)
+                    for m in _walk(n) if isinstance(m, A.Name) and m.id == "this"}
     problems, seen = [], set()
     names_unknowable = False
     for node in nodes:

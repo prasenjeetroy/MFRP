@@ -73,19 +73,31 @@ for key, value in person.items() {
 }
 ```
 
-Every other key follows Python's rules: text in quotes, numbers, tuples, `true`/`false`/`null`. Read those with brackets. `"c"` and `c` are different keys, and using the wrong one tells you which to use. Functions can be values too, written `name = ...`, and entries can go on separate lines without commas (a comma after the last is fine but optional):
+Every other key follows Python's rules: text in quotes, numbers, tuples, `true`/`false`/`null`. Read those with brackets. `"c"` and `c` are different keys, and using the wrong one tells you which to use. Functions can be values too, written `name = ...`. Entries are always separated by commas, even on separate lines (a new line alone is a `SyntaxError`); one comma after the last is fine but optional, in any list, tuple, set or dict:
 
 ```bdai
 define shout(s) { return s.upper() }
 my_dict = {
   "a": 2,
   c: 3,
-  twice = (x) ==> x * 2
-  loud = shout
+  twice = (x) ==> x * 2,
+  loud = shout,
   (1, 2): "a tuple key",
 }
 print(my_dict["a"], my_dict.c, my_dict.twice(4), my_dict.loud("hi"), my_dict[(1, 2)])
 print(dict(a = 1), dict(nq a = 1))     # {"a": 1} and {a: 1}
+```
+
+Inside a dict, `this` is the dict itself, so an entry can use the ones before it, and a function in it can read the others without writing the dict's name:
+
+```bdai
+shop = {
+  price: 20,
+  count: 3,
+  total: this.price * this.count,
+  show: () ==> print("Total:", this.total),
+}
+shop.show()          # Total: 60
 ```
 
 ## Tuples

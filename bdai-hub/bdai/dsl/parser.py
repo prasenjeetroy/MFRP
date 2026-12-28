@@ -1130,9 +1130,16 @@ class Parser:
                 return self.inline_math()
             if t.value == "eqtn":
                 return self.eqtn()
+        if self.check_op("@") and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
+            self.advance()                       # @(2 * pi): a number kept as written
+            self.advance()
+            expr = self.conditional()
+            self.expect_op(")", " to close @(...)")
+            return self.node(A.Hold, t, expr)
         if self.check_op("@") and self.peek_tok().type == "OP" and self.peek_tok().value == "{":
             if not self.inline_depth:
-                self.error("@{...} puts a variable's value into an inline: inline @{q}")
+                self.error("@{...} puts a variable's value into an inline: inline @{q}. "
+                           "Outside inline, write @(2 * pi) for a number kept as written")
             self.advance()
             self.advance()
             expr = self.conditional()
@@ -1343,7 +1350,7 @@ class Parser:
     def dict_literal(self, t, first=None):
         """Entries are  name: value  or  name = value  (a non-quoted key, d.name),
         or  key: value  for any other key ("a", 1, (1, 2), nq c), separated by
-        commas or new lines, with a comma after the last allowed."""
+        commas (a new line alone is not enough), with a comma after the last allowed."""
         pairs = []
         self.skip_newlines()
         while first is not None or not self.check_op("}"):
@@ -1367,8 +1374,11 @@ class Parser:
             if self.check_op(","):
                 self.advance()
                 self.skip_newlines()
-            elif not new_line:
-                self.expect_op(",", " between dict entries (or put each on its own line)")
+            elif new_line:
+                self.error("Put a comma between dict entries, even on separate lines: { a: 1, b: 2 } "
+                           "(a comma after the last one is optional)")
+            else:
+                self.expect_op(",", " between dict entries")
         self.advance()
         return self.node(A.DictLit, t, pairs)
 

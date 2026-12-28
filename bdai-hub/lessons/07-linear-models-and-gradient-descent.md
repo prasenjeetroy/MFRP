@@ -44,7 +44,7 @@ Now write it yourself. This fits `y = 3x + 2` from noisy points:
 ```bdai
 seed(1)
 let xs = map(range(40), (i) ==> i / 10)
-let ys = map(xs, (x) ==> 3 * x + 2 + (random() - 0.5))
+let ys = map(xs, (x) ==> 3 * x + 2 + (random(0, 1, "float") - 0.5))
 
 let w = 0
 let b = 0

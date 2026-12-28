@@ -54,9 +54,8 @@ class Symbolic:
         return Symbolic(self.node, self.names, self.consts, name)
 
     def dsl_str(self, nested=False):
-        from .interpreter import format_number
-        from .typeset import _text, layout, plain_simplify
-        return _text(layout(plain_simplify(self.node), format_number))
+        from .typeset import as_text
+        return as_text(self.node)
 
 
 class Terms:
@@ -85,8 +84,20 @@ UNNAMED = Unnamed(False)
 UNNAMED_CONST = Unnamed(True)
 
 
+class Held(float):
+    """@(2 * pi): a number that remembers how it was written.  It works out
+    and prints as its value (6.283185); inline shows it as written (2π)."""
+
+    def __new__(cls, value, node):
+        out = super().__new__(cls, value)
+        out.node = node
+        return out
+
+
 def node_of(value):
     """The syntax tree for a value inside a formula."""
+    if isinstance(value, Held):
+        return A.Hold(value.node, float(value))
     if isinstance(value, Symbolic):
         return A.Named(value.label, value.node) if value.label else value.node
     if isinstance(value, bool) or value is None:
@@ -163,6 +174,9 @@ def to_poly(node):
         return Poly.var(node.id)
     if isinstance(node, A.Named):                       # y inside 3y: its formula
         return to_poly(node.node)
+    if isinstance(node, A.Hold) and node.value is not None:   # @(2 * pi): its value
+        c = _coefficient(node.value)
+        return None if c is None else Poly.const(c)
     if isinstance(node, A.Unary) and node.op == "-":
         inner = to_poly(node.operand)
         return None if inner is None else -inner
@@ -225,9 +239,8 @@ class Equation:
         return [node_of(side) for side in self.sides]
 
     def dsl_str(self, nested=False):
-        from .interpreter import format_number
-        from .typeset import _text, layout, plain_simplify
-        return " = ".join(_text(layout(plain_simplify(n), format_number)) for n in self.nodes())
+        from .typeset import as_text
+        return " = ".join(as_text(n) for n in self.nodes())
 
     def dsl_len(self):
         return len(self.sides)

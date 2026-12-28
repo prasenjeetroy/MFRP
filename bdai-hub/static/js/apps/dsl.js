@@ -761,7 +761,10 @@ module tools : start
   define twice(n) { return n * 2 }
 end
 tools.run()         # runs it; then tools.twice(4), use tools
-d = {"a": 1, c: 2, f = define() {}, (1,): "t",}
+d = {"a": 1, c: 2, f = define() {}, (1,): "t",}   # commas needed; the last is optional
+s = {price: 2, n: 3, total: this.price * this.n}  # this: the dict itself
+random(1, 6)        # 1 to 6;  random(0, 2, "float", 2);  rdignum(10): ten digits
+r = @(2 * pi)       # prints 6.283185; inline @{r} shows 2π
 d["a"]; d.c; d.f(); d[(1,)]   # quoted [], non-quoted .
 t = (4,)            # a tuple; (4) is just 4
 a, b = t + (5,)     # unpack: a = 4, b = 5

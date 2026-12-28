@@ -476,6 +476,8 @@ def _known_numbers(node):
     from . import typeset as T
     if isinstance(node, _A.Name) and node.id in ("pi", "e"):
         return _A.Number(math.pi if node.id == "pi" else math.e)
+    if isinstance(node, _A.Hold) and node.value is not None:    # @(2 * pi): its value
+        return _A.Number(node.value)
     return T._map_children(node, _known_numbers)
 
 

@@ -893,20 +893,73 @@ def b_dot(interp, args, node):
     return sum(x * y for x, y in zip(a, b))
 
 
-@builtin("random", 0, 2, "math")
+MAX_FDIGITS = 6           # numbers are shown with at most 6 decimals
+
+
+def _random_kind(value, fdigits, who):
+    if value not in ("int", "float"):
+        raise DSLRuntimeError(f'{who}\'s value is "int" or "float", not {to_str(value)}', error_type="ValueError")
+    if fdigits is None:
+        return MAX_FDIGITS if value == "float" else None
+    if value == "int":
+        raise DSLRuntimeError(f'{who}\'s fdigits (decimal digits) only goes with "float": '
+                              f'{who}(..., "float", {to_str(fdigits)})', error_type="ValueError")
+    if isinstance(fdigits, bool) or not isinstance(fdigits, int) or not 0 <= fdigits <= MAX_FDIGITS:
+        raise DSLRuntimeError(f"{who}'s fdigits is a whole number from 0 to {MAX_FDIGITS}, not {to_str(fdigits)}",
+                              error_type="ValueError")
+    return fdigits
+
+
+def _arg(args, i, default):
+    return args[i] if len(args) > i and args[i] is not None else default
+
+
+@builtin("random", 0, 4, "math")
 def b_random(interp, args, node):
-    """random() -> float in [0,1); random(n) -> int in [0,n); random(a, b) -> int in [a,b]."""
+    """random(first = 0, second = 1, value = "int", fdigits) -- a random number from first to second, both included. random() is 0 or 1; random(1, 6) is a dice roll; random(10, 23, "float") is any number like 10, 16.23433 or 23 (up to 6 decimals); random(0, 2, "float", 2) has 2 decimals, like 1.37. Named arguments work too: random(second = 100). first bigger than second, or a value other than "int" or "float", is a ValueError (catch it with *{{if ValueError ...}}*)."""
+    first, second = _arg(args, 0, 0), _arg(args, 1, 1)
+    for name, v in (("first", first), ("second", second)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise DSLRuntimeError(f"random's {name} is a number, not {to_str(v)}", error_type="ValueError")
+    if first > second:
+        raise DSLRuntimeError(f"random's first ({to_str(first)}) is bigger than its second ({to_str(second)})",
+                              error_type="ValueError")
+    digits = _random_kind(_arg(args, 2, "int"), args[3] if len(args) > 3 else None, "random")
+    scale = 10 ** (digits or 0)
+    low, high = math.ceil(first * scale - 1e-9), math.floor(second * scale + 1e-9)
+    if low > high:
+        raise DSLRuntimeError(f"There is no whole number from {to_str(first)} to {to_str(second)}"
+                              + ("" if digits is None else f" with {digits} decimals"), error_type="ValueError")
+    k = interp._rng.randint(low, high)
+    return k if digits is None else k / scale
+
+
+b_random.dsl_params = ["first", "second", "value", "fdigits"]
+
+
+@builtin("rdignum", 1, 3, "math")
+def b_rdignum(interp, args, node):
+    """rdignum(digits, value = "int", fdigits) -- a random number with that many digits: rdignum(10) is a ten-digit whole number like 4819203756. rdignum(10, "float") has 10 digits before the point and up to 6 after it; rdignum(10, "float", 2) has 2 decimals. digits below 1 is a ValueError (catch it with *{{if ValueError ...}}*)."""
+    digits = args[0]
+    if isinstance(digits, bool) or not isinstance(digits, int) or digits < 1:
+        raise DSLRuntimeError(f"rdignum's digits is a whole number, 1 or more, not {to_str(digits)}",
+                              error_type="ValueError")
+    if digits > 300:
+        raise DSLRuntimeError("rdignum makes numbers of up to 300 digits", error_type="ValueError")
+    fdigits = _random_kind(_arg(args, 1, "int"), args[2] if len(args) > 2 else None, "rdignum")
     rng = interp._rng
-    if not args:
-        return rng.random()
-    if len(args) == 1:
-        return rng.randrange(_int(args[0]))
-    return rng.randint(_int(args[0]), _int(args[1]))
+    whole = rng.randint(0, 9) if digits == 1 else rng.randint(10 ** (digits - 1), 10 ** digits - 1)
+    if fdigits is None:
+        return whole
+    return whole + rng.randint(0, 10 ** fdigits - 1) / 10 ** fdigits if fdigits else float(whole)
+
+
+b_rdignum.dsl_params = ["digits", "value", "fdigits"]
 
 
 @builtin("seed", 1, 1, "math")
 def b_seed(interp, args, node):
-    """seed(n) -- make random() reproducible."""
+    """seed(n) -- make random() and rdignum() reproducible."""
     interp._rng.seed(_int(args[0]))
 
 

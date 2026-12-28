@@ -35,6 +35,32 @@ print(floor(2.7), ceil(2.1), sign(-3), clamp(15, 0, 10), hypot(3, 4))
 
 The constants are `pi`, `e` and `inf` (infinity).
 
+`@( )` keeps a number as it was written. It works out and prints as its value, but `inline` shows it the way you wrote it:
+
+```bdai
+r = @(2 * pi)
+print(r)             # 6.283185
+inline @{r}          # 2π
+inline @(3 * e) + @(2 * 2)   # 3e + 2 × 2
+```
+
+## Random numbers
+
+`random(first, second, value, fdigits)` gives a random number from `first` to `second`, both included. The defaults are 0, 1 and `"int"`; `"float"` gives decimals (up to 6, or `fdigits` of them). `rdignum(digits)` gives a number with that many digits:
+
+```bdai
+print(random())                      # 0 or 1
+print(random(1, 6))                  # a dice roll
+print(random(10, 23, "float"))       # like 16.23433
+print(random(0, 2, "float", 2))      # like 1.37
+print(random(second = 100))          # named arguments work too
+print(rdignum(10))                   # a ten-digit whole number
+print(rdignum(10, "float", 2))       # 10 digits, then 2 decimals
+n = rdignum(0) *{{if ValueError print("digits must be 1 or more")}}*
+```
+
+Arguments that don't make sense (`first` bigger than `second`, 0 digits, a `value` other than `"int"` or `"float"`) are a `ValueError`. `seed(n)` makes the numbers the same on every run.
+
 ## Whole numbers
 
 ```bdai

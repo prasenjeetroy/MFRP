@@ -227,6 +227,13 @@ class Inline(Node):
 
 
 @dataclass
+class Hold(Node):
+    """@(2 * pi) -- a number kept as written: print gives 6.283185, inline shows 2π."""
+    expr: Node
+    value: object = None        # the number, once worked out (in a formula)
+
+
+@dataclass
 class Eqtn(Node):
     """eqtn x + 1 + y = 0 -- an equation value, with as many = as you like."""
     sides: list

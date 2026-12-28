@@ -545,6 +545,16 @@ class Interpreter:
             T.RAW.reset(raw)
         return T.MathValue(box)
 
+    def eval_Hold(self, node, env):
+        """@(2 * pi): the number, remembering how it was written."""
+        value = self.eval(node.expr, env)
+        if isinstance(value, S.Held):
+            return value
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            self.error(node, f"@(...) keeps a number as it was written, like @(2 * pi); "
+                             f"this is a {type_name(value)}", "TypeError")
+        return S.Held(value, node.expr)
+
     def eval_Eqtn(self, node, env):
         """eqtn x + 1 + y = 0: each side worked out as a formula.  A letter with
         no value is a maths symbol here (as if it were x = inline_var)."""
@@ -963,6 +973,9 @@ class Interpreter:
 
     def eval_Name(self, node, env):
         scope = env.lookup(node.id)
+        if scope is None and node.id == "this":
+            self.error(node, "this is the dict it is written in: { a: 1, b: this.a + 1 }. "
+                             "Outside a dict { } there is no this", "NameError")
         if scope is None:
             self.error(node, f"Undefined variable '{node.id}'."
                        + (renamed(node.id) or suggest(node.id, env.all_names())))
@@ -973,6 +986,8 @@ class Interpreter:
 
     def eval_DictLit(self, node, env):
         out = DSLDict()
+        env = Environment(env)
+        env.define("this", out)                     # { a: 1, b: this.a + 1 }: the dict itself
         for key, value in node.pairs:
             if not isinstance(key, Key):            # "a", 1, (1, 2), nq c: the key is a value
                 key = self.eval(key, env)
@@ -1616,6 +1631,31 @@ class Interpreter:
             if isinstance(callee, Group):
                 return self.instantiate(callee, positional, node, named)
             return self.call(callee, positional, node, named)
+        params = getattr(callee.fn, "dsl_params", None) if isinstance(callee, Builtin) else None
+        if params:                                  # random(second = 100): a built-in's named argument
+            args, named = [], {}
+            for arg in node.args:
+                if isinstance(arg, A.NamedArg):
+                    if arg.bare or arg.name not in params:
+                        self.error(arg, f"{callee.name}() has no parameter called '{arg.name}'. "
+                                        f"Its parameters are: {', '.join(params)}", "TypeError")
+                    if arg.name in named:
+                        self.error(arg, f"'{arg.name}' is given twice", "TypeError")
+                    named[arg.name] = self.eval(arg.value, env)
+                elif named:
+                    self.error(arg, "Put the plain arguments first, then the name = value ones", "SyntaxError")
+                else:
+                    args.append(self.eval(arg, env))
+            given = len(args)
+            for name, value in named.items():
+                i = params.index(name)
+                if i < given:
+                    self.error(node, f"{callee.name}() got '{name}' twice: as argument {i + 1} and by name",
+                               "TypeError")
+                args += [None] * max(0, i + 1 - len(args))
+                args[i] = value
+            self.call_env = env
+            return self.call(callee, args, node)
         if not (isinstance(callee, Builtin) and callee.name == "dict"):
             self.error(node, "name = value arguments only go to dict(...) and to functions you made "
                              "with define or ==>")

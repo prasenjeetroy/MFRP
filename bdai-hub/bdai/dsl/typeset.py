@@ -54,6 +54,17 @@ ARROWS = {"=>": "⇒", "->": "→", "<=>": "⇔", "<=": "⇐"}     # inline "=>"
 # expression out: eval_Inline puts a function here (per thread, per run).
 EVALUATE = contextvars.ContextVar("inline_evaluate", default=None)
 RAW = contextvars.ContextVar("inline_raw", default=False)      # inline _ ...: nothing worked out
+HELD_VALUES = contextvars.ContextVar("held_values", default=False)   # print: @(2 * pi) is 6.283185
+
+
+def as_text(node):
+    """A formula as print shows it: like inline @{...}, with @(...) as its value."""
+    from .interpreter import format_number
+    token = HELD_VALUES.set(True)
+    try:
+        return _text(layout(plain_simplify(node), format_number))
+    finally:
+        HELD_VALUES.reset(token)
 
 # How tightly each kind of expression binds, to know where brackets go back in
 # (the syntax tree has no brackets: a * (b + c) is just Binary(*, a, Binary(+, ...))).
@@ -106,6 +117,10 @@ def layout(node, number_text) -> tuple:
     return _lay(node, number_text)[0]
 
 
+def _atom_node(atoms, v):
+    return atoms[int(v[1:])][0] if v.startswith("\0") else None
+
+
 def value_box(value, number_text):
     """The box for a worked-out value (after a bare `=`)."""
     if isinstance(value, MathValue):
@@ -153,6 +168,14 @@ def _lay(node, num):
         return _splice(node, num)
     if isinstance(node, A.Named):                     # y = x ** 2 + c, inside 3y: shown as y
         return _name(node.name), ATOM
+    if isinstance(node, A.Hold):                      # @(2 * pi): 2π in inline, 6.283185 in print
+        if HELD_VALUES.get() and node.value is not None:
+            return lay(A.Number(node.value))
+        token = RAW.set(True)
+        try:
+            return lay(node.expr)
+        finally:
+            RAW.reset(token)
     if isinstance(node, A.Bool):
         return ("mtext", "true" if node.value else "false"), ATOM
     if isinstance(node, A.Null):
@@ -230,6 +253,8 @@ def _splice(node, num):
         for box in boxes[1:]:
             out = ("row", [out, ("mo", "="), box])
         return out, ATOM
+    if hasattr(value, "node") and isinstance(value, float):      # r = @(2 * pi); inline @{r}: 2π
+        return _lay(A.Hold(value.node, float(value)), num)
     box = value_box(value, num)
     return box, (NEGATIVE if box_is_negative(box) else ATOM)
 
@@ -756,6 +781,8 @@ def _evaluate_splice(node):
 def _resolve(node, consts):
     """@{...} inside the brackets: put the value's formula in its place
     (and the formulas of the letters stored in it: y becomes x ** 2 + c)."""
+    if isinstance(node, A.Hold):
+        return node                                     # @(2 * pi) stays as written
     if isinstance(node, A.Named):
         return _resolve(node.node, consts)
     if isinstance(node, A.Splice):
@@ -829,7 +856,7 @@ def _poly_const(c):
 
 def _atom(node, atoms, plain=False):
     """sin(x), sqrt(2), i ...: one more 'letter' for the polynomial maths."""
-    if not isinstance(node, A.Named):
+    if not isinstance(node, (A.Named, A.Hold)):
         node = _map_children(node, lambda child: simplify(child, plain))   # sin(x + 2x) is sin(3x)
     for k, (seen, _) in enumerate(atoms):
         if seen == node:
@@ -854,6 +881,8 @@ def _to_rational(node, atoms, plain=False):
         return Poly.var(_atom(node, atoms, plain)), one
     if isinstance(node, A.Named):
         return _to_rational(node.node, atoms, plain)
+    if isinstance(node, A.Hold):                         # @(2 * pi): one more letter, as written
+        return Poly.var(_atom(node, atoms, plain)), one
     def part(child, keep_bracket):
         if plain and keep_bracket and _is_sum(child):   # 3(x + 1) + 2(x + 1) is 5(x + 1)
             return Poly.var(_atom(child, atoms, plain)), one
@@ -956,7 +985,9 @@ def _poly_node(poly, atoms, keep_order=False, last=()):
     names = sorted(poly.variables(), key=lambda v: v in last)   # constants (inline_const) after x
     # highest power first; terms with sin(x) and the like after the plain letters
     order = list(poly.terms) if keep_order else \
-        sorted(poly.terms, key=lambda m: (any(v.startswith("\0") for v, _ in m), -sum(p for _, p in m),
+        sorted(poly.terms, key=lambda m: (any(v.startswith("\0") and not isinstance(atoms[int(v[1:])][0], A.Hold)
+                                              for v, _ in m),
+                                          -sum(p for v, p in m if not isinstance(_atom_node(atoms, v), A.Hold)),
                                           tuple(-dict(m).get(v, 0) for v in names)))
     out = None
     for m in order:
@@ -985,7 +1016,9 @@ def _term_node(c, mono, atoms):
     whole = c.numerator if isinstance(c, _Fraction) and c.denominator != 1 else c
     out = None if whole == 1 and mono else (A.Number(whole) if isinstance(c, _Fraction) and c.denominator != 1
                                              else _number(c))
-    for v, p in sorted(mono, key=lambda vp: vp[0].startswith("\0")):   # letters, then sin(x) ...
+    held = lambda v: v.startswith("\0") and isinstance(atoms[int(v[1:])][0], A.Hold)
+    # @(2 * pi) first (it is a number), then the letters, then sin(x) ...
+    for v, p in sorted(mono, key=lambda vp: 0 if held(vp[0]) else 2 if vp[0].startswith("\0") else 1):
         base = atoms[int(v[1:])][0] if v.startswith("\0") else A.Name(v)
         factor = base if p == 1 else A.Binary("**", base, A.Number(p))
         out = factor if out is None else A.Binary("*", out, factor)
@@ -1148,8 +1181,8 @@ def _decimal(node):
 
 def fold_numbers(node):
     """Work out the plain-number arithmetic in a written formula (see above)."""
-    if isinstance(node, A.Splice):
-        return node                                     # @{...}: its value, shown as it is
+    if isinstance(node, (A.Splice, A.Hold)):
+        return node                                     # @{...}, @(...): shown as they are
     return _fold(_map_children(node, fold_numbers))
 
 
