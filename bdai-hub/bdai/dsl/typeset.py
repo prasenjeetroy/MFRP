@@ -126,6 +126,15 @@ def _atom_node(atoms, v):
     return atoms[int(v[1:])][0] if v.startswith("\0") else None
 
 
+def solution_box(value, lhs, number_text):
+    """x = @{trig.solve(...)} (lhs the x) or @{trig.solve(...)} alone (lhs None):
+    x = π/6, 5π/6, and "no solution" when there is none."""
+    if not value:
+        return ("mtext", "no solution")
+    lhs = _name(value.var) if lhs is None else lhs
+    return ("row", [lhs, ("mo", "="), value_box(value, number_text)])
+
+
 def value_box(value, number_text):
     """The box for a worked-out value (after a bare `=`)."""
     if isinstance(value, MathValue):
@@ -136,6 +145,11 @@ def value_box(value, number_text):
         return layout(value.node, number_text)       # x = inline_var; r = 3 * x: the formula 3x
     if hasattr(value, "step_lines"):
         return steps_box(value.step_lines)           # algebra.steps(...): the working, typeset
+    if hasattr(value, "var") and isinstance(value, list):     # trig.solve / calc.solve: π/6, 5π/6
+        return _commas([value_box(v, number_text) for v in value]) if value else ("mtext", "no solution")
+    if callable(value) or type(value).__name__ in ("Builtin", "Function"):
+        raise DSLRuntimeError("inline shows numbers and formulas, not a function: show one of its values, "
+                              "like inline sol y(1) =", error_type="TypeError")
     if isinstance(value, bool) or value is None:
         return ("mtext", "true" if value is True else "false" if value is False else "null")
     if isinstance(value, (int, float)):

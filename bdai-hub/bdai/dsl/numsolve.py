@@ -259,6 +259,7 @@ def _range(value, who):
 
 def _solve(interp, target, variable, span, who, default_span):
     from .algebra import _solve as algebra_solve, _constants
+    from .symbolic import Solutions
     nodes, text = _sides(target, who)
     calls = _calls(nodes)
     letters = _letters(nodes, interp)
@@ -274,8 +275,9 @@ def _solve(interp, target, variable, span, who, default_span):
         variable = letters[0]
     if not calls and span is None:
         try:                                    # a polynomial: algebra.solve, exactly
-            return algebra_solve(target, variable if len(letters) > 1 else None, lambda line: None,
-                                 _constants(interp))
+            roots = algebra_solve(target, variable if len(letters) > 1 else None, lambda line: None,
+                                  _constants(interp))
+            return Solutions(roots, variable) if isinstance(roots, list) else roots
         except DSLRuntimeError:
             pass                                # 1/x + x = 3, x**0.5 = 2 ...: numerically
     others = [n for n in letters if n != variable]
@@ -291,7 +293,7 @@ def _solve(interp, target, variable, span, who, default_span):
     roots = _roots(f, low, high, samples)
     if span is None and default_span(calls) == (0.0, TURN):
         roots = [r for r in roots if r < TURN - 1e-9]       # one turn: 0 <= x < 2π
-    return [_tidy(r, with_pi=bool(calls & TRIG)) for r in roots]
+    return Solutions([_tidy(r, with_pi=bool(calls & TRIG)) for r in roots], variable)
 
 
 def _optional(args, start):

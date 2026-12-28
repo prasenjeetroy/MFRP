@@ -617,9 +617,11 @@ class Interpreter:
                 expr, rhs = shown, shown_rhs
             else:                                                      # 2 + 3 is 5; x + 2x stays
                 expr, rhs = T.fold_numbers(shown), [T.fold_numbers(side) for side in shown_rhs]
-            box = T.layout(expr, format_number)
-            for side in rhs:
-                box = ("row", [box, ("mo", "="), T.layout(side, format_number)])
+            box = self.solutions_box(node, expr, rhs, env)
+            if box is None:
+                box = T.layout(expr, format_number)
+                for side in rhs:
+                    box = ("row", [box, ("mo", "="), T.layout(side, format_number)])
             if node.compute:
                 value = self.eval(node.expr, env)
                 value = float(value) if isinstance(value, S.Held) else value     # @(2 * pi) = 6.283185
@@ -644,6 +646,24 @@ class Interpreter:
         if value != value or value in (float("inf"), float("-inf")):
             return float(value)                      # NaN and inf have no decimals
         return FixedFloat(float(value), node.digits)
+
+    def solutions_box(self, node, expr, rhs, env):
+        """inline @{trig.solve(...)} or inline x = @{calc.solve(...)}: x = π/6, 5π/6
+        (no list brackets), or "no solution".  None for any other inline."""
+        if node.compute or node.simplify:
+            return None
+        if not rhs and isinstance(node.expr, A.Splice):
+            lhs, splice = None, node.expr
+        elif len(node.rhs) == 1 and isinstance(node.rhs[0], A.Splice):
+            lhs, splice = expr, node.rhs[0]
+        else:
+            return None
+        value = self.eval(splice.expr, env)
+        if not isinstance(value, S.Solutions):
+            cached = [value]                     # laid out as usual, without working it out again
+            T.EVALUATE.set(lambda e: cached.pop() if e is splice.expr and cached else self.eval(e, env))
+            return None
+        return T.solution_box(value, None if lhs is None else T.layout(lhs, format_number), format_number)
 
     def eval_Hold(self, node, env):
         """@(2 * pi): the number, remembering how it was written."""

@@ -84,6 +84,15 @@ UNNAMED = Unnamed(False)
 UNNAMED_CONST = Unnamed(True)
 
 
+class Solutions(list):
+    """trig.solve / calc.solve's answers: an ordinary list that remembers the
+    letter solved for, so inline shows x = π/6, 5π/6 (and "no solution")."""
+
+    def __init__(self, roots, var):
+        super().__init__(roots)
+        self.var = var
+
+
 class Held(float):
     """@(2 * pi): a number that remembers how it was written.  It works out
     and prints as its value (6.283185); inline shows it as written (2π)."""

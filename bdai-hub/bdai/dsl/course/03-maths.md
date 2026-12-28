@@ -184,7 +184,7 @@ inline "so", sol x = @{answer}       # so, then x = 4 in a box
 print("Check:", inline sol sqrt(16) =)
 ```
 
-With `algebra.steps`, only the last step, the answer, gets the box:
+`trig.solve` and `calc.solve` answers are shown with their letter, `x = π/6, 5π/6` (or `no solution`), so `inline sol @{trig.solve("2sin(x) = 1")}` boxes the whole answer. With `algebra.steps`, only the last step, the answer, gets the box:
 
 ```bdai
 inline sol @{algebra.steps("2 * x + 2 = 4")}   # each step on its line, x = 1 boxed

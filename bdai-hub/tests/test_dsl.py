@@ -2133,7 +2133,7 @@ class EquationSolverTests(unittest.TestCase):
                          ["[2, 3] [0.523599, 2.617994]"])                                   # algebra; an eqtn
         self.assertEqual(output('a = 4\nprint(trig.solve("sin(x) = 2/a"))'), ["[0.523599, 2.617994]"])
         maths = run('inline @{trig.solve("2sin(x) = 1")}\ninline x = @{trig.solve("cos(x) = -1")[0]}')["output"]
-        self.assertEqual([o["text"] for o in maths], ["[π/6, 5π/6]", "x = π"])             # kept as fractions of π
+        self.assertEqual([o["text"] for o in maths], ["x = π/6, 5π/6", "x = π"])           # kept as fractions of π
 
     def test_calc_solve(self):
         self.assertEqual(output('print(calc.solve("exp(x) = 5"), calc.solve("log(x) = 2"), calc.solve("x = cos(x)"))'),
@@ -2296,6 +2296,28 @@ class InlineVarTests(unittest.TestCase):
         shown = render(run('inline sol @{algebra.steps("x + 2 = 4")}')["output"][0]).splitlines()
         self.assertEqual(shown, ["Solve x + 2 = 4", "Everything on one side: x − 2 = 0",
                                  "┌───────┐", "│ x = 2 │", "└───────┘"])
+
+    def test_solution_box_on_solver_answers(self):
+        def shown(src):
+            r = run(src)
+            self.assertTrue(r["ok"], r["error"])
+            return [(p["text"], p.get("boxed", False)) for p in r["output"][-1]["parts"]]
+        self.assertEqual(shown('inline sol @{trig.solve("sin(x) = 0.5")}'), [("x = π/6, 5π/6", True)])
+        self.assertEqual(shown('inline sol x = @{trig.solve("sin(x) = 0.5")}'), [("x = π/6, 5π/6", True)])
+        self.assertEqual(shown('inline @{trig.solve("tan(t) = 1")}'), [("t = π/4, 5π/4", False)])
+        self.assertEqual(shown('inline sol @{calc.solve("exp(x) = 5")}'), [("x = 1.609438", True)])
+        self.assertEqual(shown('inline sol x = @{calc.solve("x ** 3 - 2 * x = 1")}'),
+                         [("x = −1, −0.618034, 1.618034", True)])
+        self.assertEqual(shown('inline sol @{calc.solve("x ** 2 = 4")}'), [("x = −2, 2", True)])   # algebra inside
+        self.assertEqual(shown('inline sol @{trig.solve("sin(x) = 2")}'), [("no solution", True)])
+        self.assertEqual(shown('inline "so", sol @{trig.solve("cos(x) = 0")}'), [("so", False), ("x = π/2, 3π/2", True)])
+        ode = 'y = calc.solve("y\'\' = -y", 0, [0, 1])\n'
+        self.assertEqual(shown(ode + "inline sol y(1) ="), [("y(1) = 0.841471", True)])
+        self.assertIn("not a function", error_of(ode + "inline sol @{y}")["message"])
+        self.assertEqual(output('r = trig.solve("sin(x) = 0.5")\nprint(r, type(r), len(r + [1]))'),
+                         ["[0.523599, 2.617994] list 3"])                       # still a plain list
+        self.assertEqual(output("n = [0]\ncount = () ==> {\n  n[0] += 1\n  return 5\n}\ninline x = @{count()}\nprint(n[0])"),
+                         ["1"])                                                  # worked out once
 
     def test_three_ways_to_show_a_formula(self):
         src = ("x = inline_var\nc = inline_const\ny = x**2 + c\n"
