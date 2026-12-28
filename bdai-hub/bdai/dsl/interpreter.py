@@ -311,7 +311,7 @@ def format_number(v) -> str:
     if isinstance(v, int):
         return str(v)
     if v != v:
-        return "nan"
+        return "NaN"
     if v in (float("inf"), float("-inf")):
         return "inf" if v > 0 else "-inf"
     if v.is_integer() and abs(v) < 1e15:
@@ -319,6 +319,26 @@ def format_number(v) -> str:
     if abs(v) < 1e-4 or abs(v) >= 1e15:
         return f"{v:.4g}"
     return f"{v:.6f}".rstrip("0").rstrip(".")
+
+
+class UndefinedType:
+    """undefined: a value that was never given (different from null, which is "nothing")."""
+    dsl_type = "undefined"
+    _one = None
+
+    def __new__(cls):
+        if cls._one is None:
+            cls._one = super().__new__(cls)
+        return cls._one
+
+    def dsl_str(self, nested=False):
+        return "undefined"
+
+    def __repr__(self):
+        return "undefined"
+
+
+UNDEFINED = UndefinedType()
 
 
 def to_str(value, nested: bool = False) -> str:
@@ -353,7 +373,7 @@ def to_str(value, nested: bool = False) -> str:
 
 def type_name(value) -> str:
     if value is None:
-        return "null"
+        return "null_type"
     if isinstance(value, bool):
         return "bool"
     if isinstance(value, (int, float)):
@@ -375,10 +395,10 @@ def type_name(value) -> str:
 
 def truthy(value) -> bool:
     """false, null, 0, "" and empty collections are 'falsy'; all else is true."""
-    if value is None or value is False:
+    if value is None or value is False or value is UNDEFINED:
         return False
     if isinstance(value, (int, float)):
-        return value != 0
+        return value != 0 and value == value          # NaN is falsy too
     if isinstance(value, (str, list, dict, tuple)):
         return len(value) > 0
     if isinstance(value, (DSLSet, Matrix)):
@@ -970,6 +990,9 @@ class Interpreter:
 
     def eval_Null(self, node, env):
         return None
+
+    def eval_Undefined(self, node, env):
+        return UNDEFINED
 
     def eval_Name(self, node, env):
         scope = env.lookup(node.id)
@@ -1764,6 +1787,7 @@ TYPE_TESTS = {
     "matrix": lambda v: isinstance(v, Matrix),
     "function": lambda v: isinstance(v, (Function, Builtin)),
     "null": lambda v: v is None,
+    "null_type": lambda v: v is None,
 }
 
 

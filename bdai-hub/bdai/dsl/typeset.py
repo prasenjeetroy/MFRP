@@ -145,6 +145,8 @@ def value_box(value, number_text):
         if value and all(isinstance(r, list) and r and len(r) == len(value[0]) for r in value):
             return ("fence", "[", ("table", [[value_box(v, number_text) for v in r] for r in value]), "]")
         return ("fence", "[", _commas([value_box(v, number_text) for v in value]), "]")
+    if hasattr(value, "dsl_str") and not isinstance(value, (int, float, complex)):
+        return ("mtext", value.dsl_str())              # undefined, a dict, ...
     return ("mn", number_text(value).replace("-", "−"))
 
 
@@ -180,6 +182,8 @@ def _lay(node, num):
         return ("mtext", "true" if node.value else "false"), ATOM
     if isinstance(node, A.Null):
         return ("mtext", "null"), ATOM
+    if isinstance(node, A.Undefined):
+        return ("mtext", "undefined"), ATOM
     if isinstance(node, A.Unary):
         if node.op in ("-", "±"):
             inner, p = lay(node.operand)

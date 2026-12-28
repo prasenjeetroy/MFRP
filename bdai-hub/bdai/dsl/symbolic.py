@@ -156,8 +156,8 @@ def call(name, args):
 
 # ------------------------------------------------------------ in terms(x)
 def _coefficient(v):
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None                                    # NaN and inf aren't exact numbers
     if isinstance(v, int) or float(v).is_integer():
         return Fraction(int(v))
     exact = Fraction(repr(v))

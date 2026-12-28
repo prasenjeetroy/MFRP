@@ -2001,6 +2001,25 @@ class InlineBackslashTests(unittest.TestCase):
         self.assertIn("bare =", run(r"x = 2 + \\")["error"]["message"])
 
 
+class SpecialValueTests(unittest.TestCase):
+    def test_null_undefined_nan(self):
+        self.assertEqual(output("print(type(null), type(undefined), type(NaN), null, undefined, NaN)"),
+                         ["null_type undefined number null undefined NaN"])
+        self.assertEqual(output('print(undefined == undefined, undefined == null, NaN == NaN, '
+                                'isinstance(null, "null_type"), isinstance(null, "null"))'),
+                         ["true false false true true"])
+        self.assertEqual(output('if not undefined and not NaN and not null { print("all falsy") }'), ["all falsy"])
+        self.assertEqual(output("print([undefined, NaN], {a: undefined}, sqrt(NaN))"), ["[undefined, NaN] {a: undefined} NaN"])
+        self.assertIn("can't go in JSON", error_of("print({a: undefined}.dumps())")["message"])
+        self.assertEqual(run("inline undefined + NaN")["output"][0]["text"], "undefined + NaN")
+
+    def test_e_notation(self):
+        self.assertEqual(output("print(10%e100 == 10 * 10.0 ** 100, 3%e2, 1.5%e-7 * 1%e7, 2%e+3, 2e3, type(3%e2))"),
+                         ["true 300 1.5 2000 2000 number"])
+        self.assertEqual(output("print(10 % e == 10 % 2.718281828459045, 7 % 3)"), ["true 1"])   # still modulo
+        self.assertIn("written with %e: 10%e100", error_of("print(10E100)")["message"])
+
+
 class RandomTests(unittest.TestCase):
     def many(self, call, n=400):
         return output(f"seed(3)\nxs = [{call} for i in range({n})]\nprint(min(xs), max(xs), xs[0])")[0].split()

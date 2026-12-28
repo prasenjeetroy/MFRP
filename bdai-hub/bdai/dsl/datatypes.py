@@ -189,7 +189,7 @@ def _jsonable(value, where="the value"):
                                       f"({key_text(k)})", error_type="TypeError")
             out[k] = _jsonable(v, f"the key {_i().to_str(k, True)}")
         return out
-    raise DSLRuntimeError(f"A {_i().type_name(value)} can't go in JSON ({where}). JSON holds text, "
+    raise DSLRuntimeError(f"{_i().article(_i().type_name(value)).capitalize()} can't go in JSON ({where}). JSON holds text, "
                           f"numbers, true/false/null, lists and dicts", error_type="TypeError")
 
 

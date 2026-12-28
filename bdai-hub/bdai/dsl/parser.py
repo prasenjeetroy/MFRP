@@ -1124,6 +1124,12 @@ class Parser:
             if t.value == "null":
                 self.advance()
                 return self.node(A.Null, t)
+            if t.value == "undefined":
+                self.advance()
+                return self.node(A.Undefined, t)
+            if t.value == "NaN":                 # not a number: NaN == NaN is false
+                self.advance()
+                return self.node(A.Number, t, float("nan"))
             if t.value == "piecewise":
                 return self.piecewise()
             if t.value == "inline":
@@ -1341,7 +1347,7 @@ class Parser:
     def bare_key_ahead(self) -> bool:
         """name: or name = : a non-quoted key."""
         nxt = self.peek_tok()
-        if self.tok.type == "KEYWORD" and self.tok.value in ("true", "false", "null"):
+        if self.tok.type == "KEYWORD" and self.tok.value in ("true", "false", "null", "undefined", "NaN"):
             return False                         # {true: 1}: the value true is the key, as in Python
         return (self.tok.type in ("IDENT", "KEYWORD") and nxt.type == "OP" and nxt.value in (":", "=")
                 and not (self.tok.type == "IDENT" and self.tok.value in ("nq", "JSON")

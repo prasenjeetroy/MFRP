@@ -1285,9 +1285,10 @@ for _name, _fn in (("bin", bin), ("oct", oct), ("hex", hex)):
 
 @builtin("isinstance", 2, 2, "python")
 def b_isinstance(interp, args, node):
-    """isinstance(x, "list") -- true if type(x) is that name (or one of a list of names)."""
+    """isinstance(x, "list") -- true if type(x) is that name (or one of a list of names). isinstance(null, "null_type") is true ("null" works too)."""
     names = args[1] if isinstance(args[1], list) else [args[1]]
-    return type_name(args[0]) in [_str(n, "type name") for n in names]
+    names = ["null_type" if n == "null" else n for n in (_str(n, "type name") for n in names)]
+    return type_name(args[0]) in names
 
 
 # ---------------------------------------------------------------------------

@@ -60,7 +60,7 @@ from .errors import DSLSyntaxError
 
 KEYWORDS = {
     "let", "return", "if", "elif", "else", "while", "for", "in",
-    "break", "continue", "true", "false", "null", "and", "or", "not", "piecewise", "inline", "eqtn",
+    "break", "continue", "true", "false", "null", "and", "or", "not", "piecewise", "inline", "eqtn", "undefined", "NaN",
 }
 
 # Longest operators first, so "**" is matched before "*".
@@ -236,15 +236,27 @@ class Lexer:
             elif ch == "." and not seen_dot and not seen_exp and self.peek(1).isdigit():
                 seen_dot = True
                 self.advance()
-            elif ch in "eE" and not seen_exp and (self.peek(1).isdigit() or
-                                                   (self.peek(1) in "+-" and self.peek(2).isdigit())):
+            elif ch == "e" and not seen_exp and (self.peek(1).isdigit() or
+                                                  (self.peek(1) in "+-" and self.peek(2).isdigit())):
                 seen_exp = True
+                self.advance()
+                if self.peek() in "+-":
+                    self.advance()
+            elif ch == "%" and self.peek(1) == "e" and not seen_exp and (
+                    self.peek(2).isdigit() or (self.peek(2) in "+-" and self.peek(3).isdigit())):
+                seen_exp = True                  # 10%e100 is 10 × 10 ** 100 (10 % e is still modulo)
+                self.advance()
                 self.advance()
                 if self.peek() in "+-":
                     self.advance()
             else:
                 break
-        text = self.src[start:self.pos].replace("_", "")
+        if self.peek() == "E" and not seen_exp and (self.peek(1).isdigit() or
+                                                     (self.peek(1) in "+-" and self.peek(2).isdigit())):
+            whole = self.src[start:self.pos]
+            raise DSLSyntaxError(f"Powers of 10 are written with %e: {whole}%e{self.src[self.pos + 1:].split()[0]} "
+                                 f"is {whole} × 10 ** {self.src[self.pos + 1:].split()[0]}", line, col)
+        text = self.src[start:self.pos].replace("_", "").replace("%e", "e")
         value = float(text) if (seen_dot or seen_exp) else int(text)
         for unit in ("@e", "i", "j", "ε"):          # 4i complex, 4j hyperbolic, 4@e dual
             after = self.peek(len(unit))

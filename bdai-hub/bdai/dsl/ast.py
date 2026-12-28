@@ -59,6 +59,11 @@ class Null(Node):
 
 
 @dataclass
+class Undefined(Node):
+    pass
+
+
+@dataclass
 class Name(Node):
     id: str
 

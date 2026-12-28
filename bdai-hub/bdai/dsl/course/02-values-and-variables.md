@@ -9,11 +9,14 @@ minutes: 10
 
 | Value | Examples |
 |---|---|
-| Whole numbers and decimals | `42`, `-7`, `3.14`, `1e6` |
+| Whole numbers and decimals | `42`, `-7`, `3.14`, `1e6`, `10%e100` (10 × 10¹⁰⁰), `NaN` (not a number) |
 | Text | `"hello"`, `'hi'` |
 | True or false | `true`, `false` |
 | Nothing | `null` |
+| Never given a value | `undefined` |
 | Lists, sets, dicts | `[1, 2, 3]`, `{1, 2}`, `{name: "Asha"}` (lesson 4) |
+
+`type(null)` is `null_type` and `type(undefined)` is `undefined`. Both are falsy, like `0`, `""` and `NaN`, but they are different values: `null == undefined` is `false`. `NaN` is a number, and it is never equal to anything, not even itself (`NaN == NaN` is `false`). `%e` after a number means "times 10 to the power": `3%e2` is 300 and `1.5%e-7` is 0.00000015 (`10 % e`, with a space or no digits after it, is still the remainder after dividing by e).
 
 BDAI Script has **one spelling for each thing**: `true`, `false` and `null`, not Python's `True`, `False` and `None`. Writing the other spelling gives an error that tells you what to write instead.
 
