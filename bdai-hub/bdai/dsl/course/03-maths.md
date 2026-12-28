@@ -59,6 +59,14 @@ print(rdignum(10, "float", 2))       # 10 digits, then 2 decimals
 n = rdignum(0) *{{if ValueError print("digits must be 1 or more")}}*
 ```
 
+Write `* n` straight after `random(...)` or `rdignum(...)` to get a list of `n` of them. They are all different when there are enough different numbers to go round; otherwise some repeat. To multiply a random number instead, put it in brackets:
+
+```bdai
+code_arr = rdignum(6, "int") * 100   # 100 six-digit codes, no two the same
+dice = random(1, 6) * 10             # 10 rolls: only 6 faces, so some repeat
+tens = (random(1, 6)) * 10           # one roll, times 10
+```
+
 Arguments that don't make sense (`first` bigger than `second`, 0 digits, a `value` other than `"int"` or `"float"`) are a `ValueError`. `seed(n)` makes the numbers the same on every run.
 
 ## Whole numbers

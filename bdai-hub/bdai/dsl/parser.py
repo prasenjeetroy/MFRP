@@ -990,6 +990,11 @@ class Parser:
             if self.check_op("@") and self.peek_tok().type == "OP" and self.peek_tok().value == "{":
                 break                                    # inline a @{b}: not a matrix product
             t = self.advance()
+            if t.value == "*" and isinstance(left, A.Call) and not getattr(left, "grouped", False) \
+                    and isinstance(left.callee, A.Name) and left.callee.id in ("random", "rdignum") \
+                    and not self.inline_depth:
+                left = self.node(A.RandomMany, t, left, self.unary())     # rdignum(6) * 100: 100 numbers
+                continue
             left = self.node(A.Binary, t, t.value, left, self.unary())
         return left
 
@@ -1170,6 +1175,8 @@ class Parser:
                 self.expect_op(")", " to close the tuple")
                 return self.node(A.TupleLit, t, items)
             self.expect_op(")", " to close the parenthesis")
+            if isinstance(expr, A.Call):
+                expr.grouped = True              # (random(1, 6)) * 10 multiplies
             return expr
         if self.check_op("["):
             return self.list_literal()

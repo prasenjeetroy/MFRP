@@ -318,6 +318,9 @@ def format_number(v) -> str:
         return str(int(v))
     if abs(v) < 1e-4 or abs(v) >= 1e15:
         return f"{v:.4g}"
+    short = repr(float(v))
+    if "e" not in short and len(short.split(".")[1]) <= 6:
+        return short.rstrip("0").rstrip(".")          # 8593295744.55, not 8593295744.549999
     return f"{v:.6f}".rstrip("0").rstrip(".")
 
 
@@ -555,7 +558,9 @@ class Interpreter:
             for side in rhs:
                 box = ("row", [box, ("mo", "="), T.layout(side, format_number)])
             if node.compute:
-                box = ("row", [box, ("mo", "="), T.value_box(self.eval(node.expr, env), format_number)])
+                value = self.eval(node.expr, env)
+                value = float(value) if isinstance(value, S.Held) else value     # @(2 * pi) = 6.283185
+                box = ("row", [box, ("mo", "="), T.value_box(value, format_number)])
         except DSLRuntimeError as exc:
             if exc.line is None:
                 exc.line, exc.col = node.line, node.col
@@ -1656,29 +1661,8 @@ class Interpreter:
             return self.call(callee, positional, node, named)
         params = getattr(callee.fn, "dsl_params", None) if isinstance(callee, Builtin) else None
         if params:                                  # random(second = 100): a built-in's named argument
-            args, named = [], {}
-            for arg in node.args:
-                if isinstance(arg, A.NamedArg):
-                    if arg.bare or arg.name not in params:
-                        self.error(arg, f"{callee.name}() has no parameter called '{arg.name}'. "
-                                        f"Its parameters are: {', '.join(params)}", "TypeError")
-                    if arg.name in named:
-                        self.error(arg, f"'{arg.name}' is given twice", "TypeError")
-                    named[arg.name] = self.eval(arg.value, env)
-                elif named:
-                    self.error(arg, "Put the plain arguments first, then the name = value ones", "SyntaxError")
-                else:
-                    args.append(self.eval(arg, env))
-            given = len(args)
-            for name, value in named.items():
-                i = params.index(name)
-                if i < given:
-                    self.error(node, f"{callee.name}() got '{name}' twice: as argument {i + 1} and by name",
-                               "TypeError")
-                args += [None] * max(0, i + 1 - len(args))
-                args[i] = value
             self.call_env = env
-            return self.call(callee, args, node)
+            return self.call(callee, self.builtin_args(node, callee, params, env), node)
         if not (isinstance(callee, Builtin) and callee.name == "dict"):
             self.error(node, "name = value arguments only go to dict(...) and to functions you made "
                              "with define or ==>")
@@ -1688,6 +1672,48 @@ class Interpreter:
             if isinstance(arg, A.NamedArg):
                 out[Key(arg.name) if arg.bare else str(arg.name)] = self.eval(arg.value, env)
         return out
+
+    def eval_RandomMany(self, node, env):
+        """rdignum(6) * 100: 100 random numbers, no two the same if there are enough."""
+        callee = self.eval(node.call.callee, env)
+        plan = getattr(callee.fn, "dsl_plan", None) if isinstance(callee, Builtin) else None
+        if plan is None:                            # random is your own function here: a plain *
+            return self.eval(A.Binary("*", node.call, node.count, line=node.line, col=node.col), env)
+        params = callee.fn.dsl_params
+        args = self.builtin_args(node.call, callee, params, env)
+        if not callee.min_args <= len(args) <= callee.max_args:
+            self.error(node.call, f"{callee.name}() takes {callee.min_args}-{callee.max_args} arguments, got {len(args)}")
+        count = self.eval(node.count, env)
+        from .builtins import random_many
+        try:
+            return random_many(self, plan, args, count)
+        except DSLRuntimeError as exc:
+            self.error(node, exc.message, exc.error_type)
+
+    def builtin_args(self, node, callee, params, env):
+        """A built-in's arguments, with name = value ones put in their places."""
+        args, named = [], {}
+        for arg in node.args:
+            if isinstance(arg, A.NamedArg):
+                if arg.bare or arg.name not in params:
+                    self.error(arg, f"{callee.name}() has no parameter called '{arg.name}'. "
+                                    f"Its parameters are: {', '.join(params)}", "TypeError")
+                if arg.name in named:
+                    self.error(arg, f"'{arg.name}' is given twice", "TypeError")
+                named[arg.name] = self.eval(arg.value, env)
+            elif named:
+                self.error(arg, "Put the plain arguments first, then the name = value ones", "SyntaxError")
+            else:
+                args.append(self.eval(arg, env))
+        given = len(args)
+        for name, value in named.items():
+            i = params.index(name)
+            if i < given:
+                self.error(node, f"{callee.name}() got '{name}' twice: as argument {i + 1} and by name",
+                           "TypeError")
+            args += [None] * max(0, i + 1 - len(args))
+            args[i] = value
+        return args
 
     # -- calling functions --------------------------------------------------
     def call(self, callee, args, node, named=None):

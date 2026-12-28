@@ -2020,6 +2020,41 @@ class SpecialValueTests(unittest.TestCase):
         self.assertIn("written with %e: 10%e100", error_of("print(10E100)")["message"])
 
 
+class EquationSolverTests(unittest.TestCase):
+    def test_trig_solve(self):
+        self.assertEqual(output('print(trig.solve("2sin(x) = 1"), trig.solve("cos(x) = 0"), trig.solve("sin(x) = 2"))'),
+                         ["[0.523599, 2.617994] [1.570796, 4.712389] []"])
+        self.assertEqual(output('print(trig.solve("sin(x) = 1"), trig.solve("tan(x) = 0"))'),        # touching, and tan's jumps
+                         ["[1.570796] [0, 3.141593]"])
+        self.assertEqual(output('print(trig.solve("2sin(x)cos(x) = sin(x)"))'), ["[0, 1.047198, 3.141593, 5.235988]"])
+        self.assertEqual(output('print(trig.solve("sin(x) = cos(x)", [0, 10]))'), ["[0.785398, 3.926991, 7.068583]"])
+        self.assertEqual(output('print(trig.solve("x**2 - 5x + 6 = 0"), trig.solve(eqtn sin(x) = 0.5))'),
+                         ["[2, 3] [0.523599, 2.617994]"])                                   # algebra; an eqtn
+        self.assertEqual(output('a = 4\nprint(trig.solve("sin(x) = 2/a"))'), ["[0.523599, 2.617994]"])
+        maths = run('inline @{trig.solve("2sin(x) = 1")}\ninline x = @{trig.solve("cos(x) = -1")[0]}')["output"]
+        self.assertEqual([o["text"] for o in maths], ["[π/6, 5π/6]", "x = π"])             # kept as fractions of π
+
+    def test_calc_solve(self):
+        self.assertEqual(output('print(calc.solve("exp(x) = 5"), calc.solve("log(x) = 2"), calc.solve("x = cos(x)"))'),
+                         ["[1.609438] [7.389056] [0.739085]"])
+        self.assertEqual(output('print(calc.solve("exp(x) = x + 2"), calc.solve("1/x = 0"), calc.solve("sqrt(x) + x = 6"))'),
+                         ["[-1.841406, 1.146193] [] [4]"])
+        self.assertEqual(output('print(calc.solve("tan(x) = 1", "x", [0, 7]), calc.solve("sin(x) = 0.5"))'),
+                         ["[0.785398, 3.926991] [0.523599, 2.617994]"])
+
+    def test_differential_equations(self):
+        self.assertEqual(output("y = calc.solve(\"y' = y\", 0, 1)\nprint(y(1), y(-1), y(0), type(y))"),
+                         ["2.718282 0.367879 1 function"])
+        self.assertEqual(output("s = calc.solve(\"y'' = -y\", 0, [0, 1])\nprint(s(pi / 2), round(s(1) - sin(1), 6))"),
+                         ["1 0"])                                                    # it is sin
+        self.assertEqual(output('f = calc.solve("dy/dx = x * y", 0, 1)\nprint(round(f(1) - exp(0.5), 6))'), ["0"])
+        self.assertEqual(output("g = calc.solve(\"y' + 2y = 0\", 0, 3)\nprint(round(g(1) - 3 * exp(-2), 6))"), ["0"])
+        self.assertEqual(output("h = calc.solve(\"y' = t\", 0, 0)\nprint(h(2))"), ["2"])          # t is the other letter
+        self.assertIn("grows without limit", error_of("k = calc.solve(\"y' = y**2\", 0, 1)\nprint(k(2))")["message"])
+        self.assertIn("needs y(0)", error_of("p = calc.solve(\"y' = y\", 0, [1, 2])")["message"])
+        self.assertTrue(run("s = calc.solve(\"y'' = -y\", 0, [0, 1])\nplot(s, 0, 6)")["ok"])
+
+
 class RandomTests(unittest.TestCase):
     def many(self, call, n=400):
         return output(f"seed(3)\nxs = [{call} for i in range({n})]\nprint(min(xs), max(xs), xs[0])")[0].split()
@@ -2043,6 +2078,17 @@ class RandomTests(unittest.TestCase):
         self.assertEqual(len(one), 1)
         self.assertEqual(len(named.split(".")[0]), 3)
         self.assertLessEqual(len(output('print(rdignum(4, "float"))')[0].split(".")[-1]), 6)
+
+    def test_many_at_once(self):
+        out = output('code_arr = rdignum(6, "int") * 100\n'
+                     'print(len(code_arr), len(set(code_arr)), min(code_arr) >= 100000, max(code_arr) <= 999999)')
+        self.assertEqual(out, ["100 100 true true"])                                  # no two the same
+        self.assertEqual(output("print(sort(random(1, 6) * 6))"), ["[1, 2, 3, 4, 5, 6]"])   # every one, once
+        self.assertEqual(output("print(len(random(1, 6) * 10))"), ["10"])            # more than 6: repeats
+        self.assertEqual(output("print((random(1, 1)) * 10, random() * 0)"), ["10 []"])   # in brackets: times
+        self.assertEqual(output('print(len(random(0, 1, "float", 2) * 3), len(random(second = 3) * 4))'), ["3 4"])
+        self.assertIn("whole number, 0 or more", error_of("print(random(1, 6) * -1)")["message"])
+        self.assertEqual(output("random = (a, b) ==> a + b\nprint(random(1, 2) * 10)"), ["30"])   # your own random
 
     def test_bad_arguments_are_value_errors(self):
         for code in ("random(10)", "random(5, 2)", 'random(1, 2, "word")', 'random(1, 2, "int", 2)',
@@ -2470,7 +2516,8 @@ my_dict = {
 class SolveDifferenceTests(unittest.TestCase):
     def test_algebra_points_to_solve_for_functions(self):
         err = error_of('algebra.solve("cos(x) = x")')["message"]
-        self.assertIn("solve((x) ==> cos(x) - (x), guess)", err)
+        self.assertIn("trig.solve('cos(x) = x')", err)
+        self.assertIn("calc.solve", err)
 
     def test_higher_derivative_snaps_to_zero(self):
         self.assertEqual(output("f = (x) ==> x ** 3 - 6 * x ** 2 + 9 * x + 1\nprint(derivative(f, 2, 2), derivative(f, 3, 2))"),

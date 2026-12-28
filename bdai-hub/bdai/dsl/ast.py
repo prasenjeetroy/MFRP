@@ -232,6 +232,14 @@ class Inline(Node):
 
 
 @dataclass
+class RandomMany(Node):
+    """rdignum(6) * 100 -- 100 random numbers, all different when possible.
+    (random(1, 6)) * 10, in brackets, is a plain multiplication."""
+    call: Node
+    count: Node
+
+
+@dataclass
 class Hold(Node):
     """@(2 * pi) -- a number kept as written: print gives 6.283185, inline shows 2π."""
     expr: Node

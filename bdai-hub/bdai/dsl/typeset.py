@@ -125,6 +125,8 @@ def value_box(value, number_text):
     """The box for a worked-out value (after a bare `=`)."""
     if isinstance(value, MathValue):
         return value.box
+    if hasattr(value, "node") and isinstance(value, float):      # @(2 * pi), trig.solve's π/6
+        return layout(A.Hold(value.node, float(value)), number_text)
     if getattr(value, "dsl_type", None) == "symbol" and hasattr(value, "node"):
         return layout(value.node, number_text)       # x = inline_var; r = 3 * x: the formula 3x
     if hasattr(value, "step_lines"):

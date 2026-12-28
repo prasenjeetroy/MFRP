@@ -44,7 +44,7 @@ def builtin(name: str, min_args: int = 0, max_args: int | None = None, category:
 
 def install(interp):
     """Copy every registered built-in (and constant) into a fresh interpreter."""
-    from . import algebra, mathlib, ml_builtins  # noqa: F401  -- importing registers their functions
+    from . import algebra, mathlib, ml_builtins, numsolve  # noqa: F401  -- importing registers their functions
     from .interpreter import Module
     modules: dict[str, dict] = {}
     for name, fn, doc, lo, hi, cat in _REGISTRY:
@@ -63,7 +63,7 @@ def install(interp):
 
 def catalog() -> list[dict]:
     """Documentation of all built-ins and methods (for the IDE side panel)."""
-    from . import algebra, mathlib, ml_builtins  # noqa: F401
+    from . import algebra, mathlib, ml_builtins, numsolve  # noqa: F401
     return ([{"name": n, "doc": d, "category": c} for n, _, d, _, _, c in _REGISTRY]
             + method_docs())
 
@@ -914,9 +914,9 @@ def _arg(args, i, default):
     return args[i] if len(args) > i and args[i] is not None else default
 
 
-@builtin("random", 0, 4, "math")
-def b_random(interp, args, node):
-    """random(first = 0, second = 1, value = "int", fdigits) -- a random number from first to second, both included. random() is 0 or 1; random(1, 6) is a dice roll; random(10, 23, "float") is any number like 10, 16.23433 or 23 (up to 6 decimals); random(0, 2, "float", 2) has 2 decimals, like 1.37. Named arguments work too: random(second = 100). first bigger than second, or a value other than "int" or "float", is a ValueError (catch it with *{{if ValueError ...}}*)."""
+def _random_plan(args):
+    """random's arguments as (low, high, make): a whole number k from low to
+    high, both included, and make(k), the number it stands for."""
     first, second = _arg(args, 0, 0), _arg(args, 1, 1)
     for name, v in (("first", first), ("second", second)):
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
@@ -930,16 +930,10 @@ def b_random(interp, args, node):
     if low > high:
         raise DSLRuntimeError(f"There is no whole number from {to_str(first)} to {to_str(second)}"
                               + ("" if digits is None else f" with {digits} decimals"), error_type="ValueError")
-    k = interp._rng.randint(low, high)
-    return k if digits is None else k / scale
+    return low, high, (lambda k: k) if digits is None else (lambda k: k / scale)
 
 
-b_random.dsl_params = ["first", "second", "value", "fdigits"]
-
-
-@builtin("rdignum", 1, 3, "math")
-def b_rdignum(interp, args, node):
-    """rdignum(digits, value = "int", fdigits) -- a random number with that many digits: rdignum(10) is a ten-digit whole number like 4819203756. rdignum(10, "float") has 10 digits before the point and up to 6 after it; rdignum(10, "float", 2) has 2 decimals. digits below 1 is a ValueError (catch it with *{{if ValueError ...}}*)."""
+def _rdignum_plan(args):
     digits = args[0]
     if isinstance(digits, bool) or not isinstance(digits, int) or digits < 1:
         raise DSLRuntimeError(f"rdignum's digits is a whole number, 1 or more, not {to_str(digits)}",
@@ -947,14 +941,50 @@ def b_rdignum(interp, args, node):
     if digits > 300:
         raise DSLRuntimeError("rdignum makes numbers of up to 300 digits", error_type="ValueError")
     fdigits = _random_kind(_arg(args, 1, "int"), args[2] if len(args) > 2 else None, "rdignum")
-    rng = interp._rng
-    whole = rng.randint(0, 9) if digits == 1 else rng.randint(10 ** (digits - 1), 10 ** digits - 1)
+    scale = 10 ** (fdigits or 0)
+    low = 0 if digits == 1 else 10 ** (digits - 1) * scale
+    high = 10 ** digits * scale - 1
     if fdigits is None:
-        return whole
-    return whole + rng.randint(0, 10 ** fdigits - 1) / 10 ** fdigits if fdigits else float(whole)
+        return low, high, lambda k: k
+    return low, high, (lambda k: k / scale) if fdigits else (lambda k: float(k))
+
+
+def random_many(interp, plan, args, count):
+    """rdignum(6) * 100: count numbers, all different when there are enough to go round."""
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise DSLRuntimeError(f"How many random numbers is a whole number, 0 or more, not {to_str(count)}",
+                              error_type="ValueError")
+    if count > 1_000_000:
+        raise DSLRuntimeError("At most 1,000,000 random numbers at once", error_type="ValueError")
+    low, high, make = plan(args)
+    rng = interp._rng
+    if count <= high - low + 1:
+        picked = rng.sample(range(low, high + 1), count)       # no two the same
+    else:
+        picked = [rng.randint(low, high) for _ in range(count)]   # not enough different ones: repeats
+    return [make(k) for k in picked]
+
+
+@builtin("random", 0, 4, "math")
+def b_random(interp, args, node):
+    """random(first = 0, second = 1, value = "int", fdigits) -- a random number from first to second, both included. random() is 0 or 1; random(1, 6) is a dice roll; random(10, 23, "float") is any number like 10, 16.23433 or 23 (up to 6 decimals); random(0, 2, "float", 2) has 2 decimals, like 1.37. Named arguments work too: random(second = 100). first bigger than second, or a value other than "int" or "float", is a ValueError (catch it with *{{if ValueError ...}}*)."""
+    low, high, make = _random_plan(args)
+    return make(interp._rng.randint(low, high))
+
+
+b_random.dsl_params = ["first", "second", "value", "fdigits"]
+b_random.dsl_plan = _random_plan
+
+
+@builtin("rdignum", 1, 3, "math")
+def b_rdignum(interp, args, node):
+    """rdignum(digits, value = "int", fdigits) -- a random number with that many digits: rdignum(10) is a ten-digit whole number like 4819203756. rdignum(10, "float") has 10 digits before the point and up to 6 after it; rdignum(10, "float", 2) has 2 decimals. digits below 1 is a ValueError (catch it with *{{if ValueError ...}}*)."""
+    low, high, make = _rdignum_plan(args)
+    return make(interp._rng.randint(low, high))
 
 
 b_rdignum.dsl_params = ["digits", "value", "fdigits"]
+b_rdignum.dsl_plan = _rdignum_plan
 
 
 @builtin("seed", 1, 1, "math")

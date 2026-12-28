@@ -444,8 +444,8 @@ def _no_functions(text):
         left, _, right = text.partition("=")
         f = f"{left.strip()} - ({right.strip()})" if right.strip() else left.strip()
         _fail(f"algebra.solve works with polynomial equations (powers of x), and {text.strip()!r} has "
-              f"{name}(...). Solve it numerically with solve: solve((x) ==> {f}, guess), or "
-              "solve((x) ==> ..., a, b) between two x values where the sides cross")
+              f"{name}(...). Use trig.solve({text.strip()!r}) for sin, cos and tan, or "
+              f"calc.solve({text.strip()!r}) for exp, log, sqrt and the rest")
 
 
 def _eqtn_parts(eq):

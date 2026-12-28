@@ -750,6 +750,8 @@ factorial gcd lcm comb perm is_prime primes factors divisors gamma erf
 hypot degrees radians sign clamp linspace variance mode poly_roots
 algebra.solve("3x**2 + 4x - 3 = 0")   # equations as text: 3x and 2(x+1) multiply
 algebra.solve(["x + y = 3", "x - y = 1"])  # {x: 2, y: 1}
+trig.solve("2sin(x) = 1")   # [π/6, 5π/6] in one turn;  calc.solve("exp(x) = 5")
+y = calc.solve("y' = y", 0, 1)   # a differential equation: y(1) is 2.718282
 eq = eqtn x + 1 + y = 0   # an equation value: as many = as you like
 algebra.solve(eq, "x")    # ["-y - 1"]
 print(algebra.steps("3x = 2"))  # the working, as text: x = 2/3
@@ -764,6 +766,7 @@ tools.run()         # runs it; then tools.twice(4), use tools
 d = {"a": 1, c: 2, f = define() {}, (1,): "t",}   # commas needed; the last is optional
 s = {price: 2, n: 3, total: this.price * this.n}  # this: the dict itself
 random(1, 6)        # 1 to 6;  random(0, 2, "float", 2);  rdignum(10): ten digits
+codes = rdignum(6) * 100            # 100 codes, all different;  (random(1, 6)) * 10 multiplies
 r = @(2 * pi)       # prints 6.283185; inline @{r} shows 2π
 undefined; NaN; 10%e100  # type(null) is null_type; NaN == NaN is false
 d["a"]; d.c; d.f(); d[(1,)]   # quoted [], non-quoted .

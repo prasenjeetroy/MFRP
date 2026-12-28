@@ -87,4 +87,30 @@ inline @{algebra.steps("c*x = 6")}
 
 An equation made with `eqtn` works too, and it can use your formulas: with `x = inline_var` and `y = x ** 2`, `algebra.solve(eqtn y + 2 * x = 3)` is `[-3, 1]`. An `eqtn` with more than one `=` is several equations solved together.
 
+## Trig, exp and differential equations
+
+`algebra.solve` works with polynomials. For anything with `sin`, `cos` and `tan`, use `trig.solve`: it gives every solution in one turn (0 to 2π), or in a range you give. Answers that are simple fractions of π print as numbers but show as π in `inline`:
+
+```bdai
+print(trig.solve("2sin(x) = 1"))          # [0.523599, 2.617994]
+inline @{trig.solve("2sin(x) = 1")}       # [π/6, 5π/6]
+print(trig.solve("sin(x) = cos(x)", [0, 10]))
+```
+
+`calc.solve` solves the rest: `exp`, `log`, `sqrt` and mixtures (every real solution from -100 to 100, or in your range), plus everything `trig.solve` and `algebra.solve` do:
+
+```bdai
+print(calc.solve("exp(x) = 5"))           # [1.609438]
+print(calc.solve("x = cos(x)"))           # [0.739085]
+```
+
+Give it a **differential equation** with where it starts and the values there, and it gives back the function. `y'` is the derivative (`dy/dx` works too); for `y''` give two starting values, `y` and `y'`:
+
+```bdai
+y = calc.solve("y' = y", 0, 1)            # y(0) = 1
+print(y(1))                               # 2.718282: it is exp
+s = calc.solve("y'' = -y", 0, [0, 1])     # s(0) = 0, s'(0) = 1: it is sin
+plot(s, 0, 2 * pi)
+```
+
 **Your turn:** a ball thrown up at 20 m/s is at height `20t - 4.9t**2`. Use `algebra.solve` to find when it lands, then `plot` its height.
