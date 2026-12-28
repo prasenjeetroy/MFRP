@@ -114,7 +114,25 @@ def render(item: dict) -> str:
         return render_chart(item.get("spec", {}))
     if kind == "html":
         return f"(html() made a web page of {len(item.get('html', '')):,} characters: run it in DSL Studio to see it)"
+    if kind == "math" and any(p.get("boxed") for p in item.get("parts", [])):
+        return render_boxed(item["parts"])
     return item.get("text", "")
+
+
+def render_boxed(parts) -> str:
+    """inline sol x = 2 in a terminal: the solution in a box drawn with lines."""
+    top, middle, bottom = [], [], []
+    for p in parts:
+        text = p.get("text", "").strip()
+        if p.get("boxed"):
+            top.append("┌" + "─" * (len(text) + 2) + "┐")
+            middle.append(f"│ {text} │")
+            bottom.append("└" + "─" * (len(text) + 2) + "┘")
+        else:
+            top.append(" " * len(text))
+            middle.append(text)
+            bottom.append(" " * len(text))
+    return "\n".join(" ".join(row).rstrip() for row in (top, middle, bottom))
 
 
 _line_open = False      # did an animation leave the terminal line open?

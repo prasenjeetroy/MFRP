@@ -172,6 +172,20 @@ inline [@{eq}]                       # 3x = 6: each side simplified
 
 The brackets only simplify: they never move terms across the `=` or solve the equation (that is `algebra.solve`).
 
+## A box around the answer: inline sol
+
+`inline sol` draws a **solution box** around the maths, the way an answer is boxed at the end of worked-out maths. Everything after `sol` is an ordinary inline, so `[ ]`, `_`, `@{...}` and a bare `=` work inside it:
+
+```bdai
+eq = eqtn 2 * x + x = 6 * 2
+inline [@{eq}]                       # 3x = 12
+answer = algebra.solve(eq, "x")[0]
+inline "so", sol x = @{answer}       # so, then x = 4 in a box
+print("Check:", inline sol sqrt(16) =)
+```
+
+A variable called `sol` still works: `inline sol + 1` and `inline sol` alone are the letters sol.
+
 ## Equations with eqtn
 
 `eqtn` makes an equation value, with as many `=` as you like. A letter with no value is a maths symbol inside it, so you don't need `inline_var` first:

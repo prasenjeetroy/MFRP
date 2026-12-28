@@ -148,6 +148,7 @@
 .console-line .math { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .console-line .math math { font-family: "BDAI Math", "STIX Two Math", "Cambria Math", "Latin Modern Math", "Libertinus Math", "Noto Sans Math", "Times New Roman", math, serif; font-size: 1.45rem; color: #f4f6ff; }
 .console-line .math mtd { padding: 0.12em 0.35em; }
+.console-line .math.math-sol { border: 2px solid #f4f6ff; border-radius: 3px; padding: 4px 12px; max-width: calc(100% - 4px); }   /* inline sol: the answer's box */
 .console-line .math mtable.cases mtd { text-align: left; padding: 0.15em 0.9em 0.15em 0.1em; }
 .console-line .math mtable.steps mtd { text-align: left; padding: 0.3em 0; }
 .console-line .math-steps { flex-basis: 100%; min-width: 0; font-family: "BDAI Math", "STIX Two Math", "Cambria Math", serif; font-size: 1.3rem; color: #f4f6ff; }

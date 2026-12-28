@@ -75,8 +75,9 @@ class MathValue:
     """What `inline ...` makes: print() and a line on its own show it as maths."""
     dsl_type = "math"
 
-    def __init__(self, box):
+    def __init__(self, box, boxed=False):
         self.box = box
+        self.boxed = boxed            # inline sol ...: a solution, drawn in a box
 
     def mathml(self) -> str:
         return f'<math displaystyle="true">{_mathml(self.box)}</math>'
@@ -89,6 +90,8 @@ class MathValue:
 
     def part(self) -> dict:
         part = {"mathml": self.mathml(), "text": self.text()}
+        if self.boxed:
+            part["boxed"] = True
         if self.box[0] == "table" and self.box[2] == "steps":
             part["lines"] = step_lines_parts(self.box)   # words wrap; only the maths is typeset
         return part

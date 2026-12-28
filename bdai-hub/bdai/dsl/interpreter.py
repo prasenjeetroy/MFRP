@@ -614,7 +614,7 @@ class Interpreter:
         finally:
             T.EVALUATE.reset(token)
             T.RAW.reset(raw)
-        return T.MathValue(box)
+        return T.MathValue(box, node.boxed)
 
     def eval_Hold(self, node, env):
         """@(2 * pi): the number, remembering how it was written."""

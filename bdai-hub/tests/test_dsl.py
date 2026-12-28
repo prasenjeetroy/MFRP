@@ -2245,6 +2245,21 @@ class InlineVarTests(unittest.TestCase):
         self.assertEqual(self.out('eq = "x + 2x = 4 + 2"\ninline [@{eq}]'), ["3x = 6"])
         self.assertEqual(self.out("c = inline_const\nx = inline_var\nprint(inline [@{c*x + 2*c*x}])"), ["3cx"])
 
+    def test_a_solution_box(self):
+        def parts(src):
+            r = run(src)
+            self.assertTrue(r["ok"], r["error"])
+            return [(p["text"], p.get("boxed", False)) for p in r["output"][-1]["parts"]]
+        self.assertEqual(parts("inline sol x = 2"), [("x = 2", True)])
+        self.assertEqual(parts('x = 3\ninline "so", sol x = @{x}'), [("so", False), ("x = 3", True)])
+        self.assertEqual(parts("inline sol [2 * x + x = 6 * 2]"), [("3x = 12", True)])
+        self.assertEqual(parts("eq = eqtn 2 * x = 4\ninline sol _ @{eq}"), [("2x = 4", True)])
+        self.assertEqual(parts('print("Answer:", inline sol sqrt(16) =)'), [("Answer:", False), ("√16 = 4", True)])
+        self.assertEqual(parts("sol = 4\ninline sol + 1"), [("sol + 1", False)])      # a variable called sol
+        from bdai.dsl.__main__ import render
+        self.assertEqual(render(run("inline sol x = 2")["output"][0]).splitlines(),
+                         ["┌───────┐", "│ x = 2 │", "└───────┘"])
+
     def test_three_ways_to_show_a_formula(self):
         src = ("x = inline_var\nc = inline_const\ny = x**2 + c\n"
                "eq = 3 * x ** 2 + 2 * y + 3 * y + 2 * x + c\n")

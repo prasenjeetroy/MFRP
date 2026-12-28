@@ -593,7 +593,8 @@ function renderItem(item) {
       item.parts.map((p) => (p.lines        // algebra.steps: a line per step; the words wrap
         ? h("div", { class: "math-steps" }, p.lines.map((line) => h("div", { class: "math-step" },
             line.map((q) => (q.mathml ? h("span", { class: "math-piece", html: q.mathml }) : q.text)))))
-        : p.mathml ? h("span", { class: "math", html: p.mathml }) : h("span", {}, p.text))));
+        : p.mathml ? h("span", { class: p.boxed ? "math math-sol" : "math", html: p.mathml })   // inline sol: boxed
+        : h("span", {}, p.text))));
   }
   if (item.type === "code") return h("pre", { class: "code", style: { fontSize: "0.75rem" } }, item.text);
   if (item.type === "table") return h("div", {}, item.title ? h("div", { class: "chart-title" }, item.title) : null, table(item.columns, item.rows));
@@ -739,6 +740,7 @@ c = inline_const          # a constant: algebra.solve("3x + c = 6") is ["-c/3 + 
 inline @{r in terms(x)} + 1 = 0   # @{...}: a value; "in terms(x)" multiplies out
 inline [x + 2 * x]        # [ ]: simplified, 3x;  inline [@{eq}] for a variable's value
 inline @{eq}              # like terms collected, y stays y;  inline _ @{eq}: as built
+inline sol x = 4          # the answer in a solution box
 inline "=>", @{algebra.steps("x + 2 = 4")}  # the working, typeset
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function
 plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})

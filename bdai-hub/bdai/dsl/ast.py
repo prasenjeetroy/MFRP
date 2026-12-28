@@ -229,6 +229,7 @@ class Inline(Node):
     compute: bool = False
     simplify: bool = False                      # inline [x + 2 * x]: shown simplified, 3x
     raw: bool = False                           # inline _ @{eq}: exactly as written, nothing worked out
+    boxed: bool = False                         # inline sol x = 2: in a solution box
 
 
 @dataclass

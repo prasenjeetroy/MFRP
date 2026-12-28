@@ -1353,6 +1353,11 @@ class Parser:
     def _inline_body(self, t):
         if self.at_end_of_statement(0) or self.check_op(")", ",", "]"):
             self.error("inline needs something to write as maths: inline sqrt(a) + 1 / 2")
+        if self.tok.type == "IDENT" and self.tok.value == "sol" and self.sol_ahead():
+            self.advance()                       # inline sol x = 2: the answer, in a box
+            inner = self._inline_body(t)
+            inner.boxed = True
+            return inner
         if self.tok.type == "IDENT" and self.tok.value == "_" and not self.at_end_of_statement(1):
             self.advance()                       # inline _ @{eq}: exactly as written
             inner = self._inline_body(t)
@@ -1381,6 +1386,13 @@ class Parser:
             self.advance()
             sides.append(self.conditional())
         return self.node(A.Inline, t, expr, sides)
+
+    def sol_ahead(self) -> bool:
+        """inline sol x = 2 (the word sol, then the maths); inline sol + 1 is a variable called sol."""
+        nxt = self.peek_tok()
+        if nxt.line != self.tok.line or nxt.type in ("NEWLINE", "EOF"):
+            return False
+        return nxt.type != "OP" or nxt.value in ("[", "@", "√")
 
     def inline_simplified(self, t):
         """inline [x + 2 * x] or inline [@{eq}]: the maths in the square brackets
