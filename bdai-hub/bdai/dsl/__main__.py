@@ -117,11 +117,11 @@ def render(item: dict) -> str:
     return item.get("text", "")
 
 
-_line_open = False      # did a -- blink leave the terminal line open?
+_line_open = False      # did an animation leave the terminal line open?
 
 
 def end_line():
-    """Finish a line a -- blink left open, before anything else is written."""
+    """Finish a line an animation left open, before anything else is written."""
     global _line_open
     if _line_open:
         print(flush=True)
@@ -137,7 +137,7 @@ def show(item: dict, pause: bool = True):
             time.sleep(item["ms"] / 1000)
         return
     if kind == "text" and item.get("inline"):
-        print(item.get("text", ""), end="", flush=True)     # -- blink: same line
+        print(item.get("text", ""), end="", flush=True)     # an animation: same line
         _line_open = True
         return
     end_line()

@@ -58,7 +58,7 @@ def install(interp):
     interp.globals.define("pi", math.pi)
     interp.globals.define("e", math.e)
     interp.globals.define("inf", math.inf)       # for integral(f, 0, inf), limit(f, inf)
-    interp._rng = random.Random(42)
+    interp._rng = random.Random()                # a new run, new numbers; seed(n) repeats them
 
 
 def catalog() -> list[dict]:

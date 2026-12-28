@@ -26,7 +26,7 @@
  * appears at the end of the output with a caret, you type the answer there
  * and press Enter, and the script runs again with every answer so far.  The
  * lines already on screen stay; only what comes after the answer plays.
- * `-- blink` text arrives as "text" items marked inline, which join the line before.
+ * An animation's text arrives as "text" items marked inline, which join the line before.
  * `-- delay time(ms)` and `clr_scrn` arrive as "wait" and "clear" items, and
  * play() shows the output in real time: it pauses for each wait and empties
  * the screen for each clear.  Stop, or running again, ends the playback.
@@ -355,18 +355,20 @@ export async function mount(root) {
   // on screen when the script asked for the next one.
   let answers = [];
   let onScreen = null;
+  let seed = null;       // a new run, new random numbers; a replay after an answer keeps them
 
   async function run(answer) {
     const more = typeof answer === "string";   // an answer typed in the console: the same run goes on
     if (more) answers.push(answer);
-    else { answers = []; onScreen = null; }
+    else { answers = []; onScreen = null; seed = null; }
     if (typingLine !== null) { typingLine = null; sync(); }   // Run shows every problem
     mode = "output";
     setTabs();
     const id = stopPlayback();
     try {
-      const r = await api.post("/api/dsl/run", { source, answers });
+      const r = await api.post("/api/dsl/run", seed === null ? { source, answers } : { source, answers, seed });
       if (id !== playback) return;
+      if (typeof r.seed === "number") seed = r.seed;
       runProblem = r.error ? { severity: "error", length: 0, ...r.error } : null;
       sync();
       play(r, id, more ? onScreen : null);    // not awaited: Run stays usable while the output plays
@@ -400,7 +402,7 @@ export async function mount(root) {
       else if (item.type === "wait") {
         if (!(await countdown(item.ms, id))) return;
       } else if (item.inline && consoleBody.lastElementChild?.dataset.open) {
-        consoleBody.lastElementChild.append(item.text);   // -- blink: same line
+        consoleBody.lastElementChild.append(item.text);   // an animation: same line
         consoleBody.scrollTop = consoleBody.scrollHeight;
       } else {
         const node = renderItem(item);
@@ -697,12 +699,18 @@ m @ m               # matrix product; m.T, m.det()
 l |> map(sq)        # pipe = map(l, sq)
 -- delay time(2000)  # wait 2 s
 -- after time(5000) clr_scrn
--- blink "." after time(300), "." after time(300), clr_scrn, loop() while times <= 5
--- blink "...".char() after time(300)          # one by one
--- blink "...".char() after time(300), clr_scrn, delay time(300), loop() while times <= 5
-                    # delay time(ms): a pause with nothing shown
--- blink "abc".char() after time([100, 500, 900])  # a wait each
-dots = () ==> -- blink "...".char() after time(300)
+-- after time(10) print("Hi"), after time(500) clr_scrn, loop() while times <= 3  # plays alongside
+-- animate "." after time(300), "." after time(300), clr_scrn, loop() while times <= 5
+-- animate "...".char() after time(300)          # one by one
+-- animate "...".char() after time(300), clr_scrn, delay time(300), loop() while times <= 5
+-- animate {                                     # each line: steps, with commas
+  print("Hi"), delay time(2000)
+  @loop() while times <= 3                       # the whole block again
+}
+dots = animate "...".char() after time(300)     # kept: dots.run() starts it
+dots.wait()                                      # wait till it ends (starts it if needed)
+-- animate "abc".char() after time([100, 500, 900])  # a wait each
+load = n ==> animate { "." after time(100), loop() while times <= n }   # load(5) plays it
 show = (n) ==> {    # a block after ==> (a new line after {)
   clr_scrn
   print(n)

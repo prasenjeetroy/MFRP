@@ -69,8 +69,8 @@ module anim : start
     print("Go!")
   }
   define typewriter(text) {
-    -- blink text.char() after time(60)
-    print("")
+    typing = animate text.char() after time(60), print("")
+    typing.wait()
   }
 end
 anim.run()

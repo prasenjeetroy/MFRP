@@ -22,8 +22,9 @@ Key ideas you'll meet here:
     typed so far; when it asks for one more, run() stops and returns
     {"input": {"prompt": ...}}.  The console shows the prompt, you type the
     answer there, and the script runs again from the start with one more
-    answer.  random() is seeded the same way every run, so the replay prints
-    the same things up to the new answer.  In a terminal, `on_input` asks
+    answer.  Each run picks a new seed for random() and returns it as
+    "seed"; the replay passes it back (run(seed=...)), so it prints the
+    same things up to the new answer.  In a terminal, `on_input` asks
     for real.
   * CATCHING ERRORS: `a / b *{{if ZeroDivisionError print("...")}}*` runs the
     handler instead of stopping the script.  Errors carry Python's type
@@ -55,6 +56,7 @@ from . import typeset as T
 from . import symbolic as S
 from .lexer import NUMBER_NAMES
 from .parser import parse
+from .timeline import AnimationFailed, Timeline
 
 # Each script-level call uses ~10 Python frames; make room for max_depth.
 sys.setrecursionlimit(max(sys.getrecursionlimit(), 8000))
@@ -159,6 +161,36 @@ class Instance:
     def __repr__(self):
         inner = ", ".join(f"{k}={to_str(v, True)}" for k, v in self.fields.items())
         return f"<{self.group.name}{' ' + inner if inner else ''}>"
+
+
+class Animation:
+    """animate { ... }: what to play.  As a statement it starts playing (and
+    the script goes on); name.run() starts a kept one, name.wait() waits for
+    it to end."""
+
+    dsl_type = "animation"
+    dsl_fields = ["run", "wait"]
+
+    def __init__(self, node, closure):
+        self.node = node
+        self.closure = closure
+        self.playing = []             # timeline tasks started by run()
+
+    def dsl_member(self, name):
+        if name == "run":
+            return Builtin("animation.run", lambda interp, args, node: interp.start_animation(self, node),
+                           "animation.run() -- start playing it; the script goes on", 0, 0)
+        if name == "wait":
+            return Builtin("animation.wait", lambda interp, args, node: interp.wait_for(self, node),
+                           "animation.wait() -- wait until it has finished playing (starting it if it isn't)",
+                           0, 0)
+        raise KeyError(name)
+
+    def dsl_str(self, nested=False):
+        return "<animation>"
+
+    def __repr__(self):
+        return "<animation>"
 
 
 class Module:
@@ -446,7 +478,7 @@ class Interpreter:
         self._builtins = dict(self.globals.vars)   # what an imported script starts with
 
     # -- public API ---------------------------------------------------------
-    def run(self, source: str, stdin: str | list[str] | None = None) -> dict:
+    def run(self, source: str, stdin: str | list[str] | None = None, seed: int | None = None) -> dict:
         """Parse and execute a program.  Never raises: errors are returned.
 
         stdin: the answers for `?`: text with one per line, or a list.
@@ -458,6 +490,9 @@ class Interpreter:
         self.steps = 0
         self.waited_ms = 0.0
         self.http.reset()
+        import random as _random
+        self.seed = _random.SystemRandom().randrange(2 ** 31) if seed is None else int(seed)
+        self._rng.seed(self.seed)                # new numbers each run; the same seed, the same numbers
         if isinstance(stdin, list):
             self.input_lines = list(stdin)
         else:
@@ -466,10 +501,15 @@ class Interpreter:
         result = None
         waiting = None
         terminated = None
+        self.timeline = Timeline(self.emit)
         try:
-            program = parse(source)
-            for stmt in program.body:
-                result = self.execute(stmt, self.globals)
+            try:
+                program = parse(source)
+                for stmt in program.body:
+                    result = self.execute(stmt, self.globals)
+                self.timeline.finish()               # the animations still playing play to the end
+            except AnimationFailed as failed:        # an animation stopped with an error
+                raise failed.error from None
         except NeedInput as need:
             waiting = {"prompt": need.prompt}
             result = None
@@ -484,6 +524,8 @@ class Interpreter:
             error = DSLRuntimeError("'break'/'continue' used outside of a loop")
         except RecursionError:
             error = DSLLimitError("Recursion too deep")
+        finally:
+            self.timeline.close()
         return {
             "ok": error is None,
             "output": self.output,
@@ -494,6 +536,7 @@ class Interpreter:
                                                  "pretty": error.format_with_source(source)},
             "steps": self.steps,
             "ms": round((time.perf_counter() - started) * 1000, 2),
+            "seed": self.seed,              # pass it back to replay with the same random numbers
         }
 
     def emit(self, item: dict):
@@ -536,6 +579,9 @@ class Interpreter:
 
     def exec_ExprStmt(self, node, env):
         value = self.eval(node.expr, env)
+        if isinstance(value, Animation) and isinstance(node.expr, (A.Animate, A.Call)):
+            self.start_animation(value, node)          # animate { ... } / dot_load(10): it plays
+            return None
         if isinstance(node.expr, A.Inline):           # inline ... on its own line: show it
             self.print_math([value])
         elif isinstance(node.expr, A.InlineLine):     # inline "=>", x = 2
@@ -786,16 +832,70 @@ class Interpreter:
             self.error(node, "time() can't be negative")
         if ms > MAX_WAIT_MS:
             self.error(node, f"time() is limited to {MAX_WAIT_MS} ms (10 minutes)")
-        if self.waited_ms + ms > MAX_TOTAL_WAIT_MS:
+        if self.timeline.now + ms > MAX_TOTAL_WAIT_MS:
             raise DSLLimitError("All the waits together come to more than an hour",
                                 node.line, node.col)
-        self.waited_ms += ms
-        self.emit({"type": "wait", "ms": ms})
+        depth = self.depth                       # each animation has its own call depth
+        self.timeline.wait(ms)
+        self.depth = depth
+        self.waited_ms = self.timeline.now
 
-    def exec_Blink(self, node, env):
-        """Show each part on the same line ("inline" text items), with its wait;
-        clr_scrn parts clear; loop() while ... runs the parts again."""
-        local = Environment(env, block=True)     # `times` is the round number
+    # -- animations ----------------------------------------------------------
+    def eval_Animate(self, node, env):
+        return Animation(node, env)
+
+    def exec_Start(self, node, env):
+        """-- animate ... / a chain on a -- line: start it; the script goes on."""
+        self.start_animation(self.eval(node.animation, env), node)
+
+    def start_animation(self, animation, node):
+        if not isinstance(animation, Animation):
+            self.error(node, f"Only an animation can be played, not a {type_name(animation)}", "TypeError")
+        animation.playing = [t for t in animation.playing if not t.done]
+        task = self.timeline.spawn(lambda: self.play(animation, node))
+        animation.playing.append(task)
+        return None
+
+    def wait_for(self, animation, node):
+        """name.wait(): the running task waits (on the clock) until name has
+        finished; one that isn't playing yet starts now."""
+        if self.timeline.current in animation.playing:
+            self.error(node, "An animation can't wait for itself to end")
+        if not any(not t.done for t in animation.playing):
+            self.start_animation(animation, node)
+        depth = self.depth
+        for task in list(animation.playing):
+            self.timeline.join(task)
+        self.depth = depth
+        self.waited_ms = self.timeline.now
+        return None
+
+    def play(self, animation, node):
+        """Play an animation in the running task: every line in turn, then
+        the block's loop() while ... again."""
+        self.depth = 0
+        node = animation.node
+        local = Environment(animation.closure, block=True)
+        times = 1
+        while True:
+            local.define("times", times)
+            if times > 1:
+                if not truthy(self.eval(node.loop, local)):
+                    return
+                self.tick(node)
+            for line in node.lines:
+                self.exec_Steps(line, local)
+            if node.loop is None:
+                return
+            times += 1
+
+    def exec_Steps(self, node, env):
+        """One line of steps; loop() while ... plays it again (`times` is the round)."""
+        if node.loop is None:
+            for step in node.steps:
+                self.step(step, env, node)
+            return None
+        local = Environment(env, block=True)
         times = 1
         while True:
             local.define("times", times)
@@ -805,45 +905,52 @@ class Interpreter:
                         self.emit({"type": "clear"})
                     return None
                 self.tick(node)
-            for part in node.parts:
-                if part is None:
-                    self.emit({"type": "clear"})
-                    continue
-                value, ms = part
-                if value is None:                   # delay time(ms): wait, show nothing
-                    self.pause(node, self.eval(ms, local))
-                    continue
-                value = self.eval(value, local)
-                ms = None if ms is None else self.eval(ms, local)
-                if isinstance(value, list):         # "...".char(): one item at a time
-                    if isinstance(ms, list) and len(ms) != len(value):
-                        self.error(node, f"time() has {len(ms)} waits for {len(value)} things to "
-                                         "show: give one wait for each", "ValueError")
-                    for i, item in enumerate(value):
-                        self.emit({"type": "text", "text": to_str(item), "inline": True})
-                        if ms is not None:
-                            self.pause(node, ms[i] if isinstance(ms, list) else ms)
-                    continue
-                if isinstance(ms, list):
-                    self.error(node, "time([...]) gives a wait for each thing to show, so show a "
-                                     'list, e.g. -- blink "...".char() after time([300, 500, 900])',
-                               "TypeError")
-                self.emit({"type": "text", "text": to_str(value), "inline": True})
-                if ms is not None:
-                    self.pause(node, ms)
-            if node.loop is None:
-                return None
+            for step in node.steps:
+                self.step(step, local, node)
             times += 1
 
-    def exec_Delay(self, node, env):
-        self.wait(node, env)
+    def step(self, step, env, node):
+        kind = step[0]
+        if kind == "clear":
+            self.emit({"type": "clear"})
+        elif kind == "wait":
+            self.pause(node, self.eval(step[1], env))
+        elif kind == "do":
+            self.execute(step[1], env)
+        elif kind == "after":
+            self.pause(node, self.eval(step[1], env))
+            if isinstance(step[2], list):               # after time(ms) { block }
+                self.execute_block(step[2], Environment(env, block=True))
+            else:
+                self.step(step[2], env, node)
+        else:                                           # ("show", expr, ms)
+            self.show_step(step[1], step[2], env, node)
 
-    def exec_After(self, node, env):
-        self.wait(node, env)
-        if node.is_block:
-            self.execute_block(node.body, Environment(env, block=True))
-        else:
-            return self.execute(node.body[0], env)
+    def show_step(self, expr, ms_node, env, node):
+        """Something to show on the same line ("inline" text items), then its wait."""
+        value = self.eval(expr, env)
+        ms = None if ms_node is None else self.eval(ms_node, env)
+        if isinstance(value, Animation):                # animate ... inside: played in its place
+            self.play(value, node)
+        elif isinstance(value, list):                   # "...".char(): one item at a time
+            if isinstance(ms, list) and len(ms) != len(value):
+                self.error(node, f"time() has {len(ms)} waits for {len(value)} things to "
+                                 "show: give one wait for each", "ValueError")
+            for i, item in enumerate(value):
+                self.emit({"type": "text", "text": to_str(item), "inline": True})
+                if ms is not None:
+                    self.pause(node, ms[i] if isinstance(ms, list) else ms)
+            return
+        elif value is not None:
+            if isinstance(ms, list):
+                self.error(node, "time([...]) gives a wait for each thing to show, so show a "
+                                 'list, e.g. -- animate "...".char() after time([300, 500, 900])',
+                           "TypeError")
+            self.emit({"type": "text", "text": to_str(value), "inline": True})
+        if ms is not None:
+            if isinstance(ms, list):
+                self.error(node, "time([...]) gives a wait for each thing to show, so show a list", "TypeError")
+            self.pause(node, ms)
 
     def exec_GroupDecl(self, node, env):
         methods = {m.name: m for m in node.methods}

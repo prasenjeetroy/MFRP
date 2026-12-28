@@ -483,10 +483,13 @@ class InputTests(unittest.TestCase):
     def test_console_asks_when_out_of_answers(self):
         # DSL Studio's console: out of answers, the script stops and says what it asks.
         src = 'age = ? "Age: " input_type = int\nprint(age + 1)\nname = ? "Name: "\nprint(name, random(0, 100))'
+        seed = {}
         def ask(answers):
             interp = Interpreter()
             interp.ask = True
-            return interp.run(src, answers)
+            r = interp.run(src, answers, seed.get("n"))
+            seed.setdefault("n", r["seed"])          # DSL Studio passes the first run's seed back
+            return r
         r = ask([])
         self.assertTrue(r["ok"])
         self.assertEqual((r["input"], r["output"]), ({"prompt": "Age: "}, []))
@@ -715,9 +718,30 @@ print(my_list[3], my_list[-1], len(my_set), my_matrix[2][0])
                          ["Enter a number: 42", "You entered 42", "25 Ho-ho-ho! 6 7"])
 
 
-class BlinkTests(unittest.TestCase):
+def timeline(src):
+    """What a run shows, in order: text, +ms for a wait, | for a clear."""
+    r = run(src)
+    if not r["ok"]:
+        raise AssertionError(r["error"]["pretty"])
+    return [o["text"] if o["type"] == "text" else f"+{o['ms']:g}" if o["type"] == "wait" else "|"
+            for o in r["output"]]
+
+
+class AnimateTests(unittest.TestCase):
+    def test_delay_and_after_hold_the_script(self):
+        self.assertEqual(timeline('-- delay time(2000)\nprint("Hi")'), ["+2000", "Hi"])
+        self.assertEqual(timeline('-- after time(2000) print("Hi")\nprint("next")'), ["+2000", "Hi", "next"])
+
+    def test_a_chain_plays_while_the_script_goes_on(self):
+        src = ('-- after time(10) print("Hi"), after time(2000) clr_scrn, after time(2000), print("\\"Hello\\""), '
+               'loop() while times <= 2\nprint("main goes on")\n-- delay time(3000)\nprint("main at 3 s")')
+        self.assertEqual(timeline(src), ["main goes on", "+10", "Hi", "+2000", "|", "+990", "main at 3 s",
+                                         "+1010", '"Hello"', "+10", "Hi", "+2000", "|", "+2000", '"Hello"'])
+        # -- delay time(ms), step: the same as -- after time(ms) step, but the script goes on
+        self.assertEqual(timeline('-- delay time(5), print("Hi")\nprint("first")'), ["first", "+5", "Hi"])
+
     def test_the_example_from_the_request(self):
-        src = ('-- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), '
+        src = ('-- animate "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), '
                'clr_scrn, loop() while times <= 10\nprint("done")')
         r = run(src)
         self.assertTrue(r["ok"], r["error"])
@@ -727,50 +751,99 @@ class BlinkTests(unittest.TestCase):
         got = [(o["type"], o["text"], o["inline"]) if o["type"] == "text" and o.get("inline")
                else (o["type"], o["ms"]) if o["type"] == "wait" else (o["type"],) if o["type"] == "clear"
                else (o["type"], o["text"]) for o in r["output"]]
-        self.assertEqual(got, one_round * 10 + [("text", "done")])
+        self.assertEqual(got, [("text", "done")] + one_round * 10)
+        self.assertEqual(error_of('-- blink "."')["message"][:30], "-- blink is now -- animate: --")
 
-    def test_delay_inside_a_blink(self):
-        r = run('-- blink "...".char() after time(1000/3), clr_scrn, delay time(1000/3), loop() while times <= 2')
+    def test_an_animate_block(self):
+        src = """-- animate {
+  print("Hi"), delay time(2000)
+  print("Hello"), delay time(2000)
+  animate "..".char() after time(100), after time(200) clr_scrn, loop() while times <= 2
+  @loop() while times <= 2
+}
+print("main")"""
+        one = ["Hi", "+2000", "Hello", "+2000"] + [".", "+100", ".", "+100", "+200", "|"] * 2
+        self.assertEqual(timeline(src), ["main"] + one * 2)
+
+    def test_kept_run_and_wait(self):
+        src = """animation = animate {
+  print("tick"), delay time(100)
+}
+print(type(animation), animation)
+animation.run()
+animation.run()
+print("started")
+animation.wait()
+print("both done")
+animation.wait()
+print("again")"""
+        self.assertEqual(timeline(src), ["animation <animation>", "started", "tick", "tick", "+100", "both done",
+                                         "tick", "+100", "again"])
+
+    def test_a_function_that_gives_an_animation(self):
+        src = """dot_load = tms ==> animate {
+  for cntr in range(0, 101, 50) {
+    print("." * (cntr / 10)); print(t"{cntr}% done"); -- delay time(100)
+  }
+  loop() while times <= tms
+}; dot_load(2)
+print("main first")"""
+        one = ["", "0% done", "+100", ".....", "50% done", "+100", "..........", "100% done", "+100"]
+        self.assertEqual(timeline(src), ["main first"] + one * 2)
+
+    def test_steps_change_variables_on_the_clock(self):
+        src = ("x = 0\n-- animate x += 1, delay time(10), loop() while times <= 3\n"
+               "-- delay time(15)\nprint(x)\n-- delay time(100)\nprint(x)")
+        self.assertEqual(timeline(src), ["+10", "+5", "2", "+5", "+10", "+85", "3"])
+
+    def test_two_at_once_take_turns_on_the_clock(self):
+        src = '-- animate "a" after time(10), "b"\n-- animate "1" after time(5), "2" after time(10), "3"'
+        self.assertEqual(timeline(src), ["a", "1", "+5", "2", "+5", "b", "+5", "3"])
+
+    def test_delay_inside_an_animation(self):
+        r = run('-- animate "...".char() after time(1000/3), clr_scrn, delay time(1000/3), loop() while times <= 2')
         self.assertTrue(r["ok"], r["error"])
         third = 1000 / 3
         one_round = [("text", "."), ("wait", third)] * 3 + [("clear",), ("wait", third)]   # blank for a third
         got = [(o["type"], o["text"]) if o["type"] == "text" else (o["type"], o["ms"]) if o["type"] == "wait"
                else (o["type"],) for o in r["output"]]
-        self.assertEqual(got, one_round * 2)
-        self.assertEqual(output('delay = 5\n-- blink delay'), ["5"])          # still a name otherwise
+        rounded = lambda items: [(k, round(v[0], 3)) if k == "wait" else (k, *v) for k, *v in items]
+        self.assertEqual(rounded(got), rounded(one_round * 2))
+        self.assertEqual(output('delay = 5\n-- animate delay'), ["5"])          # still a name otherwise
+        self.assertEqual(output('animate = 5\nprint(animate + 1)'), ["6"])
 
-    def test_blink_mistakes_say_what_goes_in_a_blink(self):
-        for src in ('-- blink "a" after time(10) "b"', '-- blink "a", delay 5'):
+    def test_mistakes_say_what_goes_in_an_animation(self):
+        for src in ('-- animate "a" after time(10) "b"', '-- animate "a", delay 5'):
             with self.subTest(src=src):
-                self.assertIn("in -- blink: its parts are separated by commas", error_of(src)["message"])
+                self.assertIn("the steps of an animation are separated by commas", error_of(src)["message"])
 
     def test_times_is_the_round_number_and_stays_inside(self):
-        r = run('-- blink t"{times}", "-", loop() while times <= 3')
+        r = run('-- animate t"{times}", "-", loop() while times <= 3')
         self.assertEqual("".join(o["text"] for o in r["output"]), "1-2-3-")
         self.assertTrue(all(o.get("inline") for o in r["output"]))
-        self.assertEqual(error_of('-- blink "x", loop() while times < 2\nprint(times)')["kind"], "NameError")
-
-    def test_runs_once_without_loop(self):
-        self.assertEqual(items('-- blink "a" after time(10), "b"'), [("text", "a"), ("wait", 10), ("text", "b")])
+        self.assertEqual(error_of('-- animate "x", loop() while times < 2\nprint(times)')["kind"], "NameError")
 
     def test_mistakes_are_explained(self):
-        self.assertIn("Say what to show", error_of("-- blink")["message"])
-        self.assertIn("Expected 'while'", error_of('-- blink ".", loop()')["message"])
-        self.assertIn("only clr_scrn can come", error_of('-- blink loop() while true, "."')["message"])
-        self.assertIn("time(milliseconds)", error_of('-- blink "." after 300')["message"])
-        self.assertIn("'blink ...'", error_of("-- flash")["message"])
+        self.assertIn("Say what to animate", error_of("-- animate")["message"])
+        self.assertIn("Expected 'while'", error_of('-- animate ".", loop()')["message"])
+        self.assertIn("before loop()", error_of('-- animate loop() while true, "."')["message"])
+        self.assertIn("time(milliseconds)", error_of('-- animate "." after 300')["message"])
+        self.assertIn("'animate ...'", error_of("-- flash")["message"])
+        self.assertIn("needs something to do", error_of("-- animate { }")["message"])
+        self.assertIn("Division by zero", error_of('-- animate 1 / 0 after time(5)\n-- delay time(100)\nprint("no")')["message"])
 
     def test_a_final_clr_scrn_clears_once_after_the_animation(self):
-        src = 'print("Loading")\n--blink "." after time(100), ".." after time(100), loop() while times <= 2, clr_scrn\nprint("Ready")'
+        src = ('print("Loading")\nloading = animate "." after time(100), ".." after time(100), '
+               'loop() while times <= 2, clr_scrn\nloading.wait()\nprint("Ready")')
         self.assertEqual(items(src), [("text", "Loading"), ("text", "."), ("wait", 100), ("text", ".."), ("wait", 100),
                                       ("text", "."), ("wait", 100), ("text", ".."), ("wait", 100), ("clear",),
                                       ("text", "Ready")])
-        # a clr_scrn part before loop() still clears every round
-        each = items('-- blink "." after time(1), clr_scrn, loop() while times <= 3, clr_scrn')
+        # a clr_scrn step before loop() still clears every round
+        each = items('-- animate "." after time(1), clr_scrn, loop() while times <= 3, clr_scrn')
         self.assertEqual(each.count(("clear",)), 4)
 
-    def test_an_endless_blink_hits_a_limit(self):
-        self.assertEqual(error_of('-- blink "." after time(1000), clr_scrn, loop() while true')["kind"], "LimitError")
+    def test_an_endless_animation_hits_a_limit(self):
+        self.assertEqual(error_of('-- animate "." after time(1000), clr_scrn, loop() while true')["kind"], "LimitError")
 
 
 class LintTests(unittest.TestCase):
@@ -797,7 +870,7 @@ group P { let x = 0
   define show() { print(self.x) } }
 const C = 1
 m(1 * 1) = row1: [1]
--- blink t"{times}", loop() while times <= 2
+-- animate t"{times}", loop() while times <= 2
 r = 1 / 0 *{{if Error print(err)}}*
 print(f(1), P, C, m, null, true, pi)"""
         self.assertEqual(check(src), [])
@@ -1066,19 +1139,19 @@ class Part2Tests(unittest.TestCase):
                 out += item["text"] if item.get("inline") else ("\n" if out else "") + item["text"]
         return out
 
-    def test_char_and_multi_blink(self):
+    def test_char_and_multi_animate(self):
         self.assertEqual(output('print("abc".char(), "ab".chars())'), ['["a", "b", "c"] ["a", "b"]'])
-        self.assertEqual(self.shown('-- blink "...".char() after time(1000/3)'), ".[333].[333].[333]")
-        self.assertEqual(self.shown('-- blink "abc".char() after time([100, 200, 300])'),
+        self.assertEqual(self.shown('-- animate "...".char() after time(1000/3)'), ".[333].[333].[333]")
+        self.assertEqual(self.shown('-- animate "abc".char() after time([100, 200, 300])'),
                          "a[100]b[200]c[300]")
-        self.assertIn("3 waits for 2", error_of('-- blink "ab".char() after time([1, 2, 3])')["message"])
-        self.assertIn("show a list", error_of('-- blink "ab" after time([1, 2])')["message"])
+        self.assertIn("3 waits for 2", error_of('-- animate "ab".char() after time([1, 2, 3])')["message"])
+        self.assertIn("show a list", error_of('-- animate "ab" after time([1, 2])')["message"])
 
     def test_arrow_function_with_a_timing_body_and_a_typed_parameter(self):
         src = ('animate = (characters: list *{{if ValueError: print("\'characters\' is not a list.")}}*) '
-               '==> -- blink characters after time([1000, 3532, 2422])\n'
+               '==> -- animate characters after time([1000, 3532, 2422])\n'
                'animate("...".char())\nanimate("no")')
-        self.assertEqual(self.shown(src), ".[1000].[3532].[2422]\n'characters' is not a list.")
+        self.assertEqual(self.shown(src), "'characters' is not a list..[1000].[3532].[2422]")   # it plays alongside
         self.assertEqual(output("f = x ==> --x\nprint(f(3))"), ["3"])       # still minus minus
 
     def test_for_with_several_names(self):
@@ -2070,6 +2143,14 @@ class RandomTests(unittest.TestCase):
         self.assertEqual(self.many("random(second = 3)")[:2], ["0", "3"])        # named arguments
         self.assertEqual(self.many('random(value = "float", fdigits = 0, first = 5, second = 6)')[:2], ["5", "6"])
 
+    def test_each_run_gets_new_numbers(self):
+        outs = {output("print(rdignum(12), random(1, 1000000))")[0] for _ in range(5)}
+        self.assertGreater(len(outs), 1)                                   # not the same every run
+        self.assertEqual(len({output("seed(5)\nprint(rdignum(12))")[0] for _ in range(3)}), 1)   # seed(n) repeats
+        first = Interpreter().run("print(rdignum(12))")
+        again = Interpreter().run("print(rdignum(12))", None, first["seed"])  # a replay: the same numbers
+        self.assertEqual(first["output"], again["output"])
+
     def test_rdignum(self):
         out = output('print(rdignum(10), rdignum(10, "float", 2), rdignum(1), rdignum(3, fdigits = 1, value = "float"))')[0]
         whole, two, one, named = out.split()
@@ -2362,7 +2443,7 @@ class ArrowBlockTests(unittest.TestCase):
         self.assertEqual(self.texts("double = (x) ==> {\n  let y = x * 2\n  return y\n}\nprint(double(4))"), ["8"])
         self.assertEqual(self.texts("f = x ==> {\n  print(\"got\", x)\n}\nprint(f(1))"), ["got 1", "null"])
         self.assertEqual(self.texts("print(map([1, 2], (n) ==> {\n  let s = n * n\n  return s + 1\n}))"), ["[2, 5]"])
-        animate = ('animate = tms ==> {\n  -- blink "..".char() after time(10), clr_scrn, loop() while times <= tms\n}\n'
+        animate = ('animate = tms ==> {\n  -- animate "..".char() after time(10), clr_scrn, loop() while times <= tms\n}\n'
                    'animate(2)')
         self.assertEqual(self.texts(animate), [".", "wait", ".", "wait", "clear"] * 2)
 

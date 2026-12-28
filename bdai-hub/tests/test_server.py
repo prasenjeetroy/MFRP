@@ -408,6 +408,14 @@ class FeatureTests(ServerTestCase):
         _, _, r = self.admin.post("/api/dsl/run", {"source": "while true { }"})
         self.assertFalse(r["ok"])
 
+    def test_dsl_run_replays_with_the_same_seed(self):
+        src = "print(rdignum(12))"
+        _, _, first = self.admin.post("/api/dsl/run", {"source": src})
+        _, _, again = self.admin.post("/api/dsl/run", {"source": src, "seed": first["seed"]})
+        self.assertEqual(first["output"], again["output"])
+        status, _, _ = self.admin.post("/api/dsl/run", {"source": src, "seed": "soon"})
+        self.assertEqual(status, 400)
+
     def test_dsl_run_sends_waits_and_clears_for_playback(self):
         _, _, r = self.admin.post("/api/dsl/run", {"source": 'print("a")\n-- after time(5000) clr_scrn\nprint("b")'})
         self.assertTrue(r["ok"])

@@ -5,7 +5,7 @@ minutes: 8
 ---
 # First steps
 
-**BDAI Script** is a small programming language made for this Hub. It reads a lot like Python, with a few ideas of its own: animations with `-- blink`, error checks written right next to the code they guard, maths that knows about calculus, and one-line access to data and machine learning.
+**BDAI Script** is a small programming language made for this Hub. It reads a lot like Python, with a few ideas of its own: animations with `animate`, error checks written right next to the code they guard, maths that knows about calculus, and one-line access to data and machine learning.
 
 Your code never runs in your browser. DSL Studio sends it to the server, which **tokenises** it (cuts it into words), **parses** it into a syntax tree and **interprets** that tree in a sandbox with time and step limits. The **Inspect** button shows you the tokens and the tree.
 

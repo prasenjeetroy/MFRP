@@ -1,6 +1,6 @@
 ---
 title: Input, timing and animation
-summary: Asking questions with ?, waiting, clearing the screen and animating with -- blink.
+summary: Asking questions with ?, waiting, clearing the screen and animating with animate.
 minutes: 15
 ---
 # Input, timing and animation
@@ -34,23 +34,62 @@ print("The screen was cleared")
 
 `time(ms)` is in milliseconds (1000 = one second). `-- after time(ms)` waits, then runs one statement or a `{ block }`. `clr_scrn` clears the output.
 
-## -- blink: animation on one line
+## Chains: steps one after another
 
-`-- blink` shows its parts one after another **on the same line**. A part can be something to show (with `after time(ms)` to wait after it), `clr_scrn`, or `delay time(ms)` (a pause showing nothing). `loop() while ...` at the end repeats it, and `times` is the round number:
+Steps separated by commas make a **chain**. A step can be `delay time(ms)` or `after time(ms)` (a wait), `after time(ms) something` (wait, then do it), `clr_scrn`, any statement such as `print(...)` or `x += 1`, or something to show on the same line (with `after time(ms)` to wait after it). `loop() while ...` at the end plays the chain again, and `times` is the round number.
+
+`-- after time(ms) print("Hi")` is a shortcut for `-- delay time(ms), print("Hi")`. A chain **plays while the rest of the script goes on**: the two take turns on the same clock, so other code runs during the animation:
 
 ```bdai
--- blink "Loading" after time(300), "." after time(300), "." after time(300), "." after time(300), clr_scrn, loop() while times <= 3
+-- after time(10) print("Hi"), after time(1000) clr_scrn, after time(1000), print("Hello"), loop() while times <= 3
+print("This shows first: the script didn't wait")
+-- delay time(1500)
+print("1.5 seconds in")
+```
+
+## animate: animation on one line
+
+`-- animate` plays a chain whose shown parts go **on the same line**:
+
+```bdai
+-- animate "Loading" after time(300), "." after time(300), "." after time(300), "." after time(300), clr_scrn, loop() while times <= 3
+```
+
+A list step shows its items one at a time. `"text".char()` gives the list of characters:
+
+```bdai
+-- animate "Hello, world!".char() after time(80)
+```
+
+```bdai
+-- animate "...".char() after time(1000/3), clr_scrn, delay time(1000/3), loop() while times <= 5
+```
+
+For longer animations, an `animate { }` block has one chain a line, played in turn. `@loop() while ...` (or `loop() while ...` alone) on the last line plays the whole block again:
+
+```bdai
+-- animate {
+  print("Hi"), delay time(1000)
+  print("Hello"), delay time(1000)
+  animate "...".char() after time(1000/3), after time(200) clr_scrn, loop() while times <= 2
+  @loop() while times <= 2
+}
+```
+
+An animation is a value too. `name = animate { ... }` keeps it without playing it; `name.run()` starts it, and `name.wait()` holds the script until it is over (starting it first if it isn't playing). A function can give one back, and calling it on its own line plays it:
+
+```bdai
+dot_load = tms ==> animate {
+  for cntr in range(0, 101, 25) {
+    print("." * (cntr / 5)); print(t"{cntr}% done"); -- delay time(300)
+  }
+  loop() while times <= tms
+}
+dot_load(2)
+
+loading = animate "Loading" after time(300), "." after time(300), loop() while times <= 2, clr_scrn
+loading.wait()
 print("Loaded!")
-```
-
-A list part shows its items one at a time. `"text".char()` gives the list of characters:
-
-```bdai
--- blink "Hello, world!".char() after time(80)
-```
-
-```bdai
--- blink "...".char() after time(1000/3), clr_scrn, delay time(1000/3), loop() while times <= 5
 ```
 
 Waits are recorded when the script runs and played back in DSL Studio; the **Stop** button ends a playback early.
@@ -88,11 +127,11 @@ countdown = (secs, label) ==> {
 countdown(5, "Launch")
 ```
 
-Or on one line with `-- blink`, the numbers side by side:
+Or on one line with `-- animate`, the numbers side by side:
 
 ```bdai
 print("Starting in")
--- blink [t"{n} " for n in range(10, 0, -1)] after time(1000), "Go!"
+-- animate [t"{n} " for n in range(10, 0, -1)] after time(1000), "Go!"
 ```
 
 A progress bar, redrawn each step:

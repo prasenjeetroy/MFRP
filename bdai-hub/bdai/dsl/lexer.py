@@ -201,10 +201,10 @@ class Lexer:
             return True
         last = self.tokens[-1]
         if last.type == "OP" and last.value in ("==>", "=>"):
-            # (x) ==> -- blink ...: a timing statement as a function's body
+            # (x) ==> -- animate ...: a timing statement as a function's body
             rest = self.src[self.pos + 2:].lstrip(" \t")
             word = rest.split(None, 1)[0] if rest.strip() else ""
-            return word in ("blink", "delay", "after")
+            return word in ("animate", "blink", "delay", "after")
         return last.type == "NEWLINE" or (last.type == "OP" and last.value in ("{", ";"))
 
     def _next_line_continues(self) -> bool:

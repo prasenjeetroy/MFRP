@@ -59,8 +59,11 @@ def register(app, ctx):
                 raise HTTPError(400, f"'stdin' must be text of at most {MAX_STDIN:,} characters")
         if "import" in source:                          # import loads the user's own scripts
             interp.importer = importer_for(saved_scripts(req.user["id"]))
+        seed = body.get("seed")                         # a replay: the same random numbers
+        if seed is not None and (not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed < 2 ** 63):
+            raise HTTPError(400, "'seed' must be a whole number, 0 or more")
         with heavy_job():
-            result = interp.run(source, stdin)
+            result = interp.run(source, stdin, seed)
         if not (result["input"] and stdin):             # one entry per run, not one per answer
             db.log(req.user["id"], "dsl",
                    f"Ran script ({len(source.splitlines())} lines): "

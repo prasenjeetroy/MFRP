@@ -435,23 +435,32 @@ class Delay(Node):
 
 
 @dataclass
-class Blink(Node):
-    """-- blink part, part, ..., loop() while cond
+class Steps(Node):
+    """step, step, ..., loop() while cond -- one line of an animation.
 
-    parts: (value_node, ms_node_or_None), (None, ms_node) for delay time(ms), or
-    None for clr_scrn.  Each value is shown on the same line, then the wait;
-    `times` is the round number."""
-    parts: list
-    loop: object        # the loop() while condition, or None to run once
-    clear_at_end: bool = False   # a clr_scrn after loop(): clear once the animation is over
+    A step is ("wait", ms), ("clear",), ("show", expr, ms_or_None): work the
+    expression out and, if it gives something (not an assignment, not null),
+    show it on the same line, then wait ms; ("do", statement); or
+    ("after", ms, step) / ("after", ms, [statements]): wait, then do it.
+    `times` is the round number while loop() repeats it."""
+    steps: list
+    loop: object = None          # the loop() while condition, or None to run once
+    clear_at_end: bool = False   # a clr_scrn after loop(): clear once it is over
 
 
 @dataclass
-class After(Node):
-    """-- after time(ms) <statement or { block }>: wait, then do it."""
-    ms: Node
-    body: list
-    is_block: bool      # a { block } gets its own scope, a single statement does not
+class Animate(Node):
+    """animate { line ... } (or animate <one chain>): an animation value.
+    -- animate ... and a bare animate {...} line start it; name = animate {...}
+    keeps it, and name.run() starts it.  It plays while the script goes on."""
+    lines: list                  # Steps nodes, one a line
+    loop: object = None          # loop() while ... (or @loop()) on the last line: the whole block again
+
+
+@dataclass
+class Start(Node):
+    """-- after time(ms) ..., -- delay time(ms), ..., -- animate ...: start an animation now."""
+    animation: Node
 
 
 @dataclass

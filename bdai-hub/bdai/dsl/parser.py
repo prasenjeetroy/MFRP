@@ -23,10 +23,12 @@ Grammar (EBNF-ish, lowest precedence first):
     try        := "try" block ("except" ERROR_NAME? ("as" IDENT)? block)* ("finally" block)?
     block      := "{" statement* "}"
 
-    timing     := "--" "delay" "time" "(" expr ")"
-                | "--" "after" "time" "(" expr ")" ( block | statement )
-                | "--" "blink" part ("," part)* ("," "loop" "(" ")" "while" expr ("," "clr_scrn")?)?
-    part       := "clr_scrn" | expr ("after" "time" "(" expr ")")?
+    timing     := "--" chain | "--" "animate" (animate_blk | chain)
+    chain      := step ("," step)* ("," "loop" "(" ")" "while" expr ("," "clr_scrn")?)?
+    step       := "clr_scrn" | ("delay" | "after") "time" "(" expr ")"
+                | "after" "time" "(" expr ")" (block | step) | "animate" ...
+                | expr ("after" "time" "(" expr ")")? | statement
+    animate_blk:= "{" (chain NEWLINE)* ("@"? "loop" "(" ")" "while" expr)? "}"   (also an expression)
     group      := "group" IDENT ( "{" member* "}" | "-->" member (";" member)* )
     member     := "let" IDENT ("=" expr)? | fn_decl | "@" IDENT "(" params? ")" ( "==>" expr | block )
                                             @constructor is __constructor__
@@ -36,7 +38,8 @@ Grammar (EBNF-ish, lowest precedence first):
     import     := "import" (IDENT | STRING "as" IDENT) ("as" IDENT)?
                 | "from" (IDENT | STRING) "import" ("*" | IDENT ("," IDENT)*)
 
-`group`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `const`, `define`,
+`group`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `animate`, `loop`,
+`const`, `define`,
 `try`, `except`, `finally`, `err_name`,
 `input_type`, `row1`, `row2`, ... and `clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
 positions, so older scripts that use them as variable names still work.
@@ -254,20 +257,45 @@ class Parser:
 
     # -- timing, groups and modules -------------------------------------------
     def timing_stmt(self):
+        """-- delay time(ms) | -- after time(ms) ... | -- step, step, ..., loop() while ... | -- animate ...
+
+        One wait (-- delay, or -- after with one thing to do) holds the script
+        up, as written.  A chain of steps (commas, or a loop()) and -- animate
+        start an animation: it plays while the script goes on."""
         t = self.advance()                       # the "--"
-        if not any(self.check("IDENT", w) for w in ("after", "delay", "blink")):
-            self.error("After '--' write 'after time(ms) ...', 'delay time(ms)' or 'blink ...'")
-        word = self.advance().value
-        if word == "blink":
-            return self.blink(t)
-        ms = self.time_call(word)
-        if word == "delay":
-            return self.node(A.Delay, t, ms)
-        if self.at_end_of_statement():
+        if self.check("IDENT", "blink"):
+            self.error('-- blink is now -- animate: -- animate "...".char() after time(300), clr_scrn, '
+                       "loop() while times <= 5")
+        if self.check("IDENT", "animate"):
+            self.advance()
+            return self.node(A.Start, t, self.animate_body(t))
+        if not any(self.check("IDENT", w) for w in ("after", "delay")):
+            self.error("After '--' write 'after time(ms) ...', 'delay time(ms)' or 'animate ...'")
+        if not (self.peek_tok().type == "IDENT" and self.peek_tok().value == "time"):
+            self.time_call(self.tok.value)       # -- delay 100: "Expected time(milliseconds) ..."
+        if self.check("IDENT", "after") and self.peek_after_time_is_end():
             self.error("Say what to do after the wait, e.g. -- after time(5000) clr_scrn")
-        if self.check_op("{"):
-            return self.node(A.After, t, ms, self.block("after"), True)
-        return self.node(A.After, t, ms, [self.statement()], False)
+        chain = self.chain(t)
+        if len(chain.steps) == 1 and chain.loop is None:
+            return chain                         # one wait: the script waits
+        return self.node(A.Start, t, self.node(A.Animate, t, [chain]))
+
+    def peek_after_time_is_end(self) -> bool:
+        """-- after time(100) with nothing after it."""
+        if not (self.peek_tok().type == "IDENT" and self.peek_tok().value == "time"):
+            return False
+        depth, i = 0, 2
+        while True:
+            tok = self.peek_tok(i)
+            if tok.type == "EOF":
+                return False
+            if tok.type == "OP" and tok.value == "(":
+                depth += 1
+            elif tok.type == "OP" and tok.value == ")":
+                depth -= 1
+                if depth == 0:
+                    return self.at_end_of_statement(i + 1)
+            i += 1
 
     def time_call(self, word):
         """time(ms), after the word that needs it."""
@@ -279,58 +307,135 @@ class Parser:
         self.expect_op(")", " to close time(...)")
         return ms
 
-    def blink(self, t):
-        """-- blink "." after time(300), "." after time(300), clr_scrn, delay time(300), loop() while times <= 10, clr_scrn
+    def animate_body(self, t):
+        """After the word animate: { one chain a line } or one chain."""
+        if self.check_op("{"):
+            return self.animate_block(t)
+        if self.at_end_of_statement():
+            self.error('Say what to animate, e.g. animate "...".char() after time(300), clr_scrn')
+        return self.node(A.Animate, t, [self.chain(t)])
 
-        delay time(ms) waits with nothing shown (after a clr_scrn: a blank
-        screen).  A clr_scrn after loop() clears once, when the whole
-        animation is over."""
-        parts, loop, clear_at_end = [], None, False
+    def animate_block(self, t):
+        """animate {
+          print("Hi"), delay time(2000)
+          "...".char() after time(300), loop() while times <= 3
+          @loop() while times <= 5          # the whole block again (loop() alone on the last line too)
+        }"""
+        self.advance()                           # {
+        lines, loop = [], None
+        self.skip_separators()
+        while not self.check_op("}"):
+            if self.check("EOF"):
+                self.error("Missing '}' to close the animate block")
+            if loop is not None:
+                self.error("loop() while ... for the whole animate block goes on its last line")
+            if self.check_op("@") and self.peek_tok().type == "IDENT" and self.peek_tok().value == "loop":
+                self.advance()
+                loop = self.loop_part()
+            elif self.check("IDENT", "loop") and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
+                loop = self.loop_part()
+            else:
+                lines.append(self.chain(self.tok))
+            if not (self.check_op("}") or self.check("NEWLINE") or self.check_op(";")):
+                self.error(f"Unexpected {self.describe(self.tok)} in the animate block: a line's steps "
+                           "are separated by commas")
+            self.skip_separators()
+        self.advance()                           # }
+        if not lines:
+            self.error("An animate block needs something to do", t)
+        return self.node(A.Animate, t, lines, loop)
+
+    def skip_separators(self):
+        while self.check("NEWLINE") or self.check_op(";"):
+            self.advance()
+
+    def loop_part(self):
+        """loop() while cond"""
+        self.advance()                           # loop
+        self.advance()                           # (
+        self.expect_op(")", " after loop(")
+        if not self.check_kw("while"):
+            self.error("Expected 'while' after loop(), e.g. loop() while times <= 10")
+        self.advance()
+        return self.expression()
+
+    def chain(self, t):
+        """step, step, ..., loop() while cond (, clr_scrn)
+
+        A step: delay time(ms) or after time(ms) (a wait); after time(ms) <step or
+        { block }> (wait, then do it); clr_scrn; animate ... (played in its
+        place); something to show, with after time(ms) to wait after it; or
+        any statement (print(...), x += 1, for ... { }).  loop() while ...
+        at the end plays the line again; `times` is the round number."""
+        steps, loop, clear_at_end = [], None, False
         while True:
             if self.check("IDENT", "loop") and self.peek_tok().type == "OP" and self.peek_tok().value == "(":
-                self.advance()
-                self.advance()
-                self.expect_op(")", " after loop(")
-                if not self.check_kw("while"):
-                    self.error("Expected 'while' after loop(), e.g. loop() while times <= 10")
-                self.advance()
-                loop = self.expression()
+                if not steps:
+                    self.error("Put what to repeat before loop() while ...")
+                loop = self.loop_part()
                 if self.check_op(","):
                     self.advance()
                     if not self.check("IDENT", "clr_scrn"):
                         self.error("After loop() while ... only clr_scrn can come (to clear the screen at the end)")
-                    self.advance()
-                    if self.check_op("("):
-                        self.advance()
-                        self.expect_op(")", " after clr_scrn(")
+                    self.clr_scrn_word()
                     clear_at_end = True
                 break
-            if self.check("IDENT", "clr_scrn"):
-                self.advance()
-                if self.check_op("("):
-                    self.advance()
-                    self.expect_op(")", " after clr_scrn(")
-                parts.append(None)
-            elif self.check("IDENT", "delay") and self.peek_tok().type == "IDENT" and self.peek_tok().value == "time":
-                self.advance()
-                parts.append((None, self.time_call("delay")))     # a wait, nothing shown
-            else:
-                if self.at_end_of_statement():
-                    self.error('Say what to show, e.g. -- blink "." after time(300), clr_scrn')
-                value = self.expression()
-                ms = None
-                if self.check("IDENT", "after"):
-                    self.advance()
-                    ms = self.time_call("after")
-                parts.append((value, ms))
+            steps.append(self.step())
             if not self.check_op(","):
                 if not self.at_end_of_statement():
-                    self.error(f"Unexpected {self.describe(self.tok)} in -- blink: its parts are separated by "
-                               "commas, and each is something to show (with after time(ms)), clr_scrn, "
-                               "delay time(ms), or loop() while ... at the end")
+                    self.error(f"Unexpected {self.describe(self.tok)}: the steps of an animation are "
+                               "separated by commas, and each is something to show (with after time(ms)), "
+                               "a statement, clr_scrn, delay time(ms), after time(ms) ..., "
+                               "or loop() while ... at the end")
                 break
             self.advance()
-        return self.node(A.Blink, t, parts, loop, clear_at_end)
+            if self.at_end_of_statement():       # a comma after the last step is fine
+                break
+        return self.node(A.Steps, t, steps, loop, clear_at_end)
+
+    def clr_scrn_word(self):
+        self.advance()
+        if self.check_op("("):
+            self.advance()
+            self.expect_op(")", " after clr_scrn(")
+
+    def step(self):
+        t = self.tok
+        if self.check("IDENT", "clr_scrn") and (self.at_end_of_statement(1) or self.peek_tok().type == "OP"
+                                                and self.peek_tok().value in (",", "(")):
+            self.clr_scrn_word()
+            return ("clear",)
+        if self.check("IDENT", "delay") and self.peek_tok().type == "IDENT" and self.peek_tok().value == "time":
+            self.advance()
+            return ("wait", self.time_call("delay"))
+        if self.check("IDENT", "after") and self.peek_tok().type == "IDENT" and self.peek_tok().value == "time":
+            self.advance()
+            ms = self.time_call("after")
+            if self.check_op(",") or self.at_end_of_statement():
+                return ("wait", ms)              # after time(2000), ...: a wait
+            if self.check_op("{"):
+                return ("after", ms, self.block("after"))
+            return ("after", ms, self.step())
+        if self.check("IDENT", "animate") and self.animate_ahead():
+            self.advance()
+            return ("show", self.animate_body(t), None)
+        if self.at_end_of_statement():
+            self.error('Say what to show or do, e.g. -- animate "." after time(300), clr_scrn')
+        stmt = self.statement()
+        if not isinstance(stmt, A.ExprStmt) or isinstance(stmt.expr, (A.Inline, A.InlineLine, A.Assign)):
+            return ("do", stmt)
+        ms = None
+        if self.check("IDENT", "after"):
+            self.advance()
+            ms = self.time_call("after")
+        return ("show", stmt.expr, ms)
+
+    def animate_ahead(self) -> bool:
+        """animate { ... } / animate "x" after ...: the word, not a variable called animate."""
+        nxt = self.peek_tok()
+        if nxt.line != self.tok.line or nxt.type in ("NEWLINE", "EOF"):
+            return False
+        return nxt.type != "OP" or nxt.value in ("{", "[")
 
     def import_stmt(self):
         """import tools  |  import tools as t  |  import "My Tools" as t"""
@@ -421,7 +526,7 @@ class Parser:
             params, checks = self.params()
             if self.check_op("==>", "=>"):
                 arrow = self.advance()
-                if self.check_op("--"):          # @wave() ==> -- blink ...
+                if self.check_op("--"):          # @wave() ==> -- animate ...
                     body = [self.timing_stmt()]
                 else:
                     first = self.expression()
@@ -881,7 +986,7 @@ class Parser:
 
     def arrow(self, params, t, checks=None):
         self.advance()                           # "==>" or "=>"
-        if self.check_op("--"):                  # (x) ==> -- blink ...: a timing statement
+        if self.check_op("--"):                  # (x) ==> -- animate ...: a timing statement
             return self.node(A.FnLit, t, params, [self.timing_stmt()], "<lambda>", checks or {})
         if self.check_op("{") and (self.peek_tok().type == "NEWLINE" or self.peek_tok().line > self.tok.line) \
                 and not self.dict_ahead():
@@ -1070,6 +1175,9 @@ class Parser:
 
     def primary(self):
         t = self.tok
+        if self.check("IDENT", "animate") and self.animate_ahead():
+            self.advance()                       # animate { ... }: an animation (played as a statement)
+            return self.animate_body(t)
         if self.check_op(",") and self.i > 0:
             prev = self.tokens[self.i - 1]
             if prev.type == "OP" and prev.value == ",":

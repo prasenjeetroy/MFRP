@@ -382,14 +382,26 @@ print("The screen was cleared.")
   print("clock() counts the waits:", round(clock() - started) >= 6000)
 }
 
-# -- blink: each part on the same line; loop() while ... repeats (times = round number)
+# animate: steps on the same line; loop() while ... repeats (times = round number)
+# .wait() holds the script until it is over
 print("Thinking")
--- blink "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 5
--- blink t"{times} " after time(200), loop() while times <= 5
+thinking = animate "." after time(1000/3), "." after time(1000/3), "." after time (1000/3), clr_scrn, loop() while times <= 5
+thinking.wait()
+counting = animate t"{times} " after time(200), loop() while times <= 5
+counting.wait()
 print("")
-# clr_scrn as the very last parameter: clear once, after the whole animation
--- blink "Loading" after time(300), "." after time(300), "." after time(300), loop() while times <= 2, clr_scrn
+# clr_scrn as the very last step: clear once, after the whole animation
+loading = animate "Loading" after time(300), "." after time(300), "." after time(300), loop() while times <= 2, clr_scrn
+loading.wait()
 print("Done!")
+
+# -- animate plays while the script goes on: both lines take turns on the clock
+-- animate {
+  "tick " after time(500)
+  @loop() while times <= 4
+}
+-- delay time(250)
+print("(the script carries on)")
 ''',
     },
     "groups": {
