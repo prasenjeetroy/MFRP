@@ -591,7 +591,8 @@ function renderItem(item) {
   if (item.type === "math") {          // inline ...: MathML made (and escaped) by the server
     return h("div", { class: "console-line math-line", title: item.text },
       item.parts.map((p) => (p.lines        // algebra.steps: a line per step; the words wrap
-        ? h("div", { class: "math-steps" }, p.lines.map((line) => h("div", { class: "math-step" },
+        ? h("div", { class: "math-steps" }, p.lines.map((line, i) => h("div",
+            { class: i === p.sol_line ? "math-step math-sol-step" : "math-step" },   // inline sol: the answer boxed
             line.map((q) => (q.mathml ? h("span", { class: "math-piece", html: q.mathml }) : q.text)))))
         : p.mathml ? h("span", { class: p.boxed ? "math math-sol" : "math", html: p.mathml })   // inline sol: boxed
         : h("span", {}, p.text))));
@@ -741,6 +742,7 @@ inline @{r in terms(x)} + 1 = 0   # @{...}: a value; "in terms(x)" multiplies ou
 inline [x + 2 * x]        # [ ]: simplified, 3x;  inline [@{eq}] for a variable's value
 inline @{eq}              # like terms collected, y stays y;  inline _ @{eq}: as built
 inline sol x = 4          # the answer in a solution box
+inline sol @{algebra.steps("x + 2 = 4")}  # the working, its last line boxed
 price.2f                  # 3.10: 2 decimals (.0f to .6f; .0f looks whole, stays a float)
 inline "=>", @{algebra.steps("x + 2 = 4")}  # the working, typeset
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function

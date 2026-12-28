@@ -2288,6 +2288,15 @@ class InlineVarTests(unittest.TestCase):
         self.assertEqual(render(run("inline sol x = 2")["output"][0]).splitlines(),
                          ["┌───────┐", "│ x = 2 │", "└───────┘"])
 
+    def test_solution_box_on_the_last_step(self):
+        part = run('inline sol @{algebra.steps("2 * x + 2 = 4")}')["output"][0]["parts"][0]
+        self.assertEqual((part.get("boxed"), part["sol_line"], len(part["lines"])), (None, 4, 5))
+        self.assertNotIn("sol_line", run('inline @{algebra.steps("x + 2 = 4")}')["output"][0]["parts"][0])
+        from bdai.dsl.__main__ import render
+        shown = render(run('inline sol @{algebra.steps("x + 2 = 4")}')["output"][0]).splitlines()
+        self.assertEqual(shown, ["Solve x + 2 = 4", "Everything on one side: x − 2 = 0",
+                                 "┌───────┐", "│ x = 2 │", "└───────┘"])
+
     def test_three_ways_to_show_a_formula(self):
         src = ("x = inline_var\nc = inline_const\ny = x**2 + c\n"
                "eq = 3 * x ** 2 + 2 * y + 3 * y + 2 * x + c\n")

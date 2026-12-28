@@ -90,10 +90,12 @@ class MathValue:
 
     def part(self) -> dict:
         part = {"mathml": self.mathml(), "text": self.text()}
-        if self.boxed:
-            part["boxed"] = True
         if self.box[0] == "table" and self.box[2] == "steps":
             part["lines"] = step_lines_parts(self.box)   # words wrap; only the maths is typeset
+            if self.boxed:                               # inline sol @{algebra.steps(...)}: the answer boxed
+                part["sol_line"] = len(part["lines"]) - 1
+        elif self.boxed:
+            part["boxed"] = True
         return part
 
 

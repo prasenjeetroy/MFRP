@@ -114,9 +114,25 @@ def render(item: dict) -> str:
         return render_chart(item.get("spec", {}))
     if kind == "html":
         return f"(html() made a web page of {len(item.get('html', '')):,} characters: run it in DSL Studio to see it)"
+    if kind == "math" and any("sol_line" in p for p in item.get("parts", [])):
+        return render_boxed_steps(item["parts"])
     if kind == "math" and any(p.get("boxed") for p in item.get("parts", [])):
         return render_boxed(item["parts"])
     return item.get("text", "")
+
+
+def render_boxed_steps(parts) -> str:
+    """inline sol @{algebra.steps(...)}: a step a line, the last one (the answer) in a box."""
+    out = []
+    for p in parts:
+        if "sol_line" not in p:
+            out.append(p.get("text", "").strip())
+            continue
+        lines = ["".join(piece.get("text", "") for piece in line).strip() for line in p["lines"]]
+        out += lines[:p["sol_line"]]
+        out.append(render_boxed([{"text": lines[p["sol_line"]], "boxed": True}]))
+        out += lines[p["sol_line"] + 1:]
+    return "\n".join(line for line in out if line)
 
 
 def render_boxed(parts) -> str:
