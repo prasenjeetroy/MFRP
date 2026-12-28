@@ -1188,6 +1188,28 @@ def _decimal(node):
     return any(_decimal(v) for v in vars(node).values() if isinstance(v, A.Node))
 
 
+def without_fixed(node):
+    """inline x.2f shows x: .2f only says how a value is shown.  A value worked
+    out (after a bare =, or in @{...}) still has its decimals."""
+    from dataclasses import fields, is_dataclass, replace
+    if isinstance(node, A.Fixed):
+        return without_fixed(node.expr)
+    if not is_dataclass(node) or isinstance(node, A.Splice):
+        return node
+    changes = {}
+    for f in fields(node):
+        value = getattr(node, f.name)
+        if isinstance(value, A.Node):
+            new = without_fixed(value)
+        elif isinstance(value, list):
+            new = [without_fixed(v) if isinstance(v, A.Node) else v for v in value]
+        else:
+            continue
+        if new is not value and new != value:
+            changes[f.name] = new
+    return replace(node, **changes) if changes else node
+
+
 def fold_numbers(node):
     """Work out the plain-number arithmetic in a written formula (see above)."""
     if isinstance(node, (A.Splice, A.Hold)):

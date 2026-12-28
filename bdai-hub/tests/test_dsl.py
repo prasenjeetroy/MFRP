@@ -727,6 +727,34 @@ def timeline(src):
             for o in r["output"]]
 
 
+class FixedDecimalTests(unittest.TestCase):
+    def test_how_many_decimals_to_show(self):
+        self.assertEqual(output("float_num = 3.14159\nprint(float_num.2f, float_num.0f, float_num.6f, float_num.1f)"),
+                         ["3.14 3 3.141590 3.1"])
+        self.assertEqual(output("x = 5\nprint(x.2f, (x / 3).3f, (2 * pi).4f, 10.0f, 10.2f, 3.14159.2f)"),
+                         ["5.00 1.667 6.2832 10 10.00 3.14"])
+        self.assertEqual(output('print(n"pi".2f, -1.5.2f, -0.001.2f, inf.2f, NaN.2f, .5 + 0.2)'),
+                         ["3.14 -1.50 0.00 inf NaN 0.7"])
+
+    def test_halves_round_up(self):
+        self.assertEqual(output("print(2.5.0f, 3.5.0f, -2.5.0f, 1.005.2f, 2.675.2f)"), ["3 4 -3 1.01 2.68"])
+
+    def test_zero_decimals_is_still_a_float(self):
+        self.assertEqual(output("x = 2.6\ny = x.0f\nprint(y, y + 0.4, type(y), [y], {a: y}, t\"{y}\")"),
+                         ["3 3 number [3] {a: 3} 3"])
+        self.assertEqual(output("y = 2.6.0f\nprint(y * 1, y.2f, y.2f.0f)"), ["2.6 2.60 3"])
+
+    def test_mistakes(self):
+        self.assertIn("at most 6 decimals", error_of("print((1/3).7f)")["message"])
+        self.assertIn("this is a string", error_of('print("a".2f)')["message"])
+        self.assertEqual(error_of("print(true.2f)")["kind"], "TypeError")
+
+    def test_in_inline(self):
+        texts = lambda src: [o["text"] for o in run(src)["output"]]
+        self.assertEqual(texts("x = 2.5\ninline x.2f\ninline x.2f =\ninline @{x.2f}\ninline (1/3).2f ="),
+                         ["x", "x = 2.50", "2.50", "1/3 = 0.33"])
+
+
 class AnimateTests(unittest.TestCase):
     def test_delay_and_after_hold_the_script(self):
         self.assertEqual(timeline('-- delay time(2000)\nprint("Hi")'), ["+2000", "Hi"])

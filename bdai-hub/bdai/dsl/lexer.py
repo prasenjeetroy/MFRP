@@ -76,6 +76,9 @@ NUMBER_NAMES = {
     "inf": math.inf, "-inf": -math.inf, "nan": math.nan,
 }
 
+# x.2f: show x with 2 decimals (an FDIGITS token after the '.').
+_FIXED = re.compile(r"\.(\d+)f(?![\w])")
+
 # n{name}: the number name held in a variable (a NUMVAR token).
 NUMVAR = re.compile(r"n\{\s*([A-Za-z_]\w*)\s*\}")
 
@@ -140,6 +143,8 @@ class Lexer:
             elif ch == "\n":
                 self.advance()
                 self._newline(line, col)
+            elif ch == "." and self._fixed_digits(line, col):
+                pass                                     # price.2f: shown with 2 decimals
             elif ch.isdigit() or (ch == "." and self.peek(1).isdigit()):
                 self._number(line, col)
             elif ch in "\"'":
@@ -226,6 +231,21 @@ class Lexer:
                         or (ch == "." and not rest[1:].isdigit()))
         return False
 
+    def _fixed_digits(self, line, col) -> bool:
+        """x.2f, (a / b).0f: '.' then a FDIGITS token (how many decimals to show)."""
+        m = _FIXED.match(self.src, self.pos)
+        if not m or not self.tokens:
+            return False
+        last = self.tokens[-1]
+        if not (last.type in ("IDENT", "NUMBER", "NUMNAME", "STRING", "NUMVAR", "FDIGITS")
+                or (last.type == "KEYWORD" and last.value in ("NaN", "undefined", "true", "false", "null")) or (last.type == "OP" and last.value in (")", "]", "}"))):
+            return False
+        self.add("OP", ".", line, col)
+        self.add("FDIGITS", int(m.group(1)), line, col + 1)
+        for _ in range(m.end() - self.pos):
+            self.advance()
+        return True
+
     def _number(self, line, col):
         start = self.pos
         seen_dot = seen_exp = False
@@ -233,7 +253,8 @@ class Lexer:
             ch = self.peek()
             if ch.isdigit() or ch == "_":
                 self.advance()
-            elif ch == "." and not seen_dot and not seen_exp and self.peek(1).isdigit():
+            elif ch == "." and not seen_dot and not seen_exp and self.peek(1).isdigit() \
+                    and not (self.pos > start and _FIXED.match(self.src, self.pos)):   # 10.0f: 10, shown .0f
                 seen_dot = True
                 self.advance()
             elif ch == "e" and not seen_exp and (self.peek(1).isdigit() or

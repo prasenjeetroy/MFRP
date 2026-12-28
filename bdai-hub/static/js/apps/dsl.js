@@ -741,6 +741,7 @@ inline @{r in terms(x)} + 1 = 0   # @{...}: a value; "in terms(x)" multiplies ou
 inline [x + 2 * x]        # [ ]: simplified, 3x;  inline [@{eq}] for a variable's value
 inline @{eq}              # like terms collected, y stays y;  inline _ @{eq}: as built
 inline sol x = 4          # the answer in a solution box
+price.2f                  # 3.10: 2 decimals (.0f to .6f; .0f looks whole, stays a float)
 inline "=>", @{algebra.steps("x + 2 = 4")}  # the working, typeset
 plot((x) ==> x ** 2, -3, 3)     # the graph of a function
 plot({sin: sin, cos: cos}, 0, 2 * pi, {title: "Waves"})

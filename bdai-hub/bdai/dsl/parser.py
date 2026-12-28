@@ -1149,6 +1149,12 @@ class Parser:
                     index = self.node(A.Slice, t, index, stop, step)
                 self.expect_op("]", " to close the index")
                 expr = self.node(A.Index, t, expr, index)
+            elif self.check_op(".") and self.peek_tok().type == "FDIGITS":
+                t = self.advance()
+                digits = self.advance().value
+                if digits > 6:
+                    self.error(f"A number shows at most 6 decimals: .{digits}f is too many (use .0f to .6f)", t)
+                expr = self.node(A.Fixed, t, expr, digits)
             elif self.check_op("."):
                 t = self.advance()
                 expr = self.node(A.Member, t, expr, self.expect_ident(" after '.'"))

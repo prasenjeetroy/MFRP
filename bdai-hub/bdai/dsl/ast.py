@@ -241,6 +241,13 @@ class RandomMany(Node):
 
 
 @dataclass
+class Fixed(Node):
+    """price.2f -- the number shown with 2 decimals (0 to 6); still a float."""
+    expr: Node
+    digits: int
+
+
+@dataclass
 class Hold(Node):
     """@(2 * pi) -- a number kept as written: print gives 6.283185, inline shows 2π."""
     expr: Node

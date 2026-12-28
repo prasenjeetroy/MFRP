@@ -256,6 +256,17 @@ class ErrorText(str):
     called, so err("...") raises an error there too, as everywhere else."""
 
 
+class FixedFloat(float):
+    """price.2f: a float that is shown with that many decimals (3.10, and 3 for
+    .0f).  Only the showing changes: it keeps every decimal, so 2.6.0f shows 3
+    but 2.6.0f + 0.4 is 3."""
+
+    def __new__(cls, value, digits):
+        out = super().__new__(cls, value)
+        out.digits = digits
+        return out
+
+
 class NumberText(str):
     """n"pi": the name of a number.  num(), float() and int() turn it into the number."""
 
@@ -340,6 +351,11 @@ class Environment:
 def format_number(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, FixedFloat):
+        from decimal import ROUND_HALF_UP, Decimal
+        # as written: 2.5.0f is 3 and 1.005.2f is 1.01 (halves go up, not to even)
+        text = str(Decimal(repr(float(v))).quantize(Decimal(1).scaleb(-v.digits), rounding=ROUND_HALF_UP))
+        return text[1:] if text.startswith("-") and float(text) == 0 else text   # -0.00 is 0.00
     if isinstance(v, int):
         return str(v)
     if v != v:
@@ -592,14 +608,15 @@ class Interpreter:
         token = T.EVALUATE.set(lambda expr: self.eval(expr, env))      # for @{...}
         raw = T.RAW.set(node.raw)
         try:
+            shown, shown_rhs = T.without_fixed(node.expr), [T.without_fixed(side) for side in node.rhs]
             if node.raw:                                               # inline _ ...: as written
-                expr, rhs = node.expr, node.rhs
+                expr, rhs = shown, shown_rhs
             elif node.simplify:                                          # inline [ ... ]
-                expr, rhs = T.simplify_inline(node.expr, node.rhs)
+                expr, rhs = T.simplify_inline(shown, shown_rhs)
             elif node.compute:          # inline 1 / 3 + 1 / 6 = : the sum as written, then its value
-                expr, rhs = node.expr, node.rhs
+                expr, rhs = shown, shown_rhs
             else:                                                      # 2 + 3 is 5; x + 2x stays
-                expr, rhs = T.fold_numbers(node.expr), [T.fold_numbers(side) for side in node.rhs]
+                expr, rhs = T.fold_numbers(shown), [T.fold_numbers(side) for side in shown_rhs]
             box = T.layout(expr, format_number)
             for side in rhs:
                 box = ("row", [box, ("mo", "="), T.layout(side, format_number)])
@@ -615,6 +632,18 @@ class Interpreter:
             T.EVALUATE.reset(token)
             T.RAW.reset(raw)
         return T.MathValue(box, node.boxed)
+
+    def eval_Fixed(self, node, env):
+        """price.2f: the number, shown with 2 decimals; a float even with .0f."""
+        value = self.eval(node.expr, env)
+        if isinstance(value, NumberText):
+            value = value.value                          # n"pi".2f is 3.14
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            self.error(node, f".{node.digits}f shows a number with {node.digits} decimals; "
+                             f"this is a {type_name(value)}", "TypeError")
+        if value != value or value in (float("inf"), float("-inf")):
+            return float(value)                      # NaN and inf have no decimals
+        return FixedFloat(float(value), node.digits)
 
     def eval_Hold(self, node, env):
         """@(2 * pi): the number, remembering how it was written."""
@@ -1253,6 +1282,8 @@ class Interpreter:
             return not truthy(value)
         if node.op == "±":                             # ±3 is both 3 and -3
             return [value, self.binary_op(node, "-", 0, value)]
+        if isinstance(value, FixedFloat) and node.op == "-":
+            return FixedFloat(-float(value), value.digits)      # -x.2f is still shown with 2 decimals
         if N.is_special(value):
             return -value
         if not isinstance(value, (int, float)) or isinstance(value, bool):

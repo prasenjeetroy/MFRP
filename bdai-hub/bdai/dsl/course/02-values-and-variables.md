@@ -65,6 +65,22 @@ print(t"""Dear {name},
 
 `{{` and `}}` give plain braces. A backslash escapes the next character: `"\""` is a quote, `"\n"` a new line, `"\t"` a tab.
 
+## Showing a number with some decimals
+
+`number.2f` shows a number with exactly 2 decimals; any count from `.0f` to `.6f` works (6 is the most a number shows). `.0f` shows it like a whole number, but it is still the same decimal number underneath:
+
+```bdai
+price = 3.1
+print(price.2f)                  # 3.10
+float_num = 3.14159
+print(float_num.0f, float_num.4f) # 3 3.1416
+print((2 / 3).3f, 10.2f)         # 0.667 10.00
+half = 2.5.0f
+print(half, half + 0.5)          # 3 3: it shows 3, but it is still 2.5
+```
+
+Halves round up: `2.5.0f` is 3 and `1.005.2f` is 1.01. The number stays shown that way when you keep it in a variable or a list. Working something out with it (`half + 0.5`) gives an ordinary number again. `.7f` and more are a SyntaxError.
+
 ## Changing kinds
 
 ```bdai
