@@ -1081,21 +1081,21 @@ class Interpreter:
     def default_cstr(self, group, instance, args, named, node):
         """The __cstr__ every interface has when it doesn't write one: the values
         fill the fields in order (Point(3, 4) sets x and y), or by name
-        (Point(y = 4)); a field left out keeps its default."""
+        (Point(y = 4)); plain values fill the fields not named, in order
+        (Point(y = 4, 3) sets x = 3); a field left out keeps its default."""
         names = [name for name, _ in group.fields]
         shown = f"{group.name}({', '.join(names)})"
-        if len(args) > len(names):
-            self.error(node, f"{shown} takes at most {len(names)} value{'' if len(names) == 1 else 's'}, got {len(args)}"
-                       + ("" if names else f": {group.name} has no fields, so write {group.name}()"))
-        for name, value in zip(names, args):
-            instance.fields[name] = value
-        for name, value in named.items():
-            name = str.__str__(name) if isinstance(name, str) else name
+        for name in named:
             if name not in names:
                 self.error(node, f"{group.name} has no field called '{name}'. Its fields: "
                                  f"{', '.join(names) or 'none'}" + suggest(name, names))
-            if names.index(name) < len(args):
-                self.error(node, f"{group.name} got '{name}' twice")
+        free = [name for name in names if name not in named]   # Point(y = 4, 3): x = 3
+        if len(args) > len(free):
+            self.error(node, f"{shown} takes at most {len(names)} value{'' if len(names) == 1 else 's'}, "
+                             f"got {len(args) + len(named)}"
+                       + (f" ({', '.join(named)} given by name)" if named else "")
+                       + ("" if names else f": {group.name} has no fields, so write {group.name}()"))
+        for name, value in [*zip(free, args), *named.items()]:
             instance.fields[name] = value
 
     def exec_ModuleDecl(self, node, env):
@@ -1899,9 +1899,7 @@ class Interpreter:
                     if arg.name in named:
                         self.error(arg, f"'{arg.name}' is given twice", "TypeError")
                     named[arg.name] = self.eval(arg.value, env)
-                elif named:
-                    self.error(arg, "Put the plain arguments first, then the name = value ones", "SyntaxError")
-                else:
+                else:                               # f(2, b = 3, 5): plain values can come after named ones
                     positional.append(self.eval(arg, env))
             self.call_env = env
             if isinstance(callee, Group):
@@ -1949,21 +1947,39 @@ class Interpreter:
                 if arg.name in named:
                     self.error(arg, f"'{arg.name}' is given twice", "TypeError")
                 named[arg.name] = self.eval(arg.value, env)
-            elif named:
-                self.error(arg, "Put the plain arguments first, then the name = value ones", "SyntaxError")
             else:
                 args.append(self.eval(arg, env))
-        given = len(args)
-        for name, value in named.items():
-            i = params.index(name)
-            if i < given:
-                self.error(node, f"{callee.name}() got '{name}' twice: as argument {i + 1} and by name",
-                           "TypeError")
-            args += [None] * max(0, i + 1 - len(args))
-            args[i] = value
-        return args
+        if not named:
+            return args
+        free = [p for p in params if p not in named]      # the plain values fill the rest, in order
+        if len(args) > len(free):
+            self.error(node, f"{callee.name}() takes at most {len(params)} arguments, got "
+                             f"{len(args) + len(named)} ({', '.join(named)} given by name)", "TypeError")
+        values = dict(zip(free, args), **named)
+        last = max(params.index(p) for p in values)
+        return [values.get(p) for p in params[:last + 1]]
 
     # -- calling functions --------------------------------------------------
+    @staticmethod
+    def fill_params(params, defaults, args, named):
+        """Which parameter each value goes to: {name: value}, or None if the
+        values don't fit.  Named values take their parameters; the plain ones
+        fill the rest in order, the parameters without a default first, so with
+        f(a, b = 2, c), f(3, 2) is a = 3, c = 2 and b keeps its default.  More
+        values than that go to the earliest parameters with a default."""
+        free = [p for p in params if p not in named]
+        required = [p for p in free if p not in defaults]
+        if not len(required) <= len(args) <= len(free):
+            return None
+        spare = len(args) - len(required)
+        chosen = []
+        for p in free:
+            if p not in defaults:
+                chosen.append(p)
+            elif spare:
+                chosen.append(p)
+                spare -= 1
+        return {**dict(zip(chosen, args)), **named}
     def call(self, callee, args, node, named=None):
         if isinstance(callee, ErrorText):           # err("...") inside a handler
             callee = self._builtins["err"]
@@ -1995,20 +2011,16 @@ class Interpreter:
                 if name not in callee.params:
                     self.error(node, f"{callee.name}() has no parameter called '{name}'. "
                                      f"Its parameters are: {', '.join(callee.params) or 'none'}", "TypeError")
-                if callee.params.index(name) < len(args):
-                    self.error(node, f"{callee.name}() got '{name}' twice: as argument "
-                                     f"{callee.params.index(name) + 1} and as {name} = ...", "TypeError")
             given = len(args) + len(named)
-            missing = [p for p in callee.params[len(args):] if p not in named and p not in defaults]
-            if len(args) > len(callee.params) or missing:
+            filled = self.fill_params(callee.params, defaults, args, named)
+            if filled is None:
                 need = len(callee.params) - len(defaults)
                 expected = str(need) if not defaults else f"{need}-{len(callee.params)}"
+                free = [p for p in callee.params if p not in named]
+                missing = [p for p in free if p not in defaults][len(args):]
                 extra = f" (missing: {', '.join(missing)})" if missing and given else ""
-                skipped = [p for p in callee.params[:callee.params.index(missing[0])] if p in defaults] \
-                    if missing and len(args) <= len(callee.params) else []
-                if skipped:     # f(a = 1, b): values fill the parameters in order, so name b to skip a
-                    extra += (f". Values fill the parameters in order; to keep {skipped[0]}'s default, "
-                              f"write {callee.name}({missing[0]} = ...)")
+                if named and len(args) > len(free):
+                    extra += f" ({', '.join(named)} given by name)"
                 self.error(node, f"{callee.name}() takes {expected} arguments, got {given}{extra}")
             self.depth += 1
             if self.depth > self.max_depth:
@@ -2016,13 +2028,13 @@ class Interpreter:
                 raise DSLLimitError(f"Maximum recursion depth ({self.max_depth}) exceeded",
                                     node.line, node.col)
             scope = Environment(callee.closure)
-            for name, value in zip(callee.params, args):
+            for name, value in filled.items():
                 scope.define(name, value)
             caller_file, self.file = self.file, callee.origin
             try:
-                for name in callee.params[len(args):]:     # named, else the default (worked out now,
-                    scope.define(name, named[name] if name in named     # so b = a * 2 can use a)
-                                 else self.eval(defaults[name], scope))
+                for name in callee.params:           # the rest: their defaults, worked out now,
+                    if name not in filled:           # so b = a * 2 can use a
+                        scope.define(name, self.eval(defaults[name], scope))
                 if callee.checks:
                     caught = self.check_params(callee, scope, node)
                     if caught is not None:          # say what was wrong; the body doesn't run

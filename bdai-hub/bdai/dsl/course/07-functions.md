@@ -33,17 +33,20 @@ define box(width, height = width * 2) {
 print(box(3), box(3, height = 1))   # 3 x 6  3 x 1
 ```
 
-Any parameter can have a default, even one before a parameter without one. Values still fill the parameters in order, so to keep an earlier default, give the later one by name:
+Any parameter can have a default, even one before a parameter without one. When a call gives fewer values than there are parameters, the parameters **without** a default are filled first, so there is no guessing which one a value is for:
 
 ```bdai
-define greet(greeting = "Hi", name) {
-  print(t"{greeting}, {name}")
+define fntn(a, b = 2, c) {
+  print(a, b, c)
 }
-greet("Hello", "Asha")     # Hello, Asha
-greet(name = "Ravi")       # Hi, Ravi
+fntn(3, 2)           # 3 2 2: a = 3, c = 2, b keeps its default
+fntn(1, 5, 9)        # 1 5 9: enough values for all three, in order
+fntn(2, b = 3, 5)    # 2 3 5: b by name, the plain values fill a and c
 ```
 
-A default is worked out at each call, so it can use the parameters before it (`height = width * 2`), and `items = []` gives a new list each time. Plain arguments come first, then the named ones.
+Named values take their own parameters and the plain values fill the rest in order, so a plain value can come after a named one, as in `fntn(2, b = 3, 5)`. With spare values, the earliest parameters with a default get them.
+
+A default is worked out at each call, so it can use the parameters before it (`height = width * 2`), and `items = []` gives a new list each time.
 
 ## Short functions
 

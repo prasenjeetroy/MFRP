@@ -748,7 +748,7 @@ class GroupAtMethodTests(unittest.TestCase):
     def test_default_cstr_mistakes(self):
         self.assertIn("P(x) takes at most 1 value, got 2", error_of("interface P { x = 0 }\nP(1, 2)")["message"])
         self.assertIn("no field called 'z'", error_of("interface P { x = 0 }\nP(z = 1)")["message"])
-        self.assertIn("got 'x' twice", error_of("interface P { x = 0 }\nP(1, x = 2)")["message"])
+        self.assertIn("got 2 (x given by name)", error_of("interface P { x = 0 }\nP(1, x = 2)")["message"])
 
     def test_group_is_now_interface(self):
         self.assertEqual(output("interface P { x = 0 }\nprint(P(2).x, type(P), P)"), ["2 interface <interface P>"])
@@ -760,12 +760,23 @@ class GroupAtMethodTests(unittest.TestCase):
         src = ('define greet(greeting = "Hi", name) {\n  print(t"{greeting}, {name}")\n}\n'
                'greet("Hello", "Asha")\ngreet(name = "Ravi")\ngreet(greeting = "Hey", name = "Mo")')
         self.assertEqual(output(src), ["Hello, Asha", "Hi, Ravi", "Hey, Mo"])
-        message = error_of('define greet(greeting = "Hi", name) { }\ngreet("Asha")')["message"]
-        self.assertIn("(missing: name)", message)
-        self.assertIn("greet(name = ...)", message)
+        self.assertEqual(output('define greet(greeting = "Hi", name) { print(greeting, name) }\ngreet("Asha")'),
+                         ["Hi Asha"])                       # the one without a default is filled first
         self.assertEqual(output("interface P {\n  @cstr(x = 0, y) { self.x = x; self.y = y }\n}\n"
                                 "print(P(y = 5).x, P(1, 2).y)"), ["0 2"])
-        self.assertEqual(output("f = (a = 1, b) ==> a + b\nprint(f(b = 2), f(5, 5))"), ["3 10"])
+        self.assertEqual(output("f = (a = 1, b) ==> a + b\nprint(f(b = 2), f(5, 5), f(2))"), ["3 10 3"])
+
+    def test_plain_values_fill_the_parameters_without_defaults_first(self):
+        src = ("define fntn(a, b = 2, c) {\n  print(a, b, c)\n}\n"
+               "fntn(3, 2)\nfntn(2, b = 3, 5)\nfntn(1, 2, 3)\nfntn(c = 9, 1)")
+        self.assertEqual(output(src), ["3 2 2", "2 3 5", "1 2 3", "1 2 9"])
+        src = "define f(a, b = 2, c = 4, d) { print(a, b, c, d) }\nf(1, 2)\nf(1, 2, 3)\nf(1, 2, 3, 4)"
+        self.assertEqual(output(src), ["1 2 4 2", "1 2 4 3", "1 2 3 4"])   # spare values: earliest defaults
+        self.assertIn("(missing: c)", error_of("define f(a, b = 2, c) { }\nf(1)")["message"])
+        self.assertIn("got 4", error_of("define f(a, b = 2, c) { }\nf(1, 2, 3, 4)")["message"])
+        self.assertEqual(output("define box(w, h = w * 2) { print(w, h) }\nbox(3)\nbox(h = 1, 5)"), ["3 6", "5 1"])
+        self.assertEqual(output("interface P { x = 0\n y = 0 }\np = P(y = 4, 3)\nprint(p.x, p.y)"), ["3 4"])
+        self.assertEqual(output("print(random(second = 6, 1) <= 6)"), ["true"])
 
     def test_old_spellings_say_what_to_write(self):
         self.assertIn("@show(...)", error_of("interface A {\n  define show() { print(1) }\n}")["message"])
@@ -2304,7 +2315,7 @@ class RandomTests(unittest.TestCase):
             self.assertEqual(error_of(f"print({code})")["kind"], "ValueError", code)
         self.assertEqual(output('n = rdignum(0) *{{if ValueError print("bad digits")}}*'), ["bad digits"])
         self.assertIn("no parameter called 'x'", error_of("print(random(x = 1))")["message"])
-        self.assertIn("twice", error_of("print(random(1, first = 2))")["message"])
+        self.assertEqual(output("print(random(5, first = 5))"), ["5"])     # the plain 5 fills second
 
 
 class InlineVarTests(unittest.TestCase):
@@ -2684,9 +2695,9 @@ class DefaultParamTests(unittest.TestCase):
         self.assertIn("takes 1-2 arguments, got 0", error_of("define f(a, b = 1) { }\nf()")["message"])
         self.assertIn("got 3", error_of("define f(a, b = 1) { }\nf(1, 2, 3)")["message"])
         self.assertIn("no parameter called 'z'", error_of("define f(a) { }\nf(z = 1)")["message"])
-        self.assertIn("got 'a' twice", error_of("define f(a) { }\nf(1, a = 2)")["message"])
+        self.assertIn("got 2 (a given by name)", error_of("define f(a) { }\nf(1, a = 2)")["message"])
         self.assertIn("(missing: a)", error_of("define f(a, b = 1) { }\nf(b = 2)")["message"])
-        self.assertIn("plain arguments first", error_of("define f(a = 1, b = 2) { }\nf(b = 1, 3)")["message"])
+        self.assertEqual(output("define f(a = 1, b = 2) { print(a, b) }\nf(b = 1, 3)"), ["3 1"])   # plain after named
         self.assertIn("only go to dict", error_of("max(a = 1)")["message"])
         self.assertEqual(output("print(dict(a = 1, nq b = 2))"), ['{"a": 1, b: 2}'])
 
