@@ -786,6 +786,17 @@ class GroupAtMethodTests(unittest.TestCase):
         self.assertEqual(output("define twice(n) { return n * 2 }\nprint(twice(4))"), ["8"])   # define stays outside groups
 
 
+class MethodChainTests(unittest.TestCase):
+    def test_a_method_giving_nothing_hands_on_the_object(self):
+        src = ("interface P {\n  n = 0\n  @up() { self.n += 1 }\n  @get() ==> self.n\n  @show() { print(self.n) }\n}\n"
+               "p = P()\np.up()\n.up()\n.show()\n---\nq = P()\nq.up().show()\nx = p.up()\nprint(x, p.up().get())")
+        self.assertEqual(output(src), ["2", "1", "null 4"])
+
+    def test_other_chains_are_unchanged(self):
+        self.assertEqual(output('print("ab".upper().lower())'), ["ab"])
+        self.assertEqual(output("l = [3, 1]\nl.sort()\n.send(5)\nprint(l)"), ["[1, 3, 5]"])
+
+
 class TemplateErrorPlaceTests(unittest.TestCase):
     def test_an_error_inside_braces_points_at_its_line(self):
         err = error_of('x = 1\nprint(t"a {y} b")')

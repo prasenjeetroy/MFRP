@@ -1663,7 +1663,20 @@ class Interpreter:
         self.error(node, f"Cannot slice a {type_name(obj)}")
 
     def eval_Member(self, node, env):
-        obj = self.eval(node.obj, env)
+        return self.member_of(node, self.eval_link(node.obj, env))
+
+    def eval_link(self, node, env):
+        """One link of a chain, p.up().show(): a method of an object made from an
+        interface that gives nothing back (null) hands on the object itself, so
+        the next .method() runs on it too.  (x = p.up() on its own is still null.)"""
+        if isinstance(node, A.Call) and isinstance(node.callee, A.Member):
+            receiver = self.eval_link(node.callee.obj, env)
+            result = self.call_node(node, self.member_of(node.callee, receiver), env)
+            return receiver if result is None and isinstance(receiver, Instance) else result
+        return self.eval(node, env)
+
+    def member_of(self, node, obj):
+        """obj.name, with obj already worked out."""
         if isinstance(obj, dict):
             value = dict_get(obj, Key(node.name))       # d.c: the non-quoted key c
             if value is not MISSING:
@@ -1952,7 +1965,9 @@ class Interpreter:
             scope.vars[name] = value
 
     def eval_Call(self, node, env):
-        callee = self.eval(node.callee, env)
+        return self.call_node(node, self.eval(node.callee, env), env)
+
+    def call_node(self, node, callee, env):
         if any(isinstance(arg, A.NamedArg) for arg in node.args):
             return self.dict_call(node, callee, env)
         args = [self.eval(arg, env) for arg in node.args]

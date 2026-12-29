@@ -61,6 +61,22 @@ print(Size(height = 5).area())  # 5: width keeps its default, 1
 print(Size().area())            # 1
 ```
 
+Methods can be **chained**: a line that starts with `.` carries on from the line above, and a method that gives nothing back hands on the object, so the next method runs on it too. `---` on its own line ends a chain:
+
+```bdai
+interface Counter {
+  count = 0
+  @up() { self.count += 1 }
+  @show() { print("count:", self.count) }
+}
+c = Counter()
+c.up()
+.up()
+.show()          # count: 2
+---
+c.up().show()    # count: 3
+```
+
 A short interface fits on **one line**: members are separated by `;`:
 
 ```bdai
