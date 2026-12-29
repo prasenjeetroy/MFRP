@@ -410,15 +410,15 @@ print("(the script carries on)")
 group Account {
   let owner = "nobody"
   let balance = 0
-  define __constructor__(owner, balance) {
+  @cstr(owner, balance) {
     self.owner = owner
     self.balance = balance
   }
-  define deposit(amount) {
+  @deposit(amount) {
     self.balance += amount
     return self
   }
-  define describe() {
+  @describe() {
     return format("{} has {}", self.owner, self.balance)
   }
 }

@@ -718,10 +718,11 @@ show = (n) ==> {    # a block after ==> (a new line after {)
   print(n)
 }
 group Point {       # like a class
-  let x = 0
-  define __constructor__(x) { self.x = x }
+  x = 0
+  @cstr(x) { self.x = x }      # @cstr is the constructor, __cstr__
+  @show() { print(self.x) }    # methods use @ in a group
 }
-group Dog --> @constructor(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof")
+group Dog --> @cstr(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof")
                     # one-line group: @ is a method
 err_name BothNeg(a, b) { *{{if Error((a and b) < 0) print("Both negative")}}* }
 (a and b) < 0       # both below 0; (a or b) < 0: either one

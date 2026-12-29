@@ -195,8 +195,8 @@ Each new feature touches the same three stages. Here is how four of them were ad
 ```bdai
 group Counter {
   let count = 0
-  define __constructor__(start) { self.count = start }
-  define up() {
+  @cstr(start) { self.count = start }
+  @up() {
     self.count += 1
     return self.count
   }

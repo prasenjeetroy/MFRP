@@ -473,7 +473,7 @@ class Start(Node):
 
 @dataclass
 class GroupDecl(Node):
-    """group Name { let field = value   define __constructor__(...) { }   define method() { } }"""
+    """group Name { let field = value   @cstr(...) { }   @method() { } }  (@cstr is __cstr__, the constructor)"""
     name: str
     fields: list         # [(field_name, default_expr or None), ...]
     methods: list        # [FnDecl, ...]

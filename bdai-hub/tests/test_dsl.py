@@ -248,12 +248,12 @@ class GroupTests(unittest.TestCase):
         src = """group Point {
   let x = 0
   let y = 0
-  define __constructor__(x, y) {
+  @cstr(x, y) {
     self.x = x
     self.y = y
   }
-  define length() { return (self.x ** 2 + self.y ** 2) ** 0.5 }
-  define moved(dx) { return Point(self.x + dx, self.y) }
+  @length() { return (self.x ** 2 + self.y ** 2) ** 0.5 }
+  @moved(dx) { return Point(self.x + dx, self.y) }
 }
 let p = Point(3, 4)
 print(p.length(), p.moved(1).x, p.x)
@@ -264,7 +264,7 @@ print(p.length(), p, type(p), type(Point))"""
     def test_defaults_are_fresh_for_every_object(self):
         src = """group Bag {
   let items = []
-  define add(x) { push(self.items, x) }
+  @add(x) { push(self.items, x) }
 }
 let a = Bag()
 let b = Bag()
@@ -274,7 +274,7 @@ print(len(a.items), len(b.items))"""
 
     def test_the_example_shape(self):
         src = """group GroupName {
-    define __constructor__(prm) {
+    @cstr(prm) {
         self.prm = prm
     }
 }
@@ -283,8 +283,8 @@ print(GroupName(7).prm)"""
 
     def test_group_errors(self):
         cases = {
-            "group G { }\nG(1)": "no __constructor__",
-            "group G { define __constructor__(a) { } }\nG()": "takes 1 arguments",
+            "group G { }\nG(1)": "no __cstr__",
+            "group G { @cstr(a) { } }\nG()": "takes 1 arguments",
             "group G { let a = 1 }\nprint(G().b)": "has no field 'b'",
             "group G { print(1) }": "inside a group",
             "group G { let a = 1\nlet a = 2 }": "already has a member",
@@ -729,6 +729,22 @@ def timeline(src):
             for o in r["output"]]
 
 
+class GroupAtMethodTests(unittest.TestCase):
+    def test_cstr_and_at_methods(self):
+        src = ("group Point {\n  x = 0\n  y = 0\n  @cstr(x, y) {\n    self.x = x\n    self.y = y\n  }\n"
+               "  @dist() ==> sqrt(self.x ** 2 + self.y ** 2)\n}\nprint(Point(3, 4).dist())")
+        self.assertEqual(output(src), ["5"])
+        for spelling in ("@cstr(n)", "@constructor(n)", "@__cstr__(n)"):
+            self.assertEqual(output(f"group C {{ {spelling} {{ self.n = n }} }}\nprint(C(2).n)"), ["2"], spelling)
+
+    def test_old_spellings_say_what_to_write(self):
+        self.assertIn("@show(...)", error_of("group A {\n  define show() { print(1) }\n}")["message"])
+        self.assertIn("@cstr(...)", error_of("group A {\n  define __constructor__(x) { }\n}")["message"])
+        self.assertIn("__cstr__", error_of("group A { @__constructor__(x) { } }")["message"])
+        self.assertIn("no __cstr__", error_of("group D { x = 1 }\nD(3)")["message"])
+        self.assertEqual(output("define twice(n) { return n * 2 }\nprint(twice(4))"), ["8"])   # define stays outside groups
+
+
 class IndentTests(unittest.TestCase):
     def test_the_example_from_the_request(self):
         r = run("my_dict = {a: 10, b: 2, c: 3}\nprint(my_dict.indent(2))\nprint(my_dict, type(my_dict.indent(2)), my_dict.indent(2).a)")
@@ -947,7 +963,7 @@ later = 2
 sq = n ==> n * n
 for i in range(3) { print(i, sq(i), [k for k in [1]]) }
 group P { let x = 0
-  define show() { print(self.x) } }
+  @show() { print(self.x) } }
 const C = 1
 m(1 * 1) = row1: [1]
 -- animate t"{times}", loop() while times <= 2
@@ -989,7 +1005,7 @@ class FunctionTests(unittest.TestCase):
         self.assertEqual(output(src), ["Hello, UFGHSJ-JHDJDJJ"])
 
     def test_define_inside_a_group(self):
-        src = 'group Box {\n  let n = 2\n  define twice() { return self.n * 2 }\n}\nprint(Box().twice())'
+        src = 'group Box {\n  let n = 2\n  @twice() { return self.n * 2 }\n}\nprint(Box().twice())'
         self.assertEqual(output(src), ["4"])
 
     def test_short_functions(self):
@@ -1347,7 +1363,7 @@ class Part3Tests(unittest.TestCase):
 
     def test_at_members_in_a_group_block(self):
         src = ('group Shape {\n  let sides = 0\n  @constructor(n: int) { self.sides = n }\n'
-               '  @describe() ==> t"{self.sides} sides"\n  define twice() { return self.sides * 2 }\n}\n'
+               '  @describe() ==> t"{self.sides} sides"\n  @twice() { return self.sides * 2 }\n}\n'
                'print(Shape(3).describe(), Shape(4).twice())')
         self.assertEqual(output(src), ["3 sides 8"])
         self.assertIn("'@name() ==> ...'", error_of('group G --> print("x")')["message"])
@@ -2235,7 +2251,8 @@ class RandomTests(unittest.TestCase):
         out = output('print(rdignum(10), rdignum(10, "float", 2), rdignum(1), rdignum(3, fdigits = 1, value = "float"))')[0]
         whole, two, one, named = out.split()
         self.assertEqual(len(whole), 10)
-        self.assertEqual([len(p) for p in two.split(".")], [10, 2] if "." in two else [10])
+        self.assertEqual(len(two.split(".")[0]), 10)
+        self.assertLessEqual(len(two.split(".")[-1]) if "." in two else 0, 2)   # 2 decimals; 4.50 shows as 4.5
         self.assertEqual(len(one), 1)
         self.assertEqual(len(named.split(".")[0]), 3)
         self.assertLessEqual(len(output('print(rdignum(4, "float"))')[0].split(".")[-1]), 6)
@@ -2626,7 +2643,7 @@ class DefaultParamTests(unittest.TestCase):
                          ["[1] [2]"])                 # a new list at each call
         self.assertEqual(output('define f(a: int = 5) { return a }\nprint(f(), f(2))'), ["5 2"])
         self.assertIn("should be an int", error_of('define f(a: int = 5) { return a }\nf("x")')["message"])
-        group = ("group P {\n  define __constructor__(x = 0, y = 0) { self.x = x; self.y = y }\n"
+        group = ("group P {\n  @cstr(x = 0, y = 0) { self.x = x; self.y = y }\n"
                  '  @show() ==> t"({self.x}, {self.y})"\n}\nprint(P().show(), P(1).show(), P(y = 5).show())')
         self.assertEqual(output(group), ["(0, 0) (1, 0) (0, 5)"])
 
@@ -2644,7 +2661,7 @@ class DefaultParamTests(unittest.TestCase):
 
 class GroupFieldTests(unittest.TestCase):
     def test_fields_with_or_without_let(self):
-        src = "group P {\n  x = 1\n  let y = 2\n  define total() { return self.x + self.y }\n}\nprint(P().total())"
+        src = "group P {\n  x = 1\n  let y = 2\n  @total() { return self.x + self.y }\n}\nprint(P().total())"
         self.assertEqual(output(src), ["3"])
         self.assertEqual(output("group Q --> n = 4; @twice() ==> self.n * 2\nprint(Q().twice())"), ["8"])
 

@@ -30,8 +30,8 @@ Grammar (EBNF-ish, lowest precedence first):
                 | expr ("after" "time" "(" expr ")")? | statement
     animate_blk:= "{" (chain NEWLINE)* ("@"? "loop" "(" ")" "while" expr)? "}"   (also an expression)
     group      := "group" IDENT ( "{" member* "}" | "-->" member (";" member)* )
-    member     := "let" IDENT ("=" expr)? | fn_decl | "@" IDENT "(" params? ")" ( "==>" expr | block )
-                                            @constructor is __constructor__
+    member     := "let"? IDENT ("=" expr)? | "@" IDENT "(" params? ")" ( "==>" expr | block )
+                                            methods use @ (not define); @cstr / @constructor is __cstr__
     err_name   := "err_name" IDENT "(" params? ")" "{" guard+ "}"   a stored, reusable check
     module     := "module" IDENT ":" "start" statement* "end"
     use        := "use" IDENT
@@ -468,7 +468,7 @@ class Parser:
 
     def group_stmt(self):
         """group Name { ... }  or, on one line,
-        group Name --> @constructor(name) ==> self.name = name; @hi() ==> print("hi")"""
+        group Name --> @cstr(name) ==> self.name = name; @hi() ==> print("hi")"""
         t = self.advance()                       # "group"
         name = self.advance().value
         fields, methods, seen = [], [], set()
@@ -484,7 +484,7 @@ class Parser:
             self.advance()
             if self.at_end_of_statement():
                 self.error(f"Write the members after -->, e.g. group {name} --> "
-                           "@constructor(x) ==> self.x = x; @show() ==> print(self.x)")
+                           "@cstr(x) ==> self.x = x; @show() ==> print(self.x)")
             member()
             while self.check_op(";") and self.member_starts(1):
                 self.advance()
@@ -502,26 +502,28 @@ class Parser:
         return self.node(A.GroupDecl, t, name, fields, methods)
 
     def member_starts(self, offset=0) -> bool:
-        """Does a group member (@name, field = value, let, define name) start at this token?"""
+        """Does a group member (@name, field = value, let; define name for its error) start at this token?"""
         t, nxt = self.peek_tok(offset), self.peek_tok(offset + 1)
         return ((t.type == "OP" and t.value == "@") or (t.type == "KEYWORD" and t.value == "let")
                 or (t.type == "IDENT" and t.value == "define" and nxt.type == "IDENT")
                 or (t.type == "IDENT" and nxt.type == "OP" and nxt.value == "="))
 
     def group_member(self, group, fields, methods) -> str:
-        """One member: field = value (or let field = value), define name() { }, or @name() ==> expr."""
+        """One member: field = value (or let field = value), @name() { }, or @name() ==> expr."""
         member = self.tok
         if self.old_fn():
             self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
         if self.check("IDENT", "define") and self.peek_tok().type == "IDENT":
-            method = self.fn_stmt()
-            methods.append(method)
-            return method.name
+            name = self.peek_tok().value
+            name = "cstr" if name == "__constructor__" else name.strip("_") if name == "__cstr__" else name
+            self.error(f"In a group, methods are written with @, not define: @{name}(...) {{ ... }}")
         if self.check_op("@"):                   # @name(params) ==> expr  /  @name(params) { }
             self.advance()
             name = self.expect_ident(" after '@' (a method name, e.g. @show())")
-            if name == "constructor":
-                name = "__constructor__"
+            if name == "__constructor__":
+                self.error("The constructor is called __cstr__ now: @__cstr__(...), or @cstr(...) for short")
+            if name in ("constructor", "cstr"):
+                name = "__cstr__"
             if not self.check_op("("):
                 self.error(f"Write @{name}(...) with brackets, even with no parameters: @{name}()")
             params, checks = self.params()

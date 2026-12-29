@@ -1068,10 +1068,10 @@ class Interpreter:
         instance = Instance(group)
         for name, default in group.fields:
             instance.fields[name] = None if default is None else self.eval(default, group.closure)
-        if "__constructor__" in group.methods:
-            self.call(group.bind(instance, "__constructor__"), args, node, named)
+        if "__cstr__" in group.methods:
+            self.call(group.bind(instance, "__cstr__"), args, node, named)
         elif args or named:
-            self.error(node, f"{group.name} has no __constructor__, so it takes no values "
+            self.error(node, f"{group.name} has no __cstr__ (constructor), so it takes no values "
                              f"(got {len(args) + len(named or {})})")
         return instance
 

@@ -7,19 +7,19 @@ minutes: 13
 
 ## group: your own kind of object
 
-A `group` is like a class in Python: it bundles **fields** (values) and **methods** (functions). `__constructor__` runs when you make one, and `self` is the object itself:
+A `group` is like a class in Python: it bundles **fields** (values) and **methods** (functions). Inside a group, a method is written `@name(...) { ... }` (not `define`). The constructor is `__cstr__`, written `@cstr(...)` for short: it runs when you make one, and `self` is the object itself:
 
 ```bdai
 group Dog {
-  let name = ""
-  let tricks = []
-  define __constructor__(name) {
+  name = ""
+  tricks = []
+  @cstr(name) {
     self.name = name
   }
-  define learn(trick) {
+  @learn(trick) {
     self.tricks.send(trick)
   }
-  define show() {
+  @show() {
     print(t"{self.name} knows: {self.tricks}")
   }
 }
@@ -29,10 +29,29 @@ rex.learn("roll over")
 rex.show()
 ```
 
-A short group fits on **one line**: members are separated by `;`, and `@name(...) ==> ...` is a method (`@constructor` is the constructor):
+A method that is one value can be `@name(...) ==> value`:
 
 ```bdai
-group Counter --> let count = 0; @constructor(start) ==> self.count = start; @up() ==> self.count += 1; @value() ==> self.count
+group Point {
+  x = 0
+  y = 0
+  @cstr(x, y) {
+    self.x = x
+    self.y = y
+  }
+  @dist() ==> sqrt(self.x ** 2 + self.y ** 2)
+  @moved(dx) ==> Point(self.x + dx, self.y)
+}
+p = Point(3, 4)
+print(p.dist(), p.moved(1).x)        # 5 4
+```
+
+`@cstr`, `@constructor` and `@__cstr__` all mean the constructor. A group without one takes no values: `Dog()`.
+
+A short group fits on **one line**: members are separated by `;`:
+
+```bdai
+group Counter --> count = 0; @cstr(start) ==> self.count = start; @up() ==> self.count += 1; @value() ==> self.count
 c = Counter(10)
 c.up()
 c.up()

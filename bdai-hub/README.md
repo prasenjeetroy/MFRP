@@ -258,12 +258,12 @@ print("Get ready")
 # Displays . then waits 1/3 of a second, . then 1/3 s, . then 1/3 s, clears, and starts again: 10 times
 # (it plays while the rest of the script goes on)
 
-group Point {                      # like a class
-  let x = 0
-  define __constructor__(x) {
+group Point {                      # like a class; methods use @
+  x = 0
+  @cstr(x) {
     self.x = x
   }
-  define show() { print("x =", self.x) }
+  @show() { print("x =", self.x) }
 }
 Point(3).show()
 
@@ -288,8 +288,8 @@ print(twice(5))
 | `-- animate "...".char() after time(1000/3)` | **A list step shows its items one at a time**, each followed by the wait. `text.char()` gives the list of characters. `time([1000, 3532, 2422])` gives each item its own wait (one wait per item) |
 | `f = (x) ==> -- animate x after time(300)` | A short function can have a timing statement (`-- animate`, `-- delay`, `-- after`) as its body |
 | `f = (x) ==> {` *new line* `...` *new line* `}` | **A block after `==>`**: a `{` followed by a new line starts a body of statements, as in `define`, and `return` gives the value. A `{` holding `name: value` pairs, an empty `{}`, or a set written over several lines is still a dict or set, so `(n) ==> {name: n}` keeps working |
-| `group Name { ... }` | Fields (`let name = value`, or just `name = value`), methods (`define`), `__constructor__` runs on `Name(...)`, `self` is the object. A method can also be written `@name(params) ==> expr` or `@name(params) { ... }`; `@constructor` is `__constructor__` |
-| `group Name --> @constructor(n) ==> self.n = n; @hi() ==> print("hi")` | **A group on one line.** Members are separated by `;`: `@method(...) ==> ...` and `let field = value`. A `;` followed by anything else carries on the method before it, so `@constructor(x, y) ==> self.x = x; self.y = y` sets both; the last value is what the method gives back |
+| `group Name { ... }` | Fields (`name = value`, or `let name = value`), methods written `@name(params) { ... }` or `@name(params) ==> expr` (inside a group, `@` and not `define`: `define show()` there is a `SyntaxError` that shows the `@` form), and the constructor `__cstr__`, written `@cstr(...)` (or `@constructor(...)`), runs on `Name(...)`; `self` is the object |
+| `group Name --> @cstr(n) ==> self.n = n; @hi() ==> print("hi")` | **A group on one line.** Members are separated by `;`: `@method(...) ==> ...` and `let field = value`. A `;` followed by anything else carries on the method before it, so `@cstr(x, y) ==> self.x = x; self.y = y` sets both; the last value is what the method gives back |
 | `err_name BothNegative(a, b) { *{{if Error((a and b) < 0) print("...")}}* }` | **A stored check**, written once and used anywhere. `BothNegative(x, y)` runs its checks: the first that fires runs its handler and the call gives `true`; otherwise `false`. In a handler, `*{{if BothNegative(a, b)}}*` works like an `Error(...)` check (on a question it asks again); add `-> terminate` to stop instead. Any function that gives true/false can be used the same way |
 | `module name : start ... end` | Keeps code together under `name`. **Writing it doesn't run it:** `name.run()` runs its code, and then what it defines is there as `name.member`; `use name` copies it all in. Before `run()`, `name.member` and `use name` are errors that say so. `run()` gives back the module (`tools.run().twice(4)`) and calling it again starts afresh; a module can't define its own `run` |
 
@@ -514,7 +514,7 @@ bdai-hub/
 python3 -m unittest discover -s tests -v
 ```
 
-There are 441 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling, try/except, typed parameters, one-line groups, err_name, web requests (against a local test server, and the refusal of private addresses), complex, hyperbolic and dual numbers, root(), inline maths notation, plot(), plot3d() surfaces, points, 3D lines and vector fields, piecewise, chained comparisons, calculus (derivative, gradient, integral, limit, solve, sigma, product), the algebra module, the other maths functions, html() and import, and every code sample in the BDAI Course), the Python worker's display() and matplotlib backend (run in CPython with matplotlib, when it is installed) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, the founder and admin rules (password or access-key confirmation, self-deletion), model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
+There are 443 tests. They check the ML algorithms (including scikit-learn-matching PCA ratios and serialisation round trips), the lexer, parser, interpreter (including the as-you-type checker, timers, blink, groups, modules, const, t-strings, input, sets, matrices, methods, short functions, error handling, try/except, typed parameters, one-line groups, err_name, web requests (against a local test server, and the refusal of private addresses), complex, hyperbolic and dual numbers, root(), inline maths notation, plot(), plot3d() surfaces, points, 3D lines and vector fields, piecewise, chained comparisons, calculus (derivative, gradient, integral, limit, solve, sigma, product), the algebra module, the other maths functions, html() and import, and every code sample in the BDAI Course), the Python worker's display() and matplotlib backend (run in CPython with matplotlib, when it is installed) and sandbox limits, and the server over real HTTP: login, rate limiting, CSRF, security headers (including the Python worker's own policy), path traversal, per-user data isolation, the founder and admin rules (password or access-key confirmation, self-deletion), model training and prediction, and the GitHub backup (against LocalGitHub, a local test version of GitHub's API). The Data Brain tests check the shipped model against the hand-written column, question and final unseen sets, and check its answers against numbers recomputed by hand.
 
 ## Security notes
 
