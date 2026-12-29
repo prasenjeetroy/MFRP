@@ -206,7 +206,7 @@ code.inline { background: rgba(130, 160, 255, 0.12); padding: 1px 6px; border-ra
 .palette { padding: 0; overflow: hidden; width: min(620px, 100%); }
 .palette input { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 16px 18px; font-size: var(--fs-lg); background: transparent; }
 .palette input:focus { box-shadow: none; }
-.palette .results { max-height: 380px; overflow: auto; padding: 8px; }
+.palette .results { max-height: 380px; overflow: auto; padding: 8px; scroll-padding: 8px; }
 .palette .result { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; cursor: pointer; }
 .palette .result.active, .palette .result:hover { background: var(--panel-3); }
 .palette .result .app-icon { width: 32px; height: 32px; border-radius: 8px; }

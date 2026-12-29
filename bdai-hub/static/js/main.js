@@ -140,9 +140,10 @@ function openPalette() {
         : h("div", { class: "empty" }, "No matching apps"));
     };
     input.addEventListener("input", () => { active = 0; render(); });
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowDown") { active = Math.min(active + 1, matches.length - 1); render(); e.preventDefault(); }
-      if (e.key === "ArrowUp") { active = Math.max(active - 1, 0); render(); e.preventDefault(); }
+    const reveal = () => results.querySelector(".result.active")?.scrollIntoView({ block: "nearest" });
+    input.addEventListener("keydown", (e) => {     // the chosen row is scrolled into view when it leaves it
+      if (e.key === "ArrowDown") { active = Math.min(active + 1, matches.length - 1); render(); reveal(); e.preventDefault(); }
+      if (e.key === "ArrowUp") { active = Math.max(active - 1, 0); render(); reveal(); e.preventDefault(); }
       if (e.key === "Enter" && matches[active]) { close(); router.go(matches[active].path); }
     });
     render();
