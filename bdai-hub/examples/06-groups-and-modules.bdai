@@ -1,8 +1,8 @@
-# 06-groups-and-modules.bdai -- groups (like classes), modules, and timed screens
+# 06-groups-and-modules.bdai -- interfaces (like classes), modules, and timed screens
 # Run:  python3 -m bdai.dsl examples/06-groups-and-modules.bdai
 
-# group: like a class.  module: code kept together under one name.
-group Account {
+# interface: like a class.  module: code kept together under one name.
+interface Account {
   let owner = "nobody"
   let balance = 0
   @cstr(owner, balance) {

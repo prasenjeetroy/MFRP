@@ -1,16 +1,16 @@
 ---
-title: Groups and modules
-summary: Making your own kinds of object with group, and organising code with modules and import.
+title: Interfaces and modules
+summary: Making your own kinds of object with interface, and organising code with modules and import.
 minutes: 13
 ---
-# Groups and modules
+# Interfaces and modules
 
-## group: your own kind of object
+## interface: your own kind of object
 
-A `group` is like a class in Python: it bundles **fields** (values) and **methods** (functions). Inside a group, a method is written `@name(...) { ... }` (not `define`). The constructor is `__cstr__`, written `@cstr(...)` for short: it runs when you make one, and `self` is the object itself:
+An `interface` is like a class in Python: it bundles **fields** (values) and **methods** (functions). Inside an interface, a method is written `@name(...) { ... }` (not `define`). The constructor is `__cstr__`, written `@cstr(...)` for short: it runs when you make one, and `self` is the object itself:
 
 ```bdai
-group Dog {
+interface Dog {
   name = ""
   tricks = []
   @cstr(name) {
@@ -32,7 +32,7 @@ rex.show()
 A method that is one value can be `@name(...) ==> value`:
 
 ```bdai
-group Point {
+interface Point {
   x = 0
   y = 0
   @cstr(x, y) {
@@ -48,10 +48,10 @@ print(p.dist(), p.moved(1).x)        # 5 4
 
 `@cstr`, `@constructor` and `@__cstr__` all mean the constructor.
 
-A group that doesn't write a `__cstr__` still has one: the **default `__cstr__`** fills the fields in the order they are written, or by name, and a field left out keeps its default:
+An interface that doesn't write a `__cstr__` still has one: the **default `__cstr__`** fills the fields in the order they are written, or by name, and a field left out keeps its default:
 
 ```bdai
-group Size {
+interface Size {
   width = 1
   height = 1
   @area() ==> self.width * self.height
@@ -61,10 +61,10 @@ print(Size(height = 5).area())  # 5: width keeps its default, 1
 print(Size().area())            # 1
 ```
 
-A short group fits on **one line**: members are separated by `;`:
+A short interface fits on **one line**: members are separated by `;`:
 
 ```bdai
-group Counter --> count = 0; @cstr(start) ==> self.count = start; @up() ==> self.count += 1; @value() ==> self.count
+interface Counter --> count = 0; @cstr(start) ==> self.count = start; @up() ==> self.count += 1; @value() ==> self.count
 c = Counter(10)
 c.up()
 c.up()
@@ -84,7 +84,7 @@ use geometry          # copy every member in
 print(area(5, 5))
 ```
 
-Writing a module doesn't run it: the code between `start` and `end` waits until you call `name.run()`. Until then, `name.area` or `use name` is an error that says to call `run()` first. After `run()`, whatever the module defined (functions, `let` values, groups) is kept under its name, so names inside it don't clash with names outside, and `use` copies them all in when you want them without the prefix. `run()` gives back the module, so `geometry.run().area(2, 3)` works, and calling it again starts the module afresh. A module can't define its own `run`.
+Writing a module doesn't run it: the code between `start` and `end` waits until you call `name.run()`. Until then, `name.area` or `use name` is an error that says to call `run()` first. After `run()`, whatever the module defined (functions, `let` values, interfaces) is kept under its name, so names inside it don't clash with names outside, and `use` copies them all in when you want them without the prefix. `run()` gives back the module, so `geometry.run().area(2, 3)` works, and calling it again starts the module afresh. A module can't define its own `run`.
 
 An animation toolkit:
 
@@ -132,4 +132,4 @@ import "My maths" as mm      # a saved name with spaces
 
 An imported script runs once per Run and sees only the built-ins, not the variables of the script that imports it.
 
-**Your turn:** make a `BankAccount` group with `deposit`, `withdraw` (refusing to go below 0 with `err(true, ...)`) and `balance` methods.
+**Your turn:** make a `BankAccount` interface with `deposit`, `withdraw` (refusing to go below 0 with `err(true, ...)`) and `balance` methods.

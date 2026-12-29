@@ -107,13 +107,14 @@ class ErrorCheck:
 
 
 class Group:
-    """A group (BDAI Script's class): fields with defaults plus methods.
+    """An interface (BDAI Script's class, written `interface Name { ... }`):
+    fields with defaults plus methods.
 
-    Calling a group makes an Instance.  Each method runs in a scope where
+    Calling an interface makes an Instance.  Each method runs in a scope where
     `self` is that instance.
     """
 
-    dsl_type = "group"
+    dsl_type = "interface"
 
     def __init__(self, name, fields, methods, closure, origin=None):
         self.name = name
@@ -130,11 +131,11 @@ class Group:
                         self.origin, decl.checks)
 
     def __repr__(self):
-        return f"<group {self.name}>"
+        return f"<interface {self.name}>"
 
 
 class Instance:
-    """One object made from a group: `let p = Point(3, 4)`."""
+    """One object made from an interface: `p = Point(3, 4)`."""
 
     def __init__(self, group):
         self.group = group
@@ -925,7 +926,7 @@ class Interpreter:
             if node.finally_body is not None:
                 self.execute_block(node.finally_body, Environment(env, block=True))
 
-    # -- waits, groups and modules -----------------------------------------
+    # -- waits, interfaces and modules -------------------------------------
     def wait(self, node, env, ms_node=None):
         self.pause(node, self.eval(ms_node or node.ms, env))
 
@@ -1057,7 +1058,7 @@ class Interpreter:
             self.pause(node, ms)
 
     def eval_GroupDecl(self, node, env):
-        """group Name { ... } as a value, e.g. in a dict: {"cls": group Point { ... }}."""
+        """interface Name { ... } as a value, e.g. in a dict: {"cls": interface Point { ... }}."""
         return Group(node.name, node.fields, {m.name: m for m in node.methods}, env, self.file)
 
     def exec_GroupDecl(self, node, env):
@@ -1075,7 +1076,7 @@ class Interpreter:
         return instance
 
     def default_cstr(self, group, instance, args, named, node):
-        """The __cstr__ every group has when it doesn't write one: the values
+        """The __cstr__ every interface has when it doesn't write one: the values
         fill the fields in order (Point(3, 4) sets x and y), or by name
         (Point(y = 4)); a field left out keeps its default."""
         names = [name for name, _ in group.fields]
@@ -2040,7 +2041,7 @@ class Interpreter:
 ALLOWED = object()      # matching_clause(): the error's `and` condition let the value through
 
 # What a parameter's type can be (define f(x: list)), and the test for each.
-# Any other name is compared with type(x): a group's name, dataset, model, ...
+# Any other name is compared with type(x): an interface's name, dataset, model, ...
 TYPE_TESTS = {
     "any": lambda v: True,
     "list": lambda v: isinstance(v, list),

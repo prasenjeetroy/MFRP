@@ -93,7 +93,7 @@ print(result)
 
 ## Typed parameters
 
-A parameter can say what kind of value it needs: `list`, `str`, `int`, `float`/`number`, `bool`, `dict`, `set`, `matrix`, `function`, `any`, or a group's name (lesson 10). The wrong kind is a `ValueError`:
+A parameter can say what kind of value it needs: `list`, `str`, `int`, `float`/`number`, `bool`, `dict`, `set`, `matrix`, `function`, `any`, or an interface's name (lesson 10). The wrong kind is a `ValueError`:
 
 ```bdai error
 define average(values: list) {

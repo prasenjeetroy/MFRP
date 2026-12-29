@@ -9,7 +9,7 @@ Grammar (EBNF-ish, lowest precedence first):
 
     program    := statement* EOF
     statement  := let | const | matrix | fn_decl | return | if | while | for
-                | "break" | "continue" | timing | group | module | use
+                | "break" | "continue" | timing | interface | module | use
                 | "clr_scrn" | "---" | expression
     let        := "let" IDENT "=" expression
     const      := "const" IDENT "=" expression
@@ -29,7 +29,7 @@ Grammar (EBNF-ish, lowest precedence first):
                 | "after" "time" "(" expr ")" (block | step) | "animate" ...
                 | expr ("after" "time" "(" expr ")")? | statement
     animate_blk:= "{" (chain NEWLINE)* ("@"? "loop" "(" ")" "while" expr)? "}"   (also an expression)
-    group      := "group" IDENT ( "{" member* "}" | "-->" member (";" member)* )
+    interface  := "interface" IDENT ( "{" member* "}" | "-->" member (";" member)* )   (BDAI's class)
     member     := "let"? IDENT ("=" expr)? | "@" IDENT "(" params? ")" ( "==>" expr | block )
                                             methods use @ (not define); @cstr / @constructor is __cstr__
     err_name   := "err_name" IDENT "(" params? ")" "{" guard+ "}"   a stored, reusable check
@@ -38,7 +38,7 @@ Grammar (EBNF-ish, lowest precedence first):
     import     := "import" (IDENT | STRING "as" IDENT) ("as" IDENT)?
                 | "from" (IDENT | STRING) "import" ("*" | IDENT ("," IDENT)*)
 
-`group`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `animate`, `loop`,
+`interface`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `animate`, `loop`,
 `const`, `define`,
 `try`, `except`, `finally`, `err_name`,
 `input_type`, `row1`, `row2`, ... and `clr_scrn` are CONTEXTUAL keywords: they are only special in exactly these
@@ -199,9 +199,9 @@ class Parser:
                 return self.fn_stmt()           # define name(...) { ... }
             if self.old_fn():
                 self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
-            if t.value == "group" and nxt.type == "IDENT" and after_next.type == "OP" \
+            if t.value in ("interface", "group") and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value in ("{", "-->"):
-                return self.group_stmt()
+                return self.group_stmt()        # interface Name { ... }
             if t.value == "err_name" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == "(":
                 return self.err_name_stmt()
@@ -256,7 +256,7 @@ class Parser:
         self.advance()
         return body
 
-    # -- timing, groups and modules -------------------------------------------
+    # -- timing, interfaces and modules ---------------------------------------
     def timing_stmt(self):
         """-- delay time(ms) | -- after time(ms) ... | -- step, step, ..., loop() while ... | -- animate ...
 
@@ -467,34 +467,36 @@ class Parser:
         return self.node(A.Import, t, module, None, names)
 
     def group_stmt(self):
-        """group Name { ... }  or, on one line,
-        group Name --> @cstr(name) ==> self.name = name; @hi() ==> print("hi")"""
-        t = self.advance()                       # "group"
+        """interface Name { ... }  or, on one line,
+        interface Name --> @cstr(name) ==> self.name = name; @hi() ==> print("hi")"""
+        t = self.advance()                       # "interface"
         name = self.advance().value
+        if t.value == "group":
+            self.error(f"group is called interface now: interface {name} {{ ... }}", t)
         fields, methods, seen = [], [], set()
 
         def member():
             tok = self.tok
             member_name = self.group_member(name, fields, methods)
             if member_name in seen:
-                self.error(f"Group '{name}' already has a member called '{member_name}'", tok)
+                self.error(f"Interface '{name}' already has a member called '{member_name}'", tok)
             seen.add(member_name)
 
         if self.check_op("-->"):                 # the one-line form
             self.advance()
             if self.at_end_of_statement():
-                self.error(f"Write the members after -->, e.g. group {name} --> "
+                self.error(f"Write the members after -->, e.g. interface {name} --> "
                            "@cstr(x) ==> self.x = x; @show() ==> print(self.x)")
             member()
             while self.check_op(";") and self.member_starts(1):
                 self.advance()
                 member()
             return self.node(A.GroupDecl, t, name, fields, methods)
-        self.expect_op("{", f" after the group name '{name}'")
+        self.expect_op("{", f" after the interface name '{name}'")
         self.skip_newlines()
         while not self.check_op("}"):
             if self.check("EOF"):
-                self.error(f"Group '{name}' is missing its closing '}}'", t)
+                self.error(f"Interface '{name}' is missing its closing '}}'", t)
             member()
             self.end_statement()
             self.skip_newlines()
@@ -502,7 +504,7 @@ class Parser:
         return self.node(A.GroupDecl, t, name, fields, methods)
 
     def member_starts(self, offset=0) -> bool:
-        """Does a group member (@name, field = value, let; define name for its error) start at this token?"""
+        """Does an interface member (@name, field = value, let; define name for its error) start at this token?"""
         t, nxt = self.peek_tok(offset), self.peek_tok(offset + 1)
         return ((t.type == "OP" and t.value == "@") or (t.type == "KEYWORD" and t.value == "let")
                 or (t.type == "IDENT" and t.value == "define" and nxt.type == "IDENT")
@@ -516,7 +518,7 @@ class Parser:
         if self.check("IDENT", "define") and self.peek_tok().type == "IDENT":
             name = self.peek_tok().value
             name = "cstr" if name == "__constructor__" else name.strip("_") if name == "__cstr__" else name
-            self.error(f"In a group, methods are written with @, not define: @{name}(...) {{ ... }}")
+            self.error(f"In an interface, methods are written with @, not define: @{name}(...) {{ ... }}")
         if self.check_op("@"):                   # @name(params) ==> expr  /  @name(params) { }
             self.advance()
             name = self.expect_ident(" after '@' (a method name, e.g. @show())")
@@ -562,7 +564,7 @@ class Parser:
             self.advance()
             fields.append((name, self.expression()))
             return name
-        self.error("Inside a group, write 'field = value', 'define name() { ... }' or "
+        self.error("Inside an interface, write 'field = value', '@name() { ... }' or "
                    f"'@name() ==> ...', not {self.describe(member)}")
 
     def err_name_stmt(self):
@@ -1187,9 +1189,9 @@ class Parser:
         if self.check("IDENT", "animate") and self.animate_ahead():
             self.advance()                       # animate { ... }: an animation (played as a statement)
             return self.animate_body(t)
-        if self.check("IDENT", "group") and self.peek_tok().type == "IDENT" \
+        if (self.check("IDENT", "interface") or self.check("IDENT", "group")) and self.peek_tok().type == "IDENT" \
                 and self.peek_tok(2).type == "OP" and self.peek_tok(2).value in ("{", "-->"):
-            return self.group_stmt()             # {"cls": group Point { ... }}: a group as a value
+            return self.group_stmt()             # {"cls": interface Point { ... }}: an interface as a value
         if self.check_op(",") and self.i > 0:
             prev = self.tokens[self.i - 1]
             if prev.type == "OP" and prev.value == ",":

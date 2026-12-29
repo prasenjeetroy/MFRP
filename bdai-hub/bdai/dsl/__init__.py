@@ -405,9 +405,9 @@ print("(the script carries on)")
 ''',
     },
     "groups": {
-        "title": "11. Groups & modules",
-        "source": '''# group: like a class.  module: code kept together under one name.
-group Account {
+        "title": "11. Interfaces & modules",
+        "source": '''# interface: like a class.  module: code kept together under one name.
+interface Account {
   let owner = "nobody"
   let balance = 0
   @cstr(owner, balance) {

@@ -715,7 +715,7 @@ def _indent_width(args, kind):
 
 @_method(DICT_METHODS, "indent", 0, 1, "dict.indent(n = 2) -- the same dict, shown one entry a line, "
                                        "indented n spaces (nested dicts and lists too). It stays a dict; "
-                                       "its values can be anything: numbers, functions, groups.")
+                                       "its values can be anything: numbers, functions, interfaces.")
 def _d_indent(interp, d, args, node):
     import copy
     out = copy.copy(d)                          # still a dict (or a record): only how it prints changes

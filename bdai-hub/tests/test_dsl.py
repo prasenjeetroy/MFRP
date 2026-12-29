@@ -245,7 +245,7 @@ for i in range(1, 4) {
 
 class GroupTests(unittest.TestCase):
     def test_constructor_fields_and_methods(self):
-        src = """group Point {
+        src = """interface Point {
   let x = 0
   let y = 0
   @cstr(x, y) {
@@ -259,10 +259,10 @@ let p = Point(3, 4)
 print(p.length(), p.moved(1).x, p.x)
 p.y = 0
 print(p.length(), p, type(p), type(Point))"""
-        self.assertEqual(output(src), ["5 4 3", '3 <Point x=3, y=0> Point group'])
+        self.assertEqual(output(src), ["5 4 3", '3 <Point x=3, y=0> Point interface'])
 
     def test_defaults_are_fresh_for_every_object(self):
-        src = """group Bag {
+        src = """interface Bag {
   let items = []
   @add(x) { push(self.items, x) }
 }
@@ -273,7 +273,7 @@ print(len(a.items), len(b.items))"""
         self.assertEqual(output(src), ["1 0"])
 
     def test_the_example_shape(self):
-        src = """group GroupName {
+        src = """interface GroupName {
     @cstr(prm) {
         self.prm = prm
     }
@@ -283,11 +283,11 @@ print(GroupName(7).prm)"""
 
     def test_group_errors(self):
         cases = {
-            "group G { }\nG(1)": "has no fields, so write g()",
-            "group G { @cstr(a) { } }\nG()": "takes 1 arguments",
-            "group G { let a = 1 }\nprint(G().b)": "has no field 'b'",
-            "group G { print(1) }": "inside a group",
-            "group G { let a = 1\nlet a = 2 }": "already has a member",
+            "interface G { }\nG(1)": "has no fields, so write g()",
+            "interface G { @cstr(a) { } }\nG()": "takes 1 arguments",
+            "interface G { let a = 1 }\nprint(G().b)": "has no field 'b'",
+            "interface G { print(1) }": "inside an interface",
+            "interface G { let a = 1\nlet a = 2 }": "already has a member",
         }
         for src, fragment in cases.items():
             with self.subTest(src=src):
@@ -731,30 +731,36 @@ def timeline(src):
 
 class GroupAtMethodTests(unittest.TestCase):
     def test_cstr_and_at_methods(self):
-        src = ("group Point {\n  x = 0\n  y = 0\n  @cstr(x, y) {\n    self.x = x\n    self.y = y\n  }\n"
+        src = ("interface Point {\n  x = 0\n  y = 0\n  @cstr(x, y) {\n    self.x = x\n    self.y = y\n  }\n"
                "  @dist() ==> sqrt(self.x ** 2 + self.y ** 2)\n}\nprint(Point(3, 4).dist())")
         self.assertEqual(output(src), ["5"])
         for spelling in ("@cstr(n)", "@constructor(n)", "@__cstr__(n)"):
-            self.assertEqual(output(f"group C {{ {spelling} {{ self.n = n }} }}\nprint(C(2).n)"), ["2"], spelling)
+            self.assertEqual(output(f"interface C {{ {spelling} {{ self.n = n }} }}\nprint(C(2).n)"), ["2"], spelling)
 
     def test_default_cstr_fills_the_fields(self):
-        src = ('group Point {\n  x = 0\n  y = 0\n  @show() ==> print(t"({self.x}, {self.y})")\n}\n'
+        src = ('interface Point {\n  x = 0\n  y = 0\n  @show() ==> print(t"({self.x}, {self.y})")\n}\n'
                'Point(3, 4).show()\nPoint(y = 4).show()\nPoint().show()\nPoint(1).show()')
         self.assertEqual(output(src), ["(3, 4)", "(0, 4)", "(0, 0)", "(1, 0)"])
-        self.assertEqual(output("group Q --> a = 1; b = 2; @sum() ==> self.a + self.b\nprint(Q(10).sum(), Q(b = 5).sum())"),
+        self.assertEqual(output("interface Q --> a = 1; b = 2; @sum() ==> self.a + self.b\nprint(Q(10).sum(), Q(b = 5).sum())"),
                          ["12 6"])
-        self.assertEqual(output("group L { items = [] }\na = L()\na.items.send(1)\nprint(L().items)"), ["[]"])
+        self.assertEqual(output("interface L { items = [] }\na = L()\na.items.send(1)\nprint(L().items)"), ["[]"])
 
     def test_default_cstr_mistakes(self):
-        self.assertIn("P(x) takes at most 1 value, got 2", error_of("group P { x = 0 }\nP(1, 2)")["message"])
-        self.assertIn("no field called 'z'", error_of("group P { x = 0 }\nP(z = 1)")["message"])
-        self.assertIn("got 'x' twice", error_of("group P { x = 0 }\nP(1, x = 2)")["message"])
+        self.assertIn("P(x) takes at most 1 value, got 2", error_of("interface P { x = 0 }\nP(1, 2)")["message"])
+        self.assertIn("no field called 'z'", error_of("interface P { x = 0 }\nP(z = 1)")["message"])
+        self.assertIn("got 'x' twice", error_of("interface P { x = 0 }\nP(1, x = 2)")["message"])
+
+    def test_group_is_now_interface(self):
+        self.assertEqual(output("interface P { x = 0 }\nprint(P(2).x, type(P), P)"), ["2 interface <interface P>"])
+        self.assertIn("interface P { ... }", error_of("group P { x = 0 }")["message"])
+        self.assertIn("interface Q { ... }", error_of("group Q --> x = 0")["message"])
+        self.assertEqual(output("group = 5\nprint(group)"), ["5"])                  # just a name now
 
     def test_old_spellings_say_what_to_write(self):
-        self.assertIn("@show(...)", error_of("group A {\n  define show() { print(1) }\n}")["message"])
-        self.assertIn("@cstr(...)", error_of("group A {\n  define __constructor__(x) { }\n}")["message"])
-        self.assertIn("__cstr__", error_of("group A { @__constructor__(x) { } }")["message"])
-        self.assertEqual(output("group D { x = 1 }\nprint(D(3).x)"), ["3"])     # the default __cstr__
+        self.assertIn("@show(...)", error_of("interface A {\n  define show() { print(1) }\n}")["message"])
+        self.assertIn("@cstr(...)", error_of("interface A {\n  define __constructor__(x) { }\n}")["message"])
+        self.assertIn("__cstr__", error_of("interface A { @__constructor__(x) { } }")["message"])
+        self.assertEqual(output("interface D { x = 1 }\nprint(D(3).x)"), ["3"])     # the default __cstr__
         self.assertEqual(output("define twice(n) { return n * 2 }\nprint(twice(4))"), ["8"])   # define stays outside groups
 
 
@@ -777,7 +783,7 @@ class IndentTests(unittest.TestCase):
   method: define(n) {
     return n * this.scale
   },
-  "cls": group Point {
+  "cls": interface Point {
     x = 0
     @show() { print("Point at", self.x) }
   },
@@ -786,7 +792,7 @@ print(tools.method(3))
 tools["cls"]().show()
 print(tools.indent(2))"""
         self.assertEqual(output(src), ["30", "Point at 0",
-                                       '{\n  scale: 10,\n  method: <function method(n)>,\n  "cls": <group Point>\n}'])
+                                       '{\n  scale: 10,\n  method: <function method(n)>,\n  "cls": <interface Point>\n}'])
 
 
 class LooseAndStrictEqualityTests(unittest.TestCase):
@@ -975,7 +981,7 @@ class LintTests(unittest.TestCase):
 later = 2
 sq = n ==> n * n
 for i in range(3) { print(i, sq(i), [k for k in [1]]) }
-group P { let x = 0
+interface P { let x = 0
   @show() { print(self.x) } }
 const C = 1
 m(1 * 1) = row1: [1]
@@ -1005,7 +1011,7 @@ class FunctionTests(unittest.TestCase):
         self.assertEqual(output("define add(a, b) { return a + b }\nprint(add(1, 2))"), ["3"])
         self.assertEqual(output("sq = define(n) {\n  return n * n\n}\nprint(sq(4), sq)"), ["16 <function <lambda>(n)>"])
         for old in ("fn add(a, b) { return a + b }", "x = fn(n) => n * 2", "y = fn(n) { return n }",
-                    "group P {\n  fn show() { print(1) }\n}"):
+                    "interface P {\n  fn show() { print(1) }\n}"):
             err = error_of(old)
             self.assertEqual(err["kind"], "SyntaxError", old)
             self.assertIn("define instead of fn", err["message"])
@@ -1018,7 +1024,7 @@ class FunctionTests(unittest.TestCase):
         self.assertEqual(output(src), ["Hello, UFGHSJ-JHDJDJJ"])
 
     def test_define_inside_a_group(self):
-        src = 'group Box {\n  let n = 2\n  @twice() { return self.n * 2 }\n}\nprint(Box().twice())'
+        src = 'interface Box {\n  let n = 2\n  @twice() { return self.n * 2 }\n}\nprint(Box().twice())'
         self.assertEqual(output(src), ["4"])
 
     def test_short_functions(self):
@@ -1363,25 +1369,25 @@ class Part3Tests(unittest.TestCase):
     """One-line groups, err_name (stored checks), input_type = num, requests."""
 
     def test_one_line_group(self):
-        src = ('group GroupName --> @constructor(name) ==> self.name=name; '
+        src = ('interface GroupName --> @constructor(name) ==> self.name=name; '
                '@any_function() ==> print("any_function") # \'@\' denotes a function\n'
                'g = GroupName("Asha")\nprint(g.name)\ng.any_function()\nprint(g)')
         self.assertEqual(output(src), ["Asha", "any_function", '<GroupName name="Asha">'])
 
     def test_one_line_methods_can_hold_several_statements(self):
-        src = ('group Point --> let y = 0; @constructor(x, y) ==> self.x = x; self.y = y; '
+        src = ('interface Point --> let y = 0; @constructor(x, y) ==> self.x = x; self.y = y; '
                '@dist() ==> (self.x ** 2 + self.y ** 2) ** 0.5\n'
                'print(Point(3, 4).dist())\nprint("after")')
         self.assertEqual(output(src), ["5", "after"])
 
     def test_at_members_in_a_group_block(self):
-        src = ('group Shape {\n  let sides = 0\n  @constructor(n: int) { self.sides = n }\n'
+        src = ('interface Shape {\n  let sides = 0\n  @constructor(n: int) { self.sides = n }\n'
                '  @describe() ==> t"{self.sides} sides"\n  @twice() { return self.sides * 2 }\n}\n'
                'print(Shape(3).describe(), Shape(4).twice())')
         self.assertEqual(output(src), ["3 sides 8"])
-        self.assertIn("'@name() ==> ...'", error_of('group G --> print("x")')["message"])
-        self.assertIn("already has a member", error_of("group G --> @a() ==> 1; @a() ==> 2")["message"])
-        self.assertIn("with brackets", error_of("group G --> @a ==> 1")["message"])
+        self.assertIn("'@name() ==> ...'", error_of('interface G --> print("x")')["message"])
+        self.assertIn("already has a member", error_of("interface G --> @a() ==> 1; @a() ==> 2")["message"])
+        self.assertIn("with brackets", error_of("interface G --> @a ==> 1")["message"])
 
     def test_err_name_called_like_a_function(self):
         src = ('err_name Negative(a, b){ # for params\n'
@@ -1424,7 +1430,7 @@ class Part3Tests(unittest.TestCase):
     def test_lint_knows_the_new_names(self):
         from bdai.dsl import lint
         src = ('err_name Neg(a) { *{{if Error(a < 0) print("x")}}* }\nprint(Neg(1))\n'
-               'group G --> @constructor(v) ==> self.v = v\nprint(G(1).v, requests)')
+               'interface G --> @constructor(v) ==> self.v = v\nprint(G(1).v, requests)')
         self.assertEqual(lint.check(src), [])
 
 
@@ -2656,7 +2662,7 @@ class DefaultParamTests(unittest.TestCase):
                          ["[1] [2]"])                 # a new list at each call
         self.assertEqual(output('define f(a: int = 5) { return a }\nprint(f(), f(2))'), ["5 2"])
         self.assertIn("should be an int", error_of('define f(a: int = 5) { return a }\nf("x")')["message"])
-        group = ("group P {\n  @cstr(x = 0, y = 0) { self.x = x; self.y = y }\n"
+        group = ("interface P {\n  @cstr(x = 0, y = 0) { self.x = x; self.y = y }\n"
                  '  @show() ==> t"({self.x}, {self.y})"\n}\nprint(P().show(), P(1).show(), P(y = 5).show())')
         self.assertEqual(output(group), ["(0, 0) (1, 0) (0, 5)"])
 
@@ -2674,9 +2680,9 @@ class DefaultParamTests(unittest.TestCase):
 
 class GroupFieldTests(unittest.TestCase):
     def test_fields_with_or_without_let(self):
-        src = "group P {\n  x = 1\n  let y = 2\n  @total() { return self.x + self.y }\n}\nprint(P().total())"
+        src = "interface P {\n  x = 1\n  let y = 2\n  @total() { return self.x + self.y }\n}\nprint(P().total())"
         self.assertEqual(output(src), ["3"])
-        self.assertEqual(output("group Q --> n = 4; @twice() ==> self.n * 2\nprint(Q().twice())"), ["8"])
+        self.assertEqual(output("interface Q --> n = 4; @twice() ==> self.n * 2\nprint(Q().twice())"), ["8"])
 
 
 class TrailingCommaTests(unittest.TestCase):

@@ -54,7 +54,7 @@ pritn("Spot the typo")
 |---|---|
 | 2–4 | Values, variables, maths, text, lists, sets, dicts and matrices |
 | 5–7 | Decisions, loops and functions |
-| 8–10 | Errors, input, timing and animation, groups and modules |
+| 8–10 | Errors, input, timing and animation, interfaces and modules |
 | 11–13 | Special numbers, graphs and web pages, calculus and algebra |
 | 14 | Data, machine learning and the web |
 

@@ -100,7 +100,7 @@ shop = {
 shop.show()          # Total: 60
 ```
 
-A value can be anything, even a function written with `define(...) { }` or a whole `group`. A function stored in a dict is called with a dot, and a group with brackets:
+A value can be anything, even a function written with `define(...) { }` or a whole `interface`. A function stored in a dict is called with a dot, and an interface with brackets:
 
 ```bdai
 tools = {
@@ -108,7 +108,7 @@ tools = {
   method: define(n) {
     return n * this.scale
   },
-  "cls": group Point {
+  "cls": interface Point {
     x = 0
     @show() { print("Point at", self.x) }
   },

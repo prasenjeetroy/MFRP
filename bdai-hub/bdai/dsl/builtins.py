@@ -212,7 +212,7 @@ def b_clr_scrn(interp, args, node):
 
 @builtin("type", 1, 1, "core")
 def b_type(interp, args, node):
-    """type(x) -- the type name: number, string, bool, list, dict, set, matrix, function, null, dataset, model, group, module, or a group's name for an object made from it."""
+    """type(x) -- the type name: number, string, bool, list, dict, set, matrix, function, null, dataset, model, interface, module, or an interface's name for an object made from it."""
     return type_name(args[0])
 
 
