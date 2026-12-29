@@ -786,6 +786,18 @@ class GroupAtMethodTests(unittest.TestCase):
         self.assertEqual(output("define twice(n) { return n * 2 }\nprint(twice(4))"), ["8"])   # define stays outside groups
 
 
+class SelfStrTests(unittest.TestCase):
+    def test_the_name_as_a_string(self):
+        self.assertEqual(output('hello = self_str # "hello"\nprint(hello, type(hello))'), ["hello string"])
+        self.assertEqual(output("const GREETING = self_str\nlet colour = self_str()\nprint(GREETING, colour)"),
+                         ["GREETING colour"])
+        src = "interface Book {\n  title = self_str\n  @cstr() { self.kind = self_str }\n}\nb = Book()\nprint(b.title, b.kind)"
+        self.assertEqual(output(src), ["title kind"])
+        self.assertEqual(output('d = {colour: self_str, "size": self_str, n: 1}\nd["shape"] = self_str\nprint(d)'),
+                         ['{colour: "colour", "size": "size", n: 1, "shape": "shape"}'])
+        self.assertIn("not a name", error_of("d = {}\nd[1] = self_str")["message"])
+
+
 class IndentTests(unittest.TestCase):
     def test_the_example_from_the_request(self):
         r = run("my_dict = {a: 10, b: 2, c: 3}\nprint(my_dict.indent(2))\nprint(my_dict, type(my_dict.indent(2)), my_dict.indent(2).a)")

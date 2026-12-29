@@ -21,7 +21,7 @@ import time
 
 from .datatypes import DSLDict, DSLSet, JSONValue, Matrix, check_key, from_json, items_of, method_docs, to_json
 from .errors import ERROR_TYPES, DSLLimitError, DSLRuntimeError, RaisedError
-from .interpreter import (Builtin, Function, NumberText, convert_input, format_number, to_str,
+from .interpreter import (SELF_STR, Builtin, Function, NumberText, convert_input, format_number, to_str,
                           truthy, type_name)
 from . import ast as A
 from . import numbers as N
@@ -120,6 +120,12 @@ def b_print(interp, args, node):
         interp.print_math(args)
         return
     interp.print(" ".join(to_str(a) for a in args))
+
+
+@builtin("self_str", 0, 0, "core")
+def b_self_str(interp, args, node):
+    """self_str -- the name it is stored under, as a string: hello = self_str makes hello the string "hello". It works for a variable (let and const too), a field (self.title = self_str is "title", and title = self_str inside an interface), a dict entry ({colour: self_str} is {colour: "colour"}, d["size"] = self_str is "size"). self_str() is the same."""
+    return SELF_STR
 
 
 @builtin("inline_var", 0, 1, "core")

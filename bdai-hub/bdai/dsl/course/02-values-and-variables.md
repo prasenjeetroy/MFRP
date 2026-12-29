@@ -39,6 +39,17 @@ print(SPEED_OF_LIGHT)
 SPEED_OF_LIGHT = 1   # an error: a const can't be given a new value
 ```
 
+`self_str` turns into the name it is stored under, as a string, so you don't write a name twice:
+
+```bdai
+hello = self_str              # "hello"
+d = {colour: self_str}        # {colour: "colour"}
+d["size"] = self_str          # d["size"] is "size"
+print(hello, d)
+```
+
+Inside an interface it works for fields too: `title = self_str` and `self.kind = self_str` give `"title"` and `"kind"`. `self_str()` with brackets is the same.
+
 ## Template strings
 
 A `t` before a string lets you put values inside `{ }`, like Python's f-strings. After a `:` you can say how to format the value:

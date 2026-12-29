@@ -740,6 +740,7 @@ root(27, 3)         # 3: any root, root(x, n); root(-8, 3) is -2
 inline sqrt(b ** 2 - 4 * a * c) / (2 * a)  # real maths: √ with a bar, a stacked fraction
 inline x ** 2 + 1 = 0     # an equation;  inline sqrt(2) * pi =  works it out
 inline 1 / 3 = \\\\         # \\\\ after a bare = is optional: "nothing more comes"
+hello = self_str         # the name as a string: "hello"
 x = inline_var; r = 3 * x # a maths symbol: r is the formula 3x
 c = inline_const          # a constant: algebra.solve("3x + c = 6") is ["-c/3 + 2"]
 inline @{r in terms(x)} + 1 = 0   # @{...}: a value; "in terms(x)" multiplies out

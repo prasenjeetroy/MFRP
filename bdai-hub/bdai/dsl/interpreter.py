@@ -257,6 +257,22 @@ class ErrorText(str):
     called, so err("...") raises an error there too, as everywhere else."""
 
 
+class SelfStr:
+    """What self_str() gives: assigning it stores the name instead (see is_self_str)."""
+    dsl_type = "self_str"
+
+    def dsl_str(self, nested=False):
+        return "self_str"
+
+
+SELF_STR = SelfStr()
+
+
+def is_self_str(value) -> bool:
+    """hello = self_str or hello = self_str(): the value is the name, "hello"."""
+    return value is SELF_STR or (isinstance(value, Builtin) and value.name == "self_str")
+
+
 def js_number(text):
     """A string as a number, the way JavaScript's == reads it: "" is 0,
     " 3 " is 3, "Infinity" is inf, anything else that isn't a number is NaN."""
@@ -1071,7 +1087,8 @@ class Interpreter:
     def instantiate(self, group, args, node, named=None):
         instance = Instance(group)
         for name, default in group.fields:
-            instance.fields[name] = None if default is None else self.eval(default, group.closure)
+            value = None if default is None else self.eval(default, group.closure)
+            instance.fields[name] = name if is_self_str(value) else value   # title = self_str: "title"
         if "__cstr__" in group.methods:
             self.call(group.bind(instance, "__cstr__"), args, node, named)
         else:
@@ -1264,7 +1281,13 @@ class Interpreter:
             if isinstance(value, A.FnLit) and value.name == "<lambda>" and isinstance(key, str):
                 value = A.FnLit(value.params, value.body, str.__str__(key), value.checks,
                                 line=value.line, col=value.col)   # {method: define() { }}: named method
-            out[key] = self.eval(value, env)
+            item = self.eval(value, env)
+            if is_self_str(item):                      # {colour: self_str}: "colour"
+                if not isinstance(key, str):
+                    self.error(node, f"self_str needs a name to give, and {to_str(key, True)} is not a name",
+                               "TypeError")
+                item = str.__str__(key)
+            out[key] = item
         return out
 
     def eval_TupleLit(self, node, env):
@@ -1644,6 +1667,15 @@ class Interpreter:
             value = self.eval_value(node.value, env, target.id)
         else:
             value = self.eval(node.value, env)
+            if node.op == "=" and is_self_str(value):
+                if isinstance(target, A.Member):      # self.title = self_str: "title"
+                    value = target.name
+                elif isinstance(target, A.Index):     # d["size"] = self_str: "size"
+                    key = self.eval(target.index, env)
+                    if not isinstance(key, str):
+                        self.error(node, f"self_str needs a name to give, and {to_str(key, True)} is not "
+                                         "a name: d[\"size\"] = self_str gives \"size\"", "TypeError")
+                    value = str.__str__(key)
         if node.op != "=":                       # x += 1  ->  x = x + 1
             current = self.eval(target, env)
             value = self.binary_op(node, node.op[0], current, value)
@@ -1710,6 +1742,8 @@ class Interpreter:
         if isinstance(node, A.Guard) and is_question(node.expr):
             return self.ask_until_valid(node, env, name)
         value = self.eval(node, env)
+        if is_self_str(value):
+            return name                                # hello = self_str: "hello"
         if value is S.UNNAMED or (isinstance(value, Builtin) and value.name == "inline_var"):
             return S.Symbolic.symbol(name).named(name)   # x = inline_var: the maths symbol x
         if value is S.UNNAMED_CONST or (isinstance(value, Builtin) and value.name == "inline_const"):
