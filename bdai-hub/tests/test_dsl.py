@@ -786,6 +786,16 @@ class GroupAtMethodTests(unittest.TestCase):
         self.assertEqual(output("define twice(n) { return n * 2 }\nprint(twice(4))"), ["8"])   # define stays outside groups
 
 
+class TemplateErrorPlaceTests(unittest.TestCase):
+    def test_an_error_inside_braces_points_at_its_line(self):
+        err = error_of('x = 1\nprint(t"a {y} b")')
+        self.assertEqual((err["kind"], err["line"], err["col"]), ("NameError", 2, 11))
+        err = error_of('x = 1\ns = t"""one\ntwo {x + nope}"""')
+        self.assertEqual((err["line"], err["col"]), (3, 10))
+        err = error_of('interface P { x = 0 }\np = P()\nprint(t"{p.missing}")')
+        self.assertEqual(err["line"], 3)
+
+
 class FromModuleTests(unittest.TestCase):
     TOOLS = ("module tools : start\n  factor = 10\n  define scale(n) { return n * factor }\n"
              "  define twice(n) { return n * 2 }\n  define half(n) { return n / 2 }\nend\n")

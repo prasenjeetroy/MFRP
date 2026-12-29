@@ -85,6 +85,29 @@ ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=")
 INPUT_TYPES = ("str", "int", "float", "number", "num", "bool")
 
 
+def _move(node, line, col):
+    """Put a t-string's {expression} (parsed on its own, from line 1) at its place in the script."""
+    seen = set()
+
+    def walk(n):
+        if id(n) in seen:
+            return
+        seen.add(id(n))
+        if isinstance(n, A.Node):
+            if n.line is not None:
+                n.col = (col + n.col - 1) if n.line == 1 and n.col is not None else n.col
+                n.line = line + n.line - 1
+            for value in vars(n).values():
+                walk(value)
+        elif isinstance(n, (list, tuple)):
+            for item in n:
+                walk(item)
+        elif isinstance(n, dict):
+            for item in n.values():
+                walk(item)
+    walk(node)
+
+
 class Parser:
     def __init__(self, tokens: list[Token]):
         self.tokens = tokens
@@ -1621,6 +1644,10 @@ class Parser:
             except DSLSyntaxError as exc:
                 raise DSLSyntaxError(f"In t-string {{{source.strip()}}}: {exc.message}",
                                      t.line, t.col) from None
+            before = text[:i + 1]                    # where the { is in the script, so an error
+            line = t.line + before.count("\n")       # inside it points there, not to "line 1"
+            col = (len(before) - before.rfind("\n")) if "\n" in before else t.col + 1 + len(before)
+            _move(expr, line, col)
             if buf:
                 parts.append("".join(buf))
                 buf = []
