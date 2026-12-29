@@ -141,9 +141,9 @@ def render_boxed(parts) -> str:
     for p in parts:
         text = p.get("text", "").strip()
         if p.get("boxed"):
-            top.append("┌" + "─" * (len(text) + 2) + "┐")
+            top.append("╭" + "─" * (len(text) + 2) + "╮")      # rounded corners
             middle.append(f"│ {text} │")
-            bottom.append("└" + "─" * (len(text) + 2) + "┘")
+            bottom.append("╰" + "─" * (len(text) + 2) + "╯")
         else:
             top.append(" " * len(text))
             middle.append(text)

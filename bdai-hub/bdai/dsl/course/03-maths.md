@@ -174,7 +174,7 @@ The brackets only simplify: they never move terms across the `=` or solve the eq
 
 ## A box around the answer: inline sol
 
-`inline sol` draws a **solution box** around the maths, the way an answer is boxed at the end of worked-out maths. Everything after `sol` is an ordinary inline, so `[ ]`, `_`, `@{...}` and a bare `=` work inside it:
+`inline sol` draws a **solution box** (with rounded corners) around the maths, the way an answer is boxed at the end of worked-out maths. Everything after `sol` is an ordinary inline, so `[ ]`, `_`, `@{...}` and a bare `=` work inside it:
 
 ```bdai
 eq = eqtn 2 * x + x = 6 * 2
@@ -184,10 +184,12 @@ inline "so", sol x = @{answer}       # so, then x = 4 in a box
 print("Check:", inline sol sqrt(16) =)
 ```
 
-`trig.solve` and `calc.solve` answers are shown with their letter, `x = π/6, 5π/6` (or `no solution`), so `inline sol @{trig.solve("2sin(x) = 1")}` boxes the whole answer. With `algebra.steps`, only the last step, the answer, gets the box:
+Answers from `algebra.solve`, `trig.solve` and `calc.solve`, and the last line of `algebra.steps`, are boxed **by themselves** in `inline @{...}`, with no `sol` needed. The answers are shown with their letter, `x = π/6, 5π/6` (or `no solution`). With `algebra.steps`, only the last step, the answer, gets the box. `print` shows them as plain text, with no box:
 
 ```bdai
-inline sol @{algebra.steps("2 * x + 2 = 4")}   # each step on its line, x = 1 boxed
+inline @{algebra.steps("2 * x + 2 = 4")}   # each step on its line, x = 1 boxed
+inline @{trig.solve("2sin(x) = 1")}        # x = π/6, 5π/6 boxed
+print(algebra.steps("2 * x + 2 = 4"))      # the working as text: no box
 ```
 
 A variable called `sol` still works: `inline sol + 1` and `inline sol` alone are the letters sol.

@@ -672,6 +672,7 @@ class Interpreter:
             else:                                                      # 2 + 3 is 5; x + 2x stays
                 expr, rhs = T.fold_numbers(shown), [T.fold_numbers(side) for side in shown_rhs]
             box = self.solutions_box(node, expr, rhs, env)
+            answer = box is not None                     # a solve's answers: always in a box
             if box is None:
                 box = T.layout(expr, format_number)
                 for side in rhs:
@@ -687,7 +688,8 @@ class Interpreter:
         finally:
             T.EVALUATE.reset(token)
             T.RAW.reset(raw)
-        return T.MathValue(box, node.boxed)
+        steps = box[0] == "table" and box[2] == "steps"   # algebra.steps: its last line boxed
+        return T.MathValue(box, node.boxed or answer or steps)
 
     def eval_Fixed(self, node, env):
         """price.2f: the number, shown with 2 decimals; a float even with .0f."""
@@ -703,7 +705,8 @@ class Interpreter:
 
     def solutions_box(self, node, expr, rhs, env):
         """inline @{trig.solve(...)} or inline x = @{calc.solve(...)}: x = π/6, 5π/6
-        (no list brackets), or "no solution".  None for any other inline."""
+        (no list brackets), or "no solution", drawn in a box (in inline only:
+        print(trig.solve(...)) is plain text).  None for any other inline."""
         if node.compute or node.simplify:
             return None
         if not rhs and isinstance(node.expr, A.Splice):

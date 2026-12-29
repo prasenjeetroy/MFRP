@@ -2374,23 +2374,25 @@ class InlineVarTests(unittest.TestCase):
         self.assertEqual(parts("sol = 4\ninline sol + 1"), [("sol + 1", False)])      # a variable called sol
         from bdai.dsl.__main__ import render
         self.assertEqual(render(run("inline sol x = 2")["output"][0]).splitlines(),
-                         ["┌───────┐", "│ x = 2 │", "└───────┘"])
+                         ["╭───────╮", "│ x = 2 │", "╰───────╯"])
 
     def test_solution_box_on_the_last_step(self):
         part = run('inline sol @{algebra.steps("2 * x + 2 = 4")}')["output"][0]["parts"][0]
         self.assertEqual((part.get("boxed"), part["sol_line"], len(part["lines"])), (None, 4, 5))
-        self.assertNotIn("sol_line", run('inline @{algebra.steps("x + 2 = 4")}')["output"][0]["parts"][0])
+        self.assertEqual(run('inline @{algebra.steps("x + 2 = 4")}')["output"][0]["parts"][0]["sol_line"], 2)   # sol or not
+        self.assertEqual(output('print(algebra.steps("x + 2 = 4"))')[0].splitlines()[-1], "x = 2")      # print: no box
+        self.assertEqual(output('print(trig.solve("tan(t) = 1"))'), ["[0.785398, 3.926991]"])
         from bdai.dsl.__main__ import render
         shown = render(run('inline sol @{algebra.steps("x + 2 = 4")}')["output"][0]).splitlines()
         self.assertEqual(shown, ["Solve x + 2 = 4", "Everything on one side: x − 2 = 0",
-                                 "┌───────┐", "│ x = 2 │", "└───────┘"])
+                                 "╭───────╮", "│ x = 2 │", "╰───────╯"])
 
     def test_solution_box_on_algebra_answers(self):
         shown = lambda src: [(p["text"], p.get("boxed", False)) for p in run(src)["output"][-1]["parts"]]
         self.assertEqual(shown('inline sol @{algebra.solve("x ** 2 = 4")}'), [("x = −2, 2", True)])
         self.assertEqual(shown('inline sol @{algebra.solve("x ** 2 = -4")}'), [("x = −2i, 2i", True)])
         self.assertEqual(shown('inline sol @{algebra.solve(["x + y = 3", "x - y = 1"])}'), [("x = 2, y = 1", True)])
-        self.assertEqual(shown('inline @{algebra.solve(eqtn x + y = 3 = 2 * x - y)}'), [("x = 2, y = 1", False)])
+        self.assertEqual(shown('inline @{algebra.solve(eqtn x + y = 3 = 2 * x - y)}'), [("x = 2, y = 1", True)])   # boxed in inline, even without sol
         self.assertEqual(shown('inline sol @{algebra.solve("x + 1 = x")}'), [("no solution", True)])
         self.assertEqual(shown('inline sol @{algebra.solve("2x + 3y = 6", "x")}'), [("x = −3y/2 + 3", True)])
         self.assertEqual(shown('c = inline_const\ninline sol @{algebra.solve("3x + c = 6")}'), [("x = −c/3 + 2", True)])
@@ -2405,7 +2407,8 @@ class InlineVarTests(unittest.TestCase):
             return [(p["text"], p.get("boxed", False)) for p in r["output"][-1]["parts"]]
         self.assertEqual(shown('inline sol @{trig.solve("sin(x) = 0.5")}'), [("x = π/6, 5π/6", True)])
         self.assertEqual(shown('inline sol x = @{trig.solve("sin(x) = 0.5")}'), [("x = π/6, 5π/6", True)])
-        self.assertEqual(shown('inline @{trig.solve("tan(t) = 1")}'), [("t = π/4, 5π/4", False)])
+        self.assertEqual(shown('inline @{trig.solve("tan(t) = 1")}'), [("t = π/4, 5π/4", True)])
+        self.assertEqual(shown('inline x = @{calc.solve("x ** 3 = 8")}')[0][1], True)
         self.assertEqual(shown('inline sol @{calc.solve("exp(x) = 5")}'), [("x = 1.609438", True)])
         self.assertEqual(shown('inline sol x = @{calc.solve("x ** 3 - 2 * x = 1")}'),
                          [("x = −1, −0.618034, 1.618034", True)])

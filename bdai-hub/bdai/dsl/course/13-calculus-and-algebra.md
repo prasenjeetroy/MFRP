@@ -93,8 +93,7 @@ An equation made with `eqtn` works too, and it can use your formulas: with `x = 
 
 ```bdai
 print(trig.solve("2sin(x) = 1"))          # [0.523599, 2.617994]
-inline @{trig.solve("2sin(x) = 1")}       # x = π/6, 5π/6
-inline sol @{trig.solve("2sin(x) = 1")}   # the same, in a solution box
+inline @{trig.solve("2sin(x) = 1")}       # x = π/6, 5π/6, in a solution box
 print(trig.solve("sin(x) = cos(x)", [0, 10]))
 ```
 
@@ -103,11 +102,11 @@ print(trig.solve("sin(x) = cos(x)", [0, 10]))
 ```bdai
 print(calc.solve("exp(x) = 5"))           # [1.609438]
 print(calc.solve("x = cos(x)"))           # [0.739085]
-inline sol @{calc.solve("exp(x) = 5")}    # x = 1.609438, boxed
-inline sol @{trig.solve("sin(x) = 2")}    # no solution
+inline @{calc.solve("exp(x) = 5")}        # x = 1.609438, boxed
+inline @{trig.solve("sin(x) = 2")}        # no solution, boxed
 ```
 
-In `inline`, an answer from `algebra.solve`, `trig.solve` or `calc.solve` shows as `x = π/6, 5π/6` with its letter, without list brackets, and `no solution` when the list is empty. `inline sol` boxes it. A differential equation's answer is a function, so show one of its values: `inline sol y(1) =`.
+In `inline`, an answer from `algebra.solve`, `trig.solve` or `calc.solve` shows as `x = π/6, 5π/6` with its letter, without list brackets, and `no solution` when the list is empty, in a solution box (`print` shows the plain list, with no box). A differential equation's answer is a function, so show one of its values: `inline sol y(1) =`.
 
 Give it a **differential equation** with where it starts and the values there, and it gives back the function. `y'` is the derivative (`dy/dx` works too); for `y''` give two starting values, `y` and `y'`:
 
