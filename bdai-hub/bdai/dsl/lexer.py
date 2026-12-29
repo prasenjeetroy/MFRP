@@ -32,9 +32,10 @@ A line starting with `*{{` continues the line above, like `|>` and `.`.
 `t"Hi {name}"` is a TEMPLATE token: the text between the quotes, which the
 parser splits into plain text and the {expressions} to fill in.
 
-`@# ... #@` (or `&# ... #&`) is a LONG COMMENT: everything from @# to the
-next #@ is skipped, over as many lines as it takes or within one line, and
-the code after #@ runs as usual:  x = 1 @# note #@ + 2  is x = 3.
+`/# ... #/` is a LONG COMMENT: everything from /# to the next #/ is skipped,
+over as many lines as it takes or within one line, and the code after #/ runs
+as usual:  x = 1 /# note #/ + 2  is x = 3.  (The old @# ... #@ and &# ... #&
+are SyntaxErrors that point to /#.)
 
 Three quotes (three ' or three ") make a LONG STRING, as in Python: they can run over
 several lines and hold ' and " freely.  t and three quotes is a long template.
@@ -65,7 +66,7 @@ KEYWORDS = {
 
 # Longest operators first, so "**" is matched before "*".
 OPERATORS = [
-    "\\\\", "+/-", "*{{", "}}*", "==>", "-->", "|>", "=>", "->", "**", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
+    "\\\\", "+/-", "*{{", "}}*", "==>", "-->", "|>", "=>", "->", "**", "===", "!==", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
     "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}",
     ",", ":", ".", ";", "!", "?", "@", "±",
 ]
@@ -135,8 +136,10 @@ class Lexer:
             line, col = self.line, self.col
             if ch in " \t\r":
                 self.advance()
+            elif ch == "/" and self.peek(1) == "#":
+                self._long_comment(line, col)
             elif ch in "&@" and self.peek(1) == "#":
-                self._long_comment(line, col, ch)
+                raise DSLSyntaxError(f"Long comments are written /# ... #/ now (not {ch}# ... #{ch})", line, col)
             elif ch == "#":
                 while self.peek() and self.peek() != "\n":
                     self.advance()
@@ -177,11 +180,11 @@ class Lexer:
         self.add("EOF", None, self.line, self.col)
         return self.tokens
 
-    def _long_comment(self, line, col, mark="@"):
-        """@# ... #@ or &# ... #& -- skip it all, keeping the line count right."""
-        end = self.src.find("#" + mark, self.pos + 2)
+    def _long_comment(self, line, col):
+        """/# ... #/ -- skip it all, keeping the line count right."""
+        end = self.src.find("#/", self.pos + 2)
         if end < 0:
-            raise DSLSyntaxError(f"This long comment has no end: close {mark}# with #{mark}", line, col)
+            raise DSLSyntaxError("This long comment has no end: close /# with #/", line, col)
         while self.pos < end + 2:
             self.advance()
 
@@ -219,8 +222,8 @@ class Lexer:
             ch = self.src[i]
             if ch in " \t\r\n":
                 i += 1
-            elif self.src.startswith("&#", i) or self.src.startswith("@#", i):
-                end = self.src.find("#" + ch, i + 2)
+            elif self.src.startswith("/#", i):
+                end = self.src.find("#/", i + 2)
                 i = len(self.src) if end < 0 else end + 2
             elif ch == "#":
                 while i < len(self.src) and self.src[i] != "\n":

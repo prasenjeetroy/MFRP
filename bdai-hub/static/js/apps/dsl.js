@@ -684,8 +684,8 @@ err("Bad input")    # red, stops (try/except can catch it)
 err(true, "Odd")    # red, but carries on
 num(n"pi")          # 3.14159...; also n"e", n"tau"
 num(n{name})        # the number name in a variable, e.g. a parameter
-@# a long comment, over lines
-   or inside one #@
+/# a long comment, over lines
+   or inside one #/
 s = '''a long string
 over two lines'''
 while x > 0 { x -= 1 }
@@ -726,6 +726,7 @@ group Dog --> @constructor(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof
 err_name BothNeg(a, b) { *{{if Error((a and b) < 0) print("Both negative")}}* }
 (a and b) < 0       # both below 0; (a or b) < 0: either one
 0 <= x <= 10        # chained, as in Python: 0 <= x and x <= 10
+3 == "3"            # true: loose, as in JavaScript; 3 === "3" is false (strict)
 BothNeg(x, -2)      # runs the stored check: true if it fired
 y = ? "N: " input_type = num *{{if BothNeg(y, x)}}*
 z = 3 + 4i          # complex: i * i = -1; abs(z) is 5, conj(z), z.real

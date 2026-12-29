@@ -350,12 +350,14 @@ class LongStringAndCommentTests(unittest.TestCase):
         self.assertEqual(error_of("print(\'\'\'a\nb\'\'\')\nbad here")["line"], 3)
 
     def test_at_comments(self):
-        self.assertEqual(output("x = 1 @# note #@ + 2\nprint(x)"), ["3"])
-        self.assertEqual(output("@# many\n  lines\n#@\nprint(3)"), ["3"])
-        self.assertEqual(output("@#print(1)#@ print(2)"), ["2"])
-        self.assertEqual(output("x = 1 &# old #& + 1\nprint(x)"), ["2"])
-        self.assertEqual(output('print("@# kept #@")'), ["@# kept #@"])
-        self.assertIn("close @# with #@", error_of("@# open\nprint(1)")["message"])
+        self.assertEqual(output("x = 1 /# note #/ + 2\nprint(x)"), ["3"])
+        self.assertEqual(output("/# many\n  lines\n#/\nprint(3)"), ["3"])
+        self.assertEqual(output("/#print(1)#/ print(2)"), ["2"])
+        self.assertEqual(output("x = 8 / 2 /# half #/\nprint(x)"), ["4"])
+        self.assertEqual(output('print("/# kept #/")'), ["/# kept #/"])
+        self.assertIn("close /# with #/", error_of("/# open\nprint(1)")["message"])
+        for old in ("x = 1 @# note #@ + 2", "x = 1 &# old #& + 1"):
+            self.assertIn("written /# ... #/ now", error_of(old)["message"])
 
 
 class ContextualKeywordTests(unittest.TestCase):
@@ -725,6 +727,25 @@ def timeline(src):
         raise AssertionError(r["error"]["pretty"])
     return [o["text"] if o["type"] == "text" else f"+{o['ms']:g}" if o["type"] == "wait" else "|"
             for o in r["output"]]
+
+
+class LooseAndStrictEqualityTests(unittest.TestCase):
+    def test_the_examples_from_the_request(self):
+        src = 'cmp1 = 3 == "3"\ncmp2 = 3 === "3"\ncmp3 = "" == 0\ncmp4 = "" === 0\nprint(cmp1, cmp2, cmp3, cmp4)'
+        self.assertEqual(output(src), ["true false true false"])
+
+    def test_javascript_rules(self):
+        self.assertEqual(output('print(3 != "3", 3 !== "3", 3 === 3.0, true == 1, true === 1, "0" == false)'),
+                         ["false true true true false true"])
+        self.assertEqual(output('print(null == undefined, null === undefined, null == 0, null == false, NaN == NaN, NaN !== NaN)'),
+                         ["true false false false false true"])
+        self.assertEqual(output('print("abc" == 0, " 3 " == 3, "1e3" == 1000, "1_000" == 1000, "Infinity" == inf)'),
+                         ["false true true false true"])
+        self.assertEqual(output('print([1, 2] == [1, 2], [1] === [1], {a: 1} == {a: 1}, "a" === "a", [1] == 1)'),
+                         ["true true true true false"])                 # contents, not "the same object"
+
+    def test_shown_in_inline(self):
+        self.assertEqual([o["text"] for o in run("inline a === b\ninline a !== b")["output"]], ["a ≡ b", "a ≢ b"])
 
 
 class FixedDecimalTests(unittest.TestCase):
@@ -1152,7 +1173,7 @@ if __name__ == "__main__":
 
 
 class Part2Tests(unittest.TestCase):
-    """Multi-blink, for k, v, typed parameters, try/except, err/warn, n"pi", &# #&."""
+    """Multi-blink, for k, v, typed parameters, try/except, err/warn, n"pi", /# #/."""
 
     def shown(self, source):
         """The console as one string: inline text joined, each wait as [ms]."""
@@ -1272,10 +1293,10 @@ class Part2Tests(unittest.TestCase):
         self.assertEqual(output('n = 1\nif n{print("block")}'), ["block"])
 
     def test_long_comments(self):
-        self.assertEqual(output('&# a long\ncomment # with a hash\nover lines #&\nprint("hi" &# here #&)\nprint(2)'),
+        self.assertEqual(output('/# a long\ncomment # with a hash\nover lines #/\nprint("hi" /# here #/)\nprint(2)'),
                          ["hi", "2"])
-        self.assertEqual(error_of('print(1)\n&# not closed')["line"], 2)
-        self.assertEqual(error_of('&# one\ntwo #&\nprint(x)')["line"], 3)    # lines still count
+        self.assertEqual(error_of('print(1)\n/# not closed')["line"], 2)
+        self.assertEqual(error_of('/# one\ntwo #/\nprint(x)')["line"], 3)    # lines still count
 
 
 class Part3Tests(unittest.TestCase):
@@ -2106,9 +2127,9 @@ class SpecialValueTests(unittest.TestCase):
     def test_null_undefined_nan(self):
         self.assertEqual(output("print(type(null), type(undefined), type(NaN), null, undefined, NaN)"),
                          ["null_type undefined number null undefined NaN"])
-        self.assertEqual(output('print(undefined == undefined, undefined == null, NaN == NaN, '
+        self.assertEqual(output('print(undefined == undefined, undefined == null, undefined === null, NaN == NaN, '
                                 'isinstance(null, "null_type"), isinstance(null, "null"))'),
-                         ["true false false true true"])
+                         ["true true false false true true"])           # == loose, === strict, as in JavaScript
         self.assertEqual(output('if not undefined and not NaN and not null { print("all falsy") }'), ["all falsy"])
         self.assertEqual(output("print([undefined, NaN], {a: undefined}, sqrt(NaN))"), ["[undefined, NaN] {a: undefined} NaN"])
         self.assertIn("can't go in JSON", error_of("print({a: undefined}.dumps())")["message"])

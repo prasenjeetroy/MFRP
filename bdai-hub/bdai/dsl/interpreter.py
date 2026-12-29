@@ -256,6 +256,44 @@ class ErrorText(str):
     called, so err("...") raises an error there too, as everywhere else."""
 
 
+def js_number(text):
+    """A string as a number, the way JavaScript's == reads it: "" is 0,
+    " 3 " is 3, "Infinity" is inf, anything else that isn't a number is NaN."""
+    text = text.strip()
+    if text == "":
+        return 0
+    if text.lstrip("+-") == "Infinity":
+        return float("-inf") if text.startswith("-") else float("inf")
+    if "_" in text or any(w in text.lower() for w in ("inf", "nan")):
+        return float("nan")
+    try:
+        return int(text) if text.lstrip("+-").isdigit() else float(text)
+    except ValueError:
+        return float("nan")
+
+
+def loose_equal(a, b):
+    """a == b, JavaScript's loose rules: 3 == "3" and "" == 0 and true == 1 are
+    true (the string or bool becomes a number), null == undefined is true and
+    each equals nothing else, and NaN equals nothing.  Lists, dicts and the rest
+    are equal when their contents are."""
+    a_none, b_none = a is None or a is UNDEFINED, b is None or b is UNDEFINED
+    if a_none or b_none:
+        return a_none and b_none
+    if isinstance(a, bool) and isinstance(b, bool):
+        return a == b
+    if isinstance(a, bool):
+        return loose_equal(int(a), b)
+    if isinstance(b, bool):
+        return loose_equal(a, int(b))
+    num = (int, float)
+    if isinstance(a, num) and isinstance(b, str):
+        return a == js_number(b)
+    if isinstance(a, str) and isinstance(b, num):
+        return js_number(a) == b
+    return a == b
+
+
 class FixedFloat(float):
     """price.2f: a float that is shown with that many decimals (3.10, and 3 for
     .0f).  Only the showing changes: it keeps every decimal, so 2.6.0f shows 3
@@ -1335,6 +1373,11 @@ class Interpreter:
         return result
 
     def binary_op(self, node, op, a, b):
+        if op in ("===", "!=="):                        # strict: the same kind of value, and equal
+            same = type_name(a) == type_name(b) and (
+                to_str(a, True) == to_str(b, True) if isinstance(a, S.Symbolic)
+                else truthy(self.binary_op(node, "==", a, b)))
+            return same if op == "===" else not same
         if op == "in" and isinstance(b, S.Terms):       # n in terms(x)
             try:
                 return S.express(a, b)
@@ -1422,9 +1465,9 @@ class Interpreter:
                                      "ValueError")
                 return result
             elif op == "==":
-                return a == b
+                return loose_equal(a, b)
             elif op == "!=":
-                return a != b
+                return not loose_equal(a, b)
             elif op in ("<", ">", "<=", ">="):
                 if is_num or (isinstance(a, str) and isinstance(b, str)) \
                         or (isinstance(a, tuple) and isinstance(b, tuple)):

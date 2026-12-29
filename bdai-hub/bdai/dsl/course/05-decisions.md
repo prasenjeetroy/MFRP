@@ -24,6 +24,15 @@ There is one way to write "else if": `elif`.
 
 `==` equal, `!=` not equal, `<`, `>`, `<=`, `>=`, and `in` (is it inside a list, set, dict or text?). Join conditions with `and`, `or` and `not`.
 
+`==` is **loose**, as in JavaScript: a string or a bool is turned into a number before comparing with a number, so `3 == "3"` and `"" == 0` and `true == 1` are true. `===` is **strict**: the two must also be the same kind of value, so `3 === "3"` is false. `!=` and `!==` are their opposites:
+
+```bdai
+print(3 == "3", 3 === "3")       # true false
+print("" == 0, "" === 0)         # true false
+print(null == undefined, null === undefined, NaN == NaN)   # true false false
+print([1, 2] == [1, 2])          # true: lists and dicts compare their contents
+```
+
 **Chains** work as in Python, so you can write a range the way you would in maths:
 
 ```bdai

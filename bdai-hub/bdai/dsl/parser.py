@@ -54,7 +54,8 @@ positions, so older scripts that use them as variable names still work.
     or         := and ("or" and)*
     and        := not ("and" not)*
     not        := "not" not | comparison
-    comparison := sum (("==" | "!=" | "<" | ">" | "<=" | ">=" | "in") sum)*
+    comparison := sum (("==" | "!=" | "===" | "!==" | "<" | ">" | "<=" | ">=" | "in") sum)*
+                  == and != are loose (3 == "3"), === and !== strict (same kind too), as in JavaScript
                   (a and b) < 0 is a < 0 and b < 0: a bracketed and/or group spreads
     sum        := product (("+" | "-" | "!") product)*     ! is set intersection
     product    := unary (("*" | "/" | "%" | "@") unary)*   @ is matrix product
@@ -78,7 +79,7 @@ from .datatypes import Key
 from .errors import ERROR_TYPES, DSLSyntaxError
 from .lexer import Token, tokenize
 
-COMPARISON_OPS = ("==", "!=", "<", ">", "<=", ">=")
+COMPARISON_OPS = ("===", "!==", "==", "!=", "<", ">", "<=", ">=")
 ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=")
 INPUT_TYPES = ("str", "int", "float", "number", "num", "bool")
 

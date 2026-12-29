@@ -40,13 +40,13 @@ GREEK = {
     "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ",
     "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω", "inf": "∞", "infinity": "∞",
 }
-COMPARE = {"==": "=", "!=": "≠", "<": "<", ">": ">", "<=": "≤", ">=": "≥", "in": "∈"}
+COMPARE = {"==": "=", "!=": "≠", "===": "≡", "!==": "≢", "<": "<", ">": ">", "<=": "≤", ">=": "≥", "in": "∈"}
 FUNCTIONS = {"sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "erf", "max", "min",
              "gcd", "lcm", "sign", "mean", "median", "sum", "det"}
 INVERSE = {"asin": "sin", "acos": "cos", "atan": "tan", "asinh": "sinh", "acosh": "cosh", "atanh": "tanh"}
 SUPER = str.maketrans("0123456789+-−=()niaxykT", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱᵃˣʸᵏᵀ")
 SUB = str.maketrans("0123456789+-−=()aeioxnkmt", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑᵢₒₓₙₖₘₜ")
-SPACED = {"+", "−", "±", "⇒", "⇔", "⇐", "=", "≠", "<", ">", "≤", "≥", "≈", "∈", "∧", "∨", "→", "↦", "×", "mod"}
+SPACED = {"+", "−", "±", "⇒", "⇔", "⇐", "=", "≠", "≡", "≢", "<", ">", "≤", "≥", "≈", "∈", "∧", "∨", "→", "↦", "×", "mod"}
 APPLY = "\u2061"          # the invisible "function application" sign of MathML
 ARROWS = {"=>": "⇒", "->": "→", "<=>": "⇔", "<=": "⇐"}     # inline "=>", x = 2
 
