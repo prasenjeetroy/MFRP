@@ -1070,10 +1070,29 @@ class Interpreter:
             instance.fields[name] = None if default is None else self.eval(default, group.closure)
         if "__cstr__" in group.methods:
             self.call(group.bind(instance, "__cstr__"), args, node, named)
-        elif args or named:
-            self.error(node, f"{group.name} has no __cstr__ (constructor), so it takes no values "
-                             f"(got {len(args) + len(named or {})})")
+        else:
+            self.default_cstr(group, instance, args, named or {}, node)
         return instance
+
+    def default_cstr(self, group, instance, args, named, node):
+        """The __cstr__ every group has when it doesn't write one: the values
+        fill the fields in order (Point(3, 4) sets x and y), or by name
+        (Point(y = 4)); a field left out keeps its default."""
+        names = [name for name, _ in group.fields]
+        shown = f"{group.name}({', '.join(names)})"
+        if len(args) > len(names):
+            self.error(node, f"{shown} takes at most {len(names)} value{'' if len(names) == 1 else 's'}, got {len(args)}"
+                       + ("" if names else f": {group.name} has no fields, so write {group.name}()"))
+        for name, value in zip(names, args):
+            instance.fields[name] = value
+        for name, value in named.items():
+            name = str.__str__(name) if isinstance(name, str) else name
+            if name not in names:
+                self.error(node, f"{group.name} has no field called '{name}'. Its fields: "
+                                 f"{', '.join(names) or 'none'}" + suggest(name, names))
+            if names.index(name) < len(args):
+                self.error(node, f"{group.name} got '{name}' twice")
+            instance.fields[name] = value
 
     def exec_ModuleDecl(self, node, env):
         """module name : start ... end -- nothing runs yet: name.run() runs the body."""

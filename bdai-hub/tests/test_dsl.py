@@ -283,7 +283,7 @@ print(GroupName(7).prm)"""
 
     def test_group_errors(self):
         cases = {
-            "group G { }\nG(1)": "no __cstr__",
+            "group G { }\nG(1)": "has no fields, so write g()",
             "group G { @cstr(a) { } }\nG()": "takes 1 arguments",
             "group G { let a = 1 }\nprint(G().b)": "has no field 'b'",
             "group G { print(1) }": "inside a group",
@@ -737,11 +737,24 @@ class GroupAtMethodTests(unittest.TestCase):
         for spelling in ("@cstr(n)", "@constructor(n)", "@__cstr__(n)"):
             self.assertEqual(output(f"group C {{ {spelling} {{ self.n = n }} }}\nprint(C(2).n)"), ["2"], spelling)
 
+    def test_default_cstr_fills_the_fields(self):
+        src = ('group Point {\n  x = 0\n  y = 0\n  @show() ==> print(t"({self.x}, {self.y})")\n}\n'
+               'Point(3, 4).show()\nPoint(y = 4).show()\nPoint().show()\nPoint(1).show()')
+        self.assertEqual(output(src), ["(3, 4)", "(0, 4)", "(0, 0)", "(1, 0)"])
+        self.assertEqual(output("group Q --> a = 1; b = 2; @sum() ==> self.a + self.b\nprint(Q(10).sum(), Q(b = 5).sum())"),
+                         ["12 6"])
+        self.assertEqual(output("group L { items = [] }\na = L()\na.items.send(1)\nprint(L().items)"), ["[]"])
+
+    def test_default_cstr_mistakes(self):
+        self.assertIn("P(x) takes at most 1 value, got 2", error_of("group P { x = 0 }\nP(1, 2)")["message"])
+        self.assertIn("no field called 'z'", error_of("group P { x = 0 }\nP(z = 1)")["message"])
+        self.assertIn("got 'x' twice", error_of("group P { x = 0 }\nP(1, x = 2)")["message"])
+
     def test_old_spellings_say_what_to_write(self):
         self.assertIn("@show(...)", error_of("group A {\n  define show() { print(1) }\n}")["message"])
         self.assertIn("@cstr(...)", error_of("group A {\n  define __constructor__(x) { }\n}")["message"])
         self.assertIn("__cstr__", error_of("group A { @__constructor__(x) { } }")["message"])
-        self.assertIn("no __cstr__", error_of("group D { x = 1 }\nD(3)")["message"])
+        self.assertEqual(output("group D { x = 1 }\nprint(D(3).x)"), ["3"])     # the default __cstr__
         self.assertEqual(output("define twice(n) { return n * 2 }\nprint(twice(4))"), ["8"])   # define stays outside groups
 
 

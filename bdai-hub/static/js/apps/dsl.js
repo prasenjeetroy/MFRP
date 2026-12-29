@@ -724,6 +724,7 @@ group Point {       # like a class
 }
 group Dog --> @cstr(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof")
                     # one-line group: @ is a method
+group Size { width = 1; height = 1 }   # no @cstr: Size(3, 4) or Size(height = 5) fills the fields
 err_name BothNeg(a, b) { *{{if Error((a and b) < 0) print("Both negative")}}* }
 (a and b) < 0       # both below 0; (a or b) < 0: either one
 0 <= x <= 10        # chained, as in Python: 0 <= x and x <= 10

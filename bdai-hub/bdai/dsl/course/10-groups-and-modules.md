@@ -46,7 +46,20 @@ p = Point(3, 4)
 print(p.dist(), p.moved(1).x)        # 5 4
 ```
 
-`@cstr`, `@constructor` and `@__cstr__` all mean the constructor. A group without one takes no values: `Dog()`.
+`@cstr`, `@constructor` and `@__cstr__` all mean the constructor.
+
+A group that doesn't write a `__cstr__` still has one: the **default `__cstr__`** fills the fields in the order they are written, or by name, and a field left out keeps its default:
+
+```bdai
+group Size {
+  width = 1
+  height = 1
+  @area() ==> self.width * self.height
+}
+print(Size(3, 4).area())        # 12: width = 3, height = 4
+print(Size(height = 5).area())  # 5: width keeps its default, 1
+print(Size().area())            # 1
+```
 
 A short group fits on **one line**: members are separated by `;`:
 
