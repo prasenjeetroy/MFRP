@@ -727,6 +727,7 @@ err_name BothNeg(a, b) { *{{if Error((a and b) < 0) print("Both negative")}}* }
 (a and b) < 0       # both below 0; (a or b) < 0: either one
 0 <= x <= 10        # chained, as in Python: 0 <= x and x <= 10
 3 == "3"            # true: loose, as in JavaScript; 3 === "3" is false (strict)
+d.indent(2)         # the dict one entry a line (still a dict); j.indent(2) for JSON
 BothNeg(x, -2)      # runs the stored check: true if it fired
 y = ? "N: " input_type = num *{{if BothNeg(y, x)}}*
 z = 3 + 4i          # complex: i * i = -1; abs(z) is 5, conj(z), z.real

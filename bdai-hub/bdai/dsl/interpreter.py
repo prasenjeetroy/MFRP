@@ -454,10 +454,25 @@ def to_str(value, nested: bool = False) -> str:
         inner = ", ".join(to_str(v, True) for v in value)
         return f"({inner},)" if len(value) == 1 else f"({inner})"
     if isinstance(value, dict):
+        if getattr(value, "indent", None) is not None:
+            return indented(value, value.indent)            # d.indent(2): one entry a line
         return "{" + ", ".join(f"{to_str(k, True)}: {to_str(v, True)}" for k, v in value.items()) + "}"
     if hasattr(value, "dsl_str"):
         return value.dsl_str(nested)
     return repr(value)
+
+
+def indented(value, width, level=0) -> str:
+    """d.indent(2): a dict one entry a line; nested dicts, and lists holding
+    dicts or lists, are laid out the same way, one level further in."""
+    pad, inner = " " * (width * level), " " * (width * (level + 1))
+    if isinstance(value, dict) and value:
+        rows = [f"{inner}{to_str(k, True)}: {indented(v, width, level + 1)}" for k, v in value.items()]
+        return "{\n" + ",\n".join(rows) + "\n" + pad + "}"
+    if isinstance(value, list) and any(isinstance(v, (dict, list)) and v for v in value):
+        rows = [inner + indented(v, width, level + 1) for v in value]
+        return "[\n" + ",\n".join(rows) + "\n" + pad + "]"
+    return to_str(value, True)
 
 
 def type_name(value) -> str:
@@ -1041,6 +1056,10 @@ class Interpreter:
                 self.error(node, "time([...]) gives a wait for each thing to show, so show a list", "TypeError")
             self.pause(node, ms)
 
+    def eval_GroupDecl(self, node, env):
+        """group Name { ... } as a value, e.g. in a dict: {"cls": group Point { ... }}."""
+        return Group(node.name, node.fields, {m.name: m for m in node.methods}, env, self.file)
+
     def exec_GroupDecl(self, node, env):
         methods = {m.name: m for m in node.methods}
         env.define(node.name, Group(node.name, node.fields, methods, env, self.file))
@@ -1219,6 +1238,9 @@ class Interpreter:
                     check_key(key)
                 except DSLRuntimeError as exc:
                     self.error(node, exc.message, exc.error_type)
+            if isinstance(value, A.FnLit) and value.name == "<lambda>" and isinstance(key, str):
+                value = A.FnLit(value.params, value.body, str.__str__(key), value.checks,
+                                line=value.line, col=value.col)   # {method: define() { }}: named method
             out[key] = self.eval(value, env)
         return out
 

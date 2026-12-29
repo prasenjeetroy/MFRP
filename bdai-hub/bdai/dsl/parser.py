@@ -1185,6 +1185,9 @@ class Parser:
         if self.check("IDENT", "animate") and self.animate_ahead():
             self.advance()                       # animate { ... }: an animation (played as a statement)
             return self.animate_body(t)
+        if self.check("IDENT", "group") and self.peek_tok().type == "IDENT" \
+                and self.peek_tok(2).type == "OP" and self.peek_tok(2).value in ("{", "-->"):
+            return self.group_stmt()             # {"cls": group Point { ... }}: a group as a value
         if self.check_op(",") and self.i > 0:
             prev = self.tokens[self.i - 1]
             if prev.type == "OP" and prev.value == ",":

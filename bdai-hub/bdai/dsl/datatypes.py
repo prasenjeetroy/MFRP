@@ -705,6 +705,31 @@ def _j_parse(interp, j, args, node):
     return from_json(j.text)
 
 
+def _indent_width(args, kind):
+    n = args[0] if args else 2
+    if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= 10:
+        raise DSLRuntimeError(f"{kind}.indent(n) takes a whole number of spaces, 0 to 10, like indent(2)",
+                              error_type="ValueError")
+    return n
+
+
+@_method(DICT_METHODS, "indent", 0, 1, "dict.indent(n = 2) -- the same dict, shown one entry a line, "
+                                       "indented n spaces (nested dicts and lists too). It stays a dict; "
+                                       "its values can be anything: numbers, functions, groups.")
+def _d_indent(interp, d, args, node):
+    import copy
+    out = copy.copy(d)                          # still a dict (or a record): only how it prints changes
+    out.indent = _indent_width(args, "dict")
+    return out
+
+
+@_method(JSON_METHODS, "indent", 0, 1, "json.indent(n = 2) -- the same JSON, laid out one entry a line, "
+                                       "indented n spaces. It stays JSON.")
+def _j_indent(interp, j, args, node):
+    import json as _json
+    return JSONValue(_json.dumps(_json.loads(j.text), indent=_indent_width(args, "json"), ensure_ascii=False))
+
+
 @_method(DICT_METHODS, "clear", 0, doc="dict.clear() -- remove every entry; gives the dict back.")
 def _d_clear(interp, d, args, node):
     d.clear()

@@ -729,6 +729,37 @@ def timeline(src):
             for o in r["output"]]
 
 
+class IndentTests(unittest.TestCase):
+    def test_the_example_from_the_request(self):
+        r = run("my_dict = {a: 10, b: 2, c: 3}\nprint(my_dict.indent(2))\nprint(my_dict, type(my_dict.indent(2)), my_dict.indent(2).a)")
+        self.assertEqual([o["text"] for o in r["output"]], ["{\n  a: 10,\n  b: 2,\n  c: 3\n}", "{a: 10, b: 2, c: 3} dict 10"])
+
+    def test_nested_json_and_mistakes(self):
+        self.assertEqual(output('print({info: {age: 9}, tags: [{x: 1}], nums: [1, 2], e: {}}.indent(1))'),
+                         ["{\n info: {\n  age: 9\n },\n tags: [\n  {\n   x: 1\n  }\n ],\n nums: [1, 2],\n e: {}\n}"])
+        self.assertEqual(output('j = JSON {"a": [1]}\nprint(j.indent(2), type(j.indent()))'),
+                         ['{\n  "a": [\n    1\n  ]\n} json'])
+        self.assertIn("0 to 10", error_of("print({a: 1}.indent(11))")["message"])
+        self.assertEqual(output("d = {indent: 5}\nprint(d.indent)"), ["5"])          # a key comes first
+
+    def test_functions_and_groups_as_values(self):
+        src = """tools = {
+  scale: 10,
+  method: define(n) {
+    return n * this.scale
+  },
+  "cls": group Point {
+    x = 0
+    @show() { print("Point at", self.x) }
+  },
+}
+print(tools.method(3))
+tools["cls"]().show()
+print(tools.indent(2))"""
+        self.assertEqual(output(src), ["30", "Point at 0",
+                                       '{\n  scale: 10,\n  method: <function method(n)>,\n  "cls": <group Point>\n}'])
+
+
 class LooseAndStrictEqualityTests(unittest.TestCase):
     def test_the_examples_from_the_request(self):
         src = 'cmp1 = 3 == "3"\ncmp2 = 3 === "3"\ncmp3 = "" == 0\ncmp4 = "" === 0\nprint(cmp1, cmp2, cmp3, cmp4)'

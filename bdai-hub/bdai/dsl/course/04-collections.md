@@ -100,6 +100,40 @@ shop = {
 shop.show()          # Total: 60
 ```
 
+A value can be anything, even a function written with `define(...) { }` or a whole `group`. A function stored in a dict is called with a dot, and a group with brackets:
+
+```bdai
+tools = {
+  scale: 10,
+  method: define(n) {
+    return n * this.scale
+  },
+  "cls": group Point {
+    x = 0
+    @show() { print("Point at", self.x) }
+  },
+}
+print(tools.method(3))       # 30
+p = tools["cls"]()
+p.show()                     # Point at 0
+```
+
+`.indent(n)` shows a dict one entry a line, indented `n` spaces (2 if you leave it out). It is still the same dict, so it can be used as before; only how it prints changes. Nested dicts and lists are laid out too:
+
+```bdai
+my_dict = {a: 10, b: 2, c: 3}
+print(my_dict.indent(2))
+/#
+shows
+{
+  a: 10,
+  b: 2,
+  c: 3
+}
+#/
+print(type(my_dict.indent(2)), my_dict.indent(2).a)    # dict 10
+```
+
 ## Tuples
 
 A tuple is like a list that can't change, so it can be a dict key. One item needs a comma: `(4,)` is a tuple, `(4)` is just 4.
@@ -121,6 +155,7 @@ json_dict = JSON {"a": 1, "list": [true, null]}
 python_dict = json_dict.parse()
 print(python_dict["a"])
 print({'a': 2, b: 3,}.dumps())          # {"a": 2, "b": 3}
+print(json_dict.indent(2))               # still JSON, one entry a line
 ```
 
 ## Matrices
