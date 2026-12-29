@@ -84,6 +84,23 @@ use geometry          # copy every member in
 print(area(5, 5))
 ```
 
+To bring in only some members, use `from name --> member1, member2` after `run()`. They are then used without the module's name, and the module's name itself is hidden, so nothing else comes in by accident. Add `self` to the list to keep the module's name too, for the other members:
+
+```bdai
+module tools : start
+  factor = 10
+  define scale(n) { return n * factor }
+  define twice(n) { return n * 2 }
+  define half(n) { return n / 2 }
+end
+tools.run()
+from tools --> scale, twice, self
+print(scale(3), twice(4))      # 30 8: no tools. needed
+print(tools.half(4))           # 2: the rest, through tools
+```
+
+Without `self` (`from tools --> scale, twice`), `tools.half(4)` is an error that says to add `self`.
+
 Writing a module doesn't run it: the code between `start` and `end` waits until you call `name.run()`. Until then, `name.area` or `use name` is an error that says to call `run()` first. After `run()`, whatever the module defined (functions, `let` values, interfaces) is kept under its name, so names inside it don't clash with names outside, and `use` copies them all in when you want them without the prefix. `run()` gives back the module, so `geometry.run().area(2, 3)` works, and calling it again starts the module afresh. A module can't define its own `run`.
 
 An animation toolkit:

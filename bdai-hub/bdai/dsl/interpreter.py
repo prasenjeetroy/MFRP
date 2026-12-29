@@ -194,6 +194,15 @@ class Animation:
         return "<animation>"
 
 
+class HiddenModule:
+    """A module's name after `from tools --> greet` (without self): using
+    tools itself is an error that says to add self."""
+
+    def __init__(self, module, names):
+        self.module = module
+        self.names = names
+
+
 class Module:
     """`module name : start ... end` -- everything the body defined, under one name.
 
@@ -1141,11 +1150,34 @@ class Interpreter:
         self.error(node, f"The module '{module.name}' hasn't run yet: call {module.name}.run() first. "
                          "A module's code runs only when you call run()", "AttributeError")
 
+    def exec_FromModule(self, node, env):
+        """from tools --> greet, add: those members, called as greet() and add().
+        Without self the name tools is hidden here afterwards (tools.x is an
+        error that says to add self); with self it stays."""
+        scope = env.lookup(node.name)
+        if scope is None:
+            self.error(node, f"Undefined module '{node.name}'." + suggest(node.name, env.all_names()))
+        module = scope.vars[node.name]
+        module = module.module if isinstance(module, HiddenModule) else module
+        if not isinstance(module, Module):
+            self.error(node, f"'{node.name}' is a {type_name(module)}, not a module")
+        if not module.ran:
+            self.not_run(node, module)
+        for name in node.names:
+            if name not in module.members:
+                self.error(node, f"The module '{node.name}' has no '{name}'."
+                           + (suggest(name, module.members) or
+                              f" It has: {', '.join(module.members) or 'nothing'}"), "ImportError")
+        for name in node.names:
+            env.define(name, module.members[name])
+        env.define(node.name, module if node.keep else HiddenModule(module, node.names))
+
     def exec_Use(self, node, env):
         scope = env.lookup(node.name)
         if scope is None:
             self.error(node, f"Undefined module '{node.name}'." + suggest(node.name, env.all_names()))
         module = scope.vars[node.name]
+        module = module.module if isinstance(module, HiddenModule) else module
         if not isinstance(module, Module):
             self.error(node, f"'{node.name}' is a {type_name(module)}, not a module")
         if not module.ran:
@@ -1262,7 +1294,13 @@ class Interpreter:
         if scope is None:
             self.error(node, f"Undefined variable '{node.id}'."
                        + (renamed(node.id) or suggest(node.id, env.all_names())))
-        return scope.vars[node.id]
+        value = scope.vars[node.id]
+        if isinstance(value, HiddenModule):
+            names = ", ".join(value.names)
+            self.error(node, f"'{node.id}' was brought in with from {node.id} --> {names}, which "
+                             f"brings only {names}. To use {node.id} itself as well, write "
+                             f"from {node.id} --> {names}, self", "NameError")
+        return value
 
     def eval_ListLit(self, node, env):
         return [self.eval(item, env) for item in node.items]

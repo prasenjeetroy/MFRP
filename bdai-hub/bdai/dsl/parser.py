@@ -37,6 +37,7 @@ Grammar (EBNF-ish, lowest precedence first):
     use        := "use" IDENT
     import     := "import" (IDENT | STRING "as" IDENT) ("as" IDENT)?
                 | "from" (IDENT | STRING) "import" ("*" | IDENT ("," IDENT)*)
+    from_mod   := "from" IDENT "-->" IDENT ("," IDENT)* ("," "self")?   members of a module that ran
 
 `interface`, `module`, `use`, `import`, `from`, `as`, `start`, `end`, `after`, `delay`, `time`, `animate`, `loop`,
 `const`, `define`,
@@ -213,6 +214,9 @@ class Parser:
             if t.value == "from" and nxt.type in ("IDENT", "STRING") \
                     and after_next.type == "IDENT" and after_next.value == "import":
                 return self.from_import_stmt()
+            if t.value == "from" and nxt.type == "IDENT" and after_next.type == "OP" \
+                    and after_next.value == "-->":
+                return self.from_module_stmt()
             if t.value == "use" and nxt.type == "IDENT" and self.at_end_of_statement(2):
                 self.advance()
                 return self.node(A.Use, t, self.advance().value)
@@ -465,6 +469,32 @@ class Parser:
             self.advance()
             names.append(self.expect_ident(" after ','"))
         return self.node(A.Import, t, module, None, names)
+
+    def from_module_stmt(self):
+        """from tools --> greet, add  |  from tools --> greet, add, self (keeps tools too)"""
+        t = self.advance()                       # "from"
+        module = self.advance().value
+        self.advance()                           # "-->"
+        if self.at_end_of_statement():
+            self.error(f"Write the members to bring in after -->: from {module} --> name1, name2")
+        names, keep = [], False
+        while True:
+            tok = self.tok
+            name = self.expect_ident(f" (a member of {module}, or self)")
+            if name == "self":
+                keep = True
+            elif name in names:
+                self.error(f"'{name}' is listed twice", tok)
+            else:
+                names.append(name)
+            if not self.check_op(","):
+                break
+            self.advance()
+        if not names:
+            self.error(f"Name at least one member to bring in: from {module} --> name, self")
+        if not self.at_end_of_statement():
+            self.error(f"Separate the names with commas: from {module} --> name1, name2")
+        return self.node(A.FromModule, t, module, names, keep)
 
     def group_stmt(self):
         """interface Name { ... }  or, on one line,

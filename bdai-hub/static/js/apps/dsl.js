@@ -782,6 +782,7 @@ module tools : start
   define twice(n) { return n * 2 }
 end
 tools.run()         # runs it; then tools.twice(4), use tools
+from tools --> twice, self   # twice(4) without tools.; self keeps tools.other()
 d = {"a": 1, c: 2, f = define() {}, (1,): "t",}   # commas needed; the last is optional
 s = {price: 2, n: 3, total: this.price * this.n}  # this: the dict itself
 random(1, 6)        # 1 to 6;  random(0, 2, "float", 2);  rdignum(10): ten digits

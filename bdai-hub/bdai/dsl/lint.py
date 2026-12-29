@@ -91,6 +91,8 @@ def _made_names(nodes) -> set:
         elif isinstance(node, A.GroupDecl):
             made.add(node.name)
             made.update(name for name, _ in node.fields)
+        elif isinstance(node, A.FromModule):
+            made.update(node.names)
         elif isinstance(node, A.Import):
             if node.names is None:
                 made.add(node.alias or node.module)

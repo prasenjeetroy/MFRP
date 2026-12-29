@@ -786,6 +786,32 @@ class GroupAtMethodTests(unittest.TestCase):
         self.assertEqual(output("define twice(n) { return n * 2 }\nprint(twice(4))"), ["8"])   # define stays outside groups
 
 
+class FromModuleTests(unittest.TestCase):
+    TOOLS = ("module tools : start\n  factor = 10\n  define scale(n) { return n * factor }\n"
+             "  define twice(n) { return n * 2 }\n  define half(n) { return n / 2 }\nend\n")
+
+    def test_some_members_without_the_module_name(self):
+        self.assertEqual(output(self.TOOLS + "tools.run()\nfrom tools --> scale, twice\nprint(scale(3), twice(4))"),
+                         ["30 8"])
+        message = error_of(self.TOOLS + "tools.run()\nfrom tools --> scale, twice\nprint(tools.half(4))")["message"]
+        self.assertIn("from tools --> scale, twice, self", message)
+        self.assertEqual(error_of(self.TOOLS + "tools.run()\nfrom tools --> scale\nprint(half(4))")["kind"], "NameError")
+
+    def test_self_keeps_the_module(self):
+        src = self.TOOLS + "tools.run()\nfrom tools --> scale, twice, self\nprint(scale(3), twice(4), tools.half(4), tools.factor)"
+        self.assertEqual(output(src), ["30 8 2 10"])
+        src = self.TOOLS + "tools.run()\nfrom tools --> factor\nprint(factor)\nfrom tools --> half, self\nprint(half(9), tools.twice(1))"
+        self.assertEqual(output(src), ["10", "4.5 2"])          # a later from can still reach it
+
+    def test_mistakes(self):
+        self.assertIn("call tools.run() first", error_of(self.TOOLS + "from tools --> scale")["message"])
+        err = error_of(self.TOOLS + "tools.run()\nfrom tools --> scael")
+        self.assertEqual((err["kind"], "scale" in err["message"]), ("ImportError", True))
+        self.assertIn("at least one member", error_of(self.TOOLS + "tools.run()\nfrom tools --> self")["message"])
+        self.assertIn("commas", error_of(self.TOOLS + "tools.run()\nfrom tools --> scale twice")["message"])
+        self.assertIn("not a module", error_of("x = 3\nfrom x --> a")["message"])
+
+
 class SelfStrTests(unittest.TestCase):
     def test_the_name_as_a_string(self):
         self.assertEqual(output('hello = self_str # "hello"\nprint(hello, type(hello))'), ["hello string"])

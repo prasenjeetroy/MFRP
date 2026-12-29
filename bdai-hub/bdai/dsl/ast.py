@@ -493,6 +493,15 @@ class Use(Node):
 
 
 @dataclass
+class FromModule(Node):
+    """from tools --> greet, add [, self] -- copy some of a module's members in.
+    Without self, the module's own name is hidden afterwards; with it, it stays."""
+    name: str
+    names: list
+    keep: bool
+
+
+@dataclass
 class Import(Node):
     """import tools [as t]  |  from tools import a, b  |  from tools import *
 
