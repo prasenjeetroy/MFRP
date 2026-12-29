@@ -2297,6 +2297,19 @@ class InlineVarTests(unittest.TestCase):
         self.assertEqual(shown, ["Solve x + 2 = 4", "Everything on one side: x − 2 = 0",
                                  "┌───────┐", "│ x = 2 │", "└───────┘"])
 
+    def test_solution_box_on_algebra_answers(self):
+        shown = lambda src: [(p["text"], p.get("boxed", False)) for p in run(src)["output"][-1]["parts"]]
+        self.assertEqual(shown('inline sol @{algebra.solve("x ** 2 = 4")}'), [("x = −2, 2", True)])
+        self.assertEqual(shown('inline sol @{algebra.solve("x ** 2 = -4")}'), [("x = −2i, 2i", True)])
+        self.assertEqual(shown('inline sol @{algebra.solve(["x + y = 3", "x - y = 1"])}'), [("x = 2, y = 1", True)])
+        self.assertEqual(shown('inline @{algebra.solve(eqtn x + y = 3 = 2 * x - y)}'), [("x = 2, y = 1", False)])
+        self.assertEqual(shown('inline sol @{algebra.solve("x + 1 = x")}'), [("no solution", True)])
+        self.assertEqual(shown('inline sol @{algebra.solve("2x + 3y = 6", "x")}'), [("x = −3y/2 + 3", True)])
+        self.assertEqual(shown('c = inline_const\ninline sol @{algebra.solve("3x + c = 6")}'), [("x = −c/3 + 2", True)])
+        self.assertEqual(shown("inline @{2 - 3i}\ninline -x / 2"), [("−x/2", False)])
+        self.assertEqual(output('print(algebra.solve("x ** 2 = 4"), algebra.solve(["x + y = 3", "x - y = 1"]))'),
+                         ["[-2, 2] {x: 2, y: 1}"])                               # print is as before
+
     def test_solution_box_on_solver_answers(self):
         def shown(src):
             r = run(src)

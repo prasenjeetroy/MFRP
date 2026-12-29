@@ -659,6 +659,8 @@ class Interpreter:
         else:
             return None
         value = self.eval(splice.expr, env)
+        if lhs is None and getattr(value, "solved", False) and isinstance(value, dict):
+            return T.value_box(value, format_number)         # algebra.solve of a system: x = 2, y = 1
         if not isinstance(value, S.Solutions):
             cached = [value]                     # laid out as usual, without working it out again
             T.EVALUATE.set(lambda e: cached.pop() if e is splice.expr and cached else self.eval(e, env))

@@ -107,7 +107,7 @@ inline sol @{calc.solve("exp(x) = 5")}    # x = 1.609438, boxed
 inline sol @{trig.solve("sin(x) = 2")}    # no solution
 ```
 
-In `inline`, an answer list from `trig.solve` or `calc.solve` shows as `x = π/6, 5π/6` with its letter, without list brackets, and `no solution` when the list is empty. `inline sol` boxes it. A differential equation's answer is a function, so show one of its values: `inline sol y(1) =`.
+In `inline`, an answer from `algebra.solve`, `trig.solve` or `calc.solve` shows as `x = π/6, 5π/6` with its letter, without list brackets, and `no solution` when the list is empty. `inline sol` boxes it. A differential equation's answer is a function, so show one of its values: `inline sol y(1) =`.
 
 Give it a **differential equation** with where it starts and the values there, and it gives back the function. `y'` is the derivative (`dy/dx` works too); for `y''` give two starting values, `y` and `y'`:
 

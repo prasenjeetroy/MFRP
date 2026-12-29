@@ -499,7 +499,7 @@ def _poly_at(poly, values):
 
 
 def _solve(target, variable, say, constant=lambda name: False):
-    from .symbolic import Equation
+    from .symbolic import Equation, Solutions
     if isinstance(target, Equation):
         parts = _eqtn_parts(target)
         if len(parts) > 1:                       # a = b = c: solved together
@@ -516,7 +516,7 @@ def _solve(target, variable, say, constant=lambda name: False):
         if bottom.is_const() or not poly.variables() or len(poly.variables()) > 1:
             return roots
         x = poly.variables()[0]
-        kept = [r for r in roots if not isinstance(r, str) and _poly_at(bottom, {x: r}) != 0]
+        kept = Solutions([r for r in roots if not isinstance(r, str) and _poly_at(bottom, {x: r}) != 0], x)
         if len(kept) < len(roots):
             say(f"${x}$ can't make ${_poly_text(bottom)}$ zero, so that answer is left out")
         return kept
@@ -541,6 +541,18 @@ def _solve(target, variable, say, constant=lambda name: False):
 
 
 def _solve_poly(poly, text, variable, say, constant):
+    """The roots, as a list that remembers the letter solved for (inline shows x = -2, 2)."""
+    from .symbolic import Solutions
+    roots = _solve_poly_roots(poly, text, variable, say, constant)
+    if not isinstance(roots, list):
+        return roots
+    if variable is None:
+        unknowns = [n for n in poly.variables() if not constant(n)]
+        variable = unknowns[0] if unknowns else None
+    return Solutions(roots, variable)
+
+
+def _solve_poly_roots(poly, text, variable, say, constant):
     names = poly.variables()
     if variable is not None:
         variable = _text(variable, "algebra.solve's variable")
@@ -717,7 +729,9 @@ def _solve_system(texts, say):
         say(_is(v, root))
         answer[v] = _value(root)
     from .datatypes import record
-    return record(answer)                    # {x: 7, y: 3}: read as sol.x
+    out = record(answer)                     # {x: 7, y: 3}: read as sol.x
+    out.solved = True                        # inline shows x = 7, y = 3
+    return out
 
 
 # ---------------------------------------------------------------------------

@@ -131,6 +131,8 @@ def solution_box(value, lhs, number_text):
     x = π/6, 5π/6, and "no solution" when there is none."""
     if not value:
         return ("mtext", "no solution")
+    if value.var is None:
+        return value_box(value, number_text)
     lhs = _name(value.var) if lhs is None else lhs
     return ("row", [lhs, ("mo", "="), value_box(value, number_text)])
 
@@ -146,12 +148,23 @@ def value_box(value, number_text):
     if hasattr(value, "step_lines"):
         return steps_box(value.step_lines)           # algebra.steps(...): the working, typeset
     if hasattr(value, "var") and isinstance(value, list):     # trig.solve / calc.solve: π/6, 5π/6
-        return _commas([value_box(v, number_text) for v in value]) if value else ("mtext", "no solution")
+        return _commas([math_box(v) if isinstance(v, str) else value_box(v, number_text) for v in value]) \
+            if value else ("mtext", "no solution")
+    if getattr(value, "solved", False) and isinstance(value, dict):   # algebra.solve of a system
+        return _commas([("row", [_name(str(k)), ("mo", "="), value_box(v, number_text)]) for k, v in value.items()])
+    if isinstance(value, dict):                  # a dict: {a: 1, b: 2}
+        return ("fence", "{", _commas([("row", [("mtext", str(k)), ("mo", ":"), value_box(v, number_text)])
+                                        for k, v in value.items()]), "}")
     if callable(value) or type(value).__name__ in ("Builtin", "Function"):
         raise DSLRuntimeError("inline shows numbers and formulas, not a function: show one of its values, "
                               "like inline sol y(1) =", error_type="TypeError")
     if isinstance(value, bool) or value is None:
         return ("mtext", "true" if value is True else "false" if value is False else "null")
+    if isinstance(value, complex):               # -2i, 1 + 2i
+        im = ("row", [("mn", number_text(abs(value.imag))), ("mi", "i")]) if abs(value.imag) != 1 else ("mi", "i")
+        if value.real == 0:
+            return ("row", [("mo", "−"), im]) if value.imag < 0 else im
+        return ("row", [value_box(value.real, number_text), ("mo", "−" if value.imag < 0 else "+"), im])
     if isinstance(value, (int, float)):
         if isinstance(value, float) and math.isinf(value):
             return ("row", [("mo", "−"), ("mi", "∞")]) if value < 0 else ("mi", "∞")
@@ -174,6 +187,8 @@ def value_box(value, number_text):
 def _lay(node, num):
     """(box, how tightly it binds)."""
     lay = lambda n: _lay(n, num)
+    if isinstance(node, A.Binary) and node.op == "/" and isinstance(node.left, A.Unary) and node.left.op == "-":
+        node = A.Unary("-", A.Binary("/", node.left.operand, node.right))   # -3y/2 is −3y/2, not (−3y)/2
     if isinstance(node, A.Number):
         return ("mn", num(node.value)), ATOM
     if isinstance(node, A.UnitNumber):
