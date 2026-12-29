@@ -2004,6 +2004,11 @@ class Interpreter:
                 need = len(callee.params) - len(defaults)
                 expected = str(need) if not defaults else f"{need}-{len(callee.params)}"
                 extra = f" (missing: {', '.join(missing)})" if missing and given else ""
+                skipped = [p for p in callee.params[:callee.params.index(missing[0])] if p in defaults] \
+                    if missing and len(args) <= len(callee.params) else []
+                if skipped:     # f(a = 1, b): values fill the parameters in order, so name b to skip a
+                    extra += (f". Values fill the parameters in order; to keep {skipped[0]}'s default, "
+                              f"write {callee.name}({missing[0]} = ...)")
                 self.error(node, f"{callee.name}() takes {expected} arguments, got {given}{extra}")
             self.depth += 1
             if self.depth > self.max_depth:

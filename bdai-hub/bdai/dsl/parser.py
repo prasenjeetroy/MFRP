@@ -691,11 +691,8 @@ class Parser:
                 kind = self.expect_ident(f" after '{name}:' (a type, e.g. {name}: list)")
             default = None
             if self.check_op("="):                   # a = 1: the value when the call leaves it out
-                self.advance()
+                self.advance()                       # (any parameter can have one, in any order)
                 default = self.conditional()
-            elif any(c.default is not None for c in checks.values()):
-                self.error(f"'{name}' needs a default value too: once a parameter has one "
-                           f"(name = value), every parameter after it needs one")
             if self.check_op("*{{"):
                 self.advance()
                 clauses = self.catch_clauses()

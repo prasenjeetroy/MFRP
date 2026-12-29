@@ -756,6 +756,17 @@ class GroupAtMethodTests(unittest.TestCase):
         self.assertIn("interface Q { ... }", error_of("group Q --> x = 0")["message"])
         self.assertEqual(output("group = 5\nprint(group)"), ["5"])                  # just a name now
 
+    def test_a_default_can_come_before_a_plain_parameter(self):
+        src = ('define greet(greeting = "Hi", name) {\n  print(t"{greeting}, {name}")\n}\n'
+               'greet("Hello", "Asha")\ngreet(name = "Ravi")\ngreet(greeting = "Hey", name = "Mo")')
+        self.assertEqual(output(src), ["Hello, Asha", "Hi, Ravi", "Hey, Mo"])
+        message = error_of('define greet(greeting = "Hi", name) { }\ngreet("Asha")')["message"]
+        self.assertIn("(missing: name)", message)
+        self.assertIn("greet(name = ...)", message)
+        self.assertEqual(output("interface P {\n  @cstr(x = 0, y) { self.x = x; self.y = y }\n}\n"
+                                "print(P(y = 5).x, P(1, 2).y)"), ["0 2"])
+        self.assertEqual(output("f = (a = 1, b) ==> a + b\nprint(f(b = 2), f(5, 5))"), ["3 10"])
+
     def test_old_spellings_say_what_to_write(self):
         self.assertIn("@show(...)", error_of("interface A {\n  define show() { print(1) }\n}")["message"])
         self.assertIn("@cstr(...)", error_of("interface A {\n  define __constructor__(x) { }\n}")["message"])
@@ -2670,7 +2681,6 @@ class DefaultParamTests(unittest.TestCase):
         self.assertEqual(output(group), ["(0, 0) (1, 0) (0, 5)"])
 
     def test_mistakes(self):
-        self.assertIn("needs a default value too", error_of("define f(a = 1, b) { }")["message"])
         self.assertIn("takes 1-2 arguments, got 0", error_of("define f(a, b = 1) { }\nf()")["message"])
         self.assertIn("got 3", error_of("define f(a, b = 1) { }\nf(1, 2, 3)")["message"])
         self.assertIn("no parameter called 'z'", error_of("define f(a) { }\nf(z = 1)")["message"])
