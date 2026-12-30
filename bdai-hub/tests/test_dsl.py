@@ -819,6 +819,21 @@ class OneLineArrowTests(unittest.TestCase):
         self.assertIn("before a function call", error_of("print(returned 5)")["message"])
 
 
+class LoopBlockTests(unittest.TestCase):
+    def test_loopbl_runs_a_block_that_many_times(self):
+        self.assertEqual(output('loopbl(3) {\n  print("hi")\n}'), ["hi"] * 3)
+        self.assertEqual(output("n = 0\nloopbl(4) ==> n += 5 | print(n)"), ["5", "10", "15", "20"])
+        self.assertEqual(output("n = 0\nloopbl(10) {\n  if n == 2 { break }\n  n = n + 1\n}\nprint(n)"), ["2"])
+        self.assertEqual(output("loopbl(0) ==> print(1)\nloopbl(2.0) ==> print(2)"), ["2", "2"])
+        self.assertEqual(output('loopbl(2) ==> loopbl(2) ==> print("x")'), ["x"] * 4)
+
+    def test_mistakes(self):
+        self.assertIn("whole number of times", error_of("loopbl(-1) ==> print(1)")["message"])
+        self.assertIn("whole number of times", error_of('loopbl("3") { }')["message"])
+        self.assertIn("how many times", error_of("loopbl() { }")["message"])
+        self.assertIn("Expected { or ==>", error_of("loopbl(3)")["message"])
+
+
 class StoreTests(unittest.TestCase):
     def runs(self, src, n, saved=None):
         """Run src n times, each run starting from what the last one stored."""

@@ -761,6 +761,7 @@ num(n{name})        # the number name in a variable, e.g. a parameter
 s = '''a long string
 over two lines'''
 while x > 0 { x -= 1 }
+loopbl(3) { print("hi") }   # 3 times; loopbl(3) ==> a | b on one line
 d = {k: 5}          # dict: d.k, d.keys()
 l = [1, 2, 3]       # list: l[0], l[-1], l[1:3]
 l.send(4)           # add at the end

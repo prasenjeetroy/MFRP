@@ -1040,6 +1040,22 @@ class Interpreter:
             except ContinueSignal:
                 continue
 
+    def exec_LoopBlock(self, node, env):
+        times = self.eval(node.times, env)
+        if isinstance(times, float) and times.is_integer():
+            times = int(times)
+        if isinstance(times, bool) or not isinstance(times, int) or times < 0:
+            self.error(node, f"loopbl needs a whole number of times, 0 or more, not {to_str(times, True)}: "
+                             "loopbl(3) { ... }", "TypeError")
+        for _ in range(times):
+            self.tick(node)
+            try:
+                self.execute_block(node.body, Environment(env, block=True))
+            except BreakSignal:
+                break
+            except ContinueSignal:
+                continue
+
     def exec_For(self, node, env):
         iterable = self.eval(node.iterable, env)
         if isinstance(iterable, dict):

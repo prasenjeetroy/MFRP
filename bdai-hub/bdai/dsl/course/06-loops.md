@@ -49,6 +49,20 @@ while n < 100 {
 print(n)
 ```
 
+## loopbl: a block a number of times
+
+`loopbl(times) { ... }` runs the block that many times. On one line, write `==>` and separate the statements with `|`:
+
+```bdai
+loopbl(3) {
+  print("Hip hip hooray!")
+}
+total = 0
+loopbl(4) ==> total += 5 | print(total)    # 5, 10, 15, 20
+```
+
+The number of times has to be a whole number, 0 or more (`loopbl(0)` runs nothing). To know which time it is, use `for i in range(3) { ... }` instead.
+
 ## break and continue
 
 `break` leaves the loop; `continue` skips to the next round:

@@ -260,6 +260,8 @@ class Parser:
                 if forever:
                     self.advance()
                 return self.node(A.Store, t, self.block("store"), forever)
+            if t.value == "loopbl" and nxt.type == "OP" and nxt.value == "(":
+                return self.loopbl_stmt()
             if t.value == "once" and (nxt.type == "IDENT" and after_next.type == "OP"
                                       and after_next.value in ("{", "->", "==>")
                                       or nxt.type == "OP" and nxt.value in ("{", "->", "==>")):
@@ -317,22 +319,35 @@ class Parser:
         forever = self.check_op("->")
         if forever:
             self.advance()
+        body = self.block_or_line("once", f"once {name}{' ->' if forever else ''}")
+        return self.node(A.Once, t, name, body, forever)
+
+    def loopbl_stmt(self):
+        """loopbl(times) { ... } | loopbl(times) ==> a | b"""
+        t = self.advance()                       # "loopbl"
+        self.advance()                           # "("
+        if self.check_op(")"):
+            self.error("Write how many times to loop: loopbl(3) { ... }")
+        times = self.expression()
+        self.expect_op(")", " after the number of times: loopbl(3) { ... }")
+        return self.node(A.LoopBlock, t, times, self.block_or_line("loopbl", "loopbl(3)"))
+
+    def block_or_line(self, what, head):
+        """{ ... }, or ==> statements separated by |, after `head`."""
         if self.check_op("==>"):                 # one line: statements separated by |
             self.advance()
             if self.at_end_of_statement():
-                self.error(f"Write what to run once after ==>: once {name} ==> print(\"Hi\")")
+                self.error(f"Write what to run after ==>: {head} ==> print(\"Hi\")")
             body = [self.statement()]
             while self.check_op("|"):
                 self.advance()
                 if self.at_end_of_statement():
                     self.error("Write another statement after |, or leave the | out")
                 body.append(self.statement())
-        elif self.check_op("{"):
-            body = self.block("once")
-        else:
-            self.error(f"Expected {{ or ==> after once {name}{' ->' if forever else ''}: "
-                       f"once {name} {{ ... }} or once {name} ==> print(\"Hi\")")
-        return self.node(A.Once, t, name, body, forever)
+            return body
+        if not self.check_op("{"):
+            self.error(f"Expected {{ or ==> after {head}: {head} {{ ... }} or {head} ==> print(\"Hi\")")
+        return self.block(what)
 
     def block(self, what: str) -> list:
         self.expect_op("{", f" to start the {what} body")

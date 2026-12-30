@@ -501,6 +501,13 @@ class Store(Node):
 
 
 @dataclass
+class LoopBlock(Node):
+    """loopbl(3) { ... } -- the body, that many times."""
+    times: Node
+    body: list
+
+
+@dataclass
 class Once(Node):
     """once Intro { ... } -- runs the first time only (until the page is
     refreshed); once Intro -> { ... } only ever once.  Intro is a variable,
