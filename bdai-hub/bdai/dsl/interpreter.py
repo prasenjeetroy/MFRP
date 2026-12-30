@@ -52,6 +52,7 @@ from .datatypes import (DSLDict, DSLSet, JSONValue, Key, MISSING, Matrix, bound_
 from .errors import (RENAMED_METHODS, DSLError, DSLLimitError, DSLRuntimeError, DSLSyntaxError,
                      renamed, suggest)
 from . import numbers as N
+from . import storage
 from . import typeset as T
 from . import symbolic as S
 from .lexer import NUMBER_NAMES
@@ -501,6 +502,16 @@ def indented(value, width, level=0) -> str:
     return to_str(value, True)
 
 
+def stored_name(stmt):
+    """The name a store block line sets (x = ..., let x = ..., const x = ...), or None."""
+    if isinstance(stmt, (A.Let, A.Const)):
+        return stmt.name
+    if isinstance(stmt, A.ExprStmt) and isinstance(stmt.expr, A.Assign) and stmt.expr.op == "=" \
+            and isinstance(stmt.expr.target, A.Name):
+        return stmt.expr.target.id
+    return None
+
+
 def type_name(value) -> str:
     if value is None:
         return "null_type"
@@ -550,6 +561,13 @@ class Interpreter:
         self.max_depth = max_depth
         self.max_output = max_output
         self.silent = 0                          # > 0 inside returned f(...)
+        # store { ... }: what earlier runs kept ({"page": {...}, "forever": {...}},
+        # see storage.py).  Set it before run(); after a run that finished,
+        # it holds what is stored now (the REPL keeps one interpreter, so its
+        # page store lasts as long as the REPL).
+        self.saved = storage.empty()
+        self.stored = storage.empty()
+        self.kept = {}                           # name -> (kind, env, Store node) this run
         self.steps = 0
         self.depth = 0
         self.output: list[dict] = []        # [{"type": "text", "text": ...}, ...]
@@ -598,6 +616,8 @@ class Interpreter:
         waiting = None
         terminated = None
         self.timeline = Timeline(self.emit)
+        self.stored = {kind: dict(entries) for kind, entries in self.saved.items()}
+        self.kept = {}
         try:
             try:
                 program = parse(source)
@@ -622,6 +642,13 @@ class Interpreter:
             error = DSLLimitError("Recursion too deep")
         finally:
             self.timeline.close()
+        store = None
+        if waiting is None:                      # a run waiting for an answer runs again: keep nothing yet
+            try:
+                store = self.finish_store()
+                self.saved = store
+            except DSLError as exc:
+                error = error or exc
         return {
             "ok": error is None,
             "output": self.output,
@@ -633,7 +660,94 @@ class Interpreter:
             "steps": self.steps,
             "ms": round((time.perf_counter() - started) * 1000, 2),
             "seed": self.seed,              # pass it back to replay with the same random numbers
+            "store": store,                 # what store { } keeps now (None: unchanged)
         }
+
+    # -- store { ... } ------------------------------------------------------
+    def exec_Store(self, node, env):
+        """The first `name = ...` (or let/const) of each name sets its value the
+        first time; on later runs the stored value is brought back instead and
+        that line is skipped.  Everything else in the block runs every time."""
+        kind = "forever" if node.forever else "page"
+        other = "page" if node.forever else "forever"
+        firsts, names = {}, []
+        for i, stmt in enumerate(node.body):
+            name = stored_name(stmt)
+            if name is not None and name not in names:
+                names.append(name)
+                firsts[i] = name
+
+        def find_interface(name):
+            scope = env.lookup(name)
+            return scope.vars[name] if scope else None
+
+        for i, stmt in enumerate(node.body):
+            name = firsts.get(i)
+            if name is not None:
+                for where in (kind, other):     # (moved between store and store ->: keep it)
+                    if name in self.stored[where]:
+                        self.tick(stmt)
+                        try:
+                            value = storage.decode(self.stored[where][name], name, find_interface)
+                        except storage.StoreError as exc:
+                            self.error(stmt, str(exc), "StoreError")
+                        self.restore(stmt, env, name, value)
+                        break
+                else:
+                    self.execute(stmt, env)
+                continue
+            self.execute(stmt, env)
+        for name in names:
+            self.kept[name] = (kind, env, node)
+            self.keep(name)                     # can it be kept? say so here, not at the end
+
+    def restore(self, stmt, env, name, value):
+        if isinstance(stmt, A.Let):
+            env.define(name, value)
+        elif isinstance(stmt, A.Const):
+            env.define(name, value)
+            env.consts.add(name)
+        else:
+            self.assign_name(stmt.expr, env, name, value)
+
+    def keep(self, name):
+        """Store the current value of a kept name (StoreError if it can't be)."""
+        kind, env, node = self.kept[name]
+        scope = env.lookup(name)
+        if scope is None:
+            return
+        try:
+            data = storage.encode(scope.vars[name], name)
+        except storage.StoreError as exc:
+            self.error(node, str(exc), "StoreError")
+        self.stored["page" if kind == "forever" else "forever"].pop(name, None)
+        self.stored[kind][name] = data
+
+    def finish_store(self) -> dict:
+        """At the end of a run: the kept names' values as they are now."""
+        for name in list(self.kept):
+            self.keep(name)
+        for kind in storage.KINDS:
+            if storage.size(self.stored[kind]) > storage.MAX_STORED:
+                node = next((n for k, _, n in self.kept.values() if k == kind), None)
+                raise DSLRuntimeError(f"Too much is stored (the limit is {storage.MAX_STORED // 1000} KB): "
+                                      "store less, or remove what you no longer need",
+                                      node and node.line, node and node.col, "StoreError")
+        return self.stored
+
+    def remove_stored(self, names=None):
+        """remove / reset(): forget everything stored; remove a, b: those names."""
+        if not names:
+            self.stored = storage.empty()
+            self.kept = {}
+            return
+        for name in names:
+            for kind in storage.KINDS:
+                self.stored[kind].pop(name, None)
+            self.kept.pop(name, None)
+
+    def exec_Remove(self, node, env):
+        self.remove_stored(node.names)
 
     def emit(self, item: dict):
         if self.silent:                          # inside returned f(...): nothing is shown

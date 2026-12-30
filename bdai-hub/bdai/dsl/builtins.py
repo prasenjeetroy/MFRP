@@ -128,6 +128,12 @@ def b_self_str(interp, args, node):
     return SELF_STR
 
 
+@builtin("reset", 0, 0, "core")
+def b_reset(interp, args, node):
+    """reset() -- forget everything stored with store { } and store -> { }, then go on with the code after it. The values stay as they are for this run; the next run starts afresh. remove does the same, and remove a, b forgets only those names."""
+    interp.remove_stored()
+
+
 @builtin("inline_var", 0, 1, "core")
 def b_inline_var(interp, args, node):
     """inline_var -- a maths symbol with no value: x = inline_var makes x the symbol x, so r = 3 * x is the formula 3x, sqrt(x) is √x, and inline @{r} shows it. n in terms(x) multiplies a formula out. inline_var("theta") names one without assigning it."""

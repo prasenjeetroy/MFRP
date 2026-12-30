@@ -819,6 +819,68 @@ class OneLineArrowTests(unittest.TestCase):
         self.assertIn("before a function call", error_of("print(returned 5)")["message"])
 
 
+class StoreTests(unittest.TestCase):
+    def runs(self, src, n, saved=None):
+        """Run src n times, each run starting from what the last one stored."""
+        interp, outs = Interpreter(), []
+        if saved:
+            interp.saved = saved
+        for _ in range(n):
+            interp.output = []
+            r = interp.run(src)
+            self.assertTrue(r["ok"], r["error"])
+            outs.append([o["text"] for o in r["output"]])
+        return outs, r["store"]
+
+    def test_the_first_set_happens_once_the_rest_every_run(self):
+        outs, store = self.runs("store {\n  data = [1, 2, 3]\n  data.send(len(data) + 1)\n}\nprint(data)", 3)
+        self.assertEqual(outs, [["[1, 2, 3, 4]"], ["[1, 2, 3, 4, 5]"], ["[1, 2, 3, 4, 5, 6]"]])
+        self.assertEqual(store, {"page": {"data": [1, 2, 3, 4, 5, 6]}, "forever": {}})
+        outs, _ = self.runs("store { n = 0 }\nn += 1\nprint(n)", 3)     # changed after the block: kept too
+        self.assertEqual(outs, [["1"], ["2"], ["3"]])
+        outs, _ = self.runs("store {\n  n = 0\n  n = n + 10\n}\nprint(n)", 2)   # only the first n = is skipped
+        self.assertEqual(outs, [["10"], ["20"]])
+
+    def test_forever_values_and_objects(self):
+        src = ('interface Pet {\n  let name = ""\n  let fed = 0\n}\n'
+               'store -> {\n  pet = Pet("Rex")\n  seen = {1, 2}\n  info = {a: (1, 2), "b": 2.5.1f}\n}\n'
+               'pet.fed += 1\nprint(pet.name, pet.fed, type(pet), seen, info)')
+        outs, store = self.runs(src, 2)
+        self.assertEqual(outs[1], ['Rex 2 Pet {1, 2} {a: (1, 2), "b": 2.5}'])
+        self.assertEqual(set(store["forever"]), {"pet", "seen", "info"})
+        self.assertEqual(store["page"], {})
+        self.assertIn("no interface Gone", error_of_store("store -> { x = 1 }", "Gone"))
+
+    def test_remove_and_reset(self):
+        src = "store { n = 0 }\nn += 1\nprint(n)\nif n == 2 {\n  reset()\n  print(\"reset\")\n}\nprint(\"after\")"
+        outs, store = self.runs(src, 3)
+        self.assertEqual(outs, [["1", "after"], ["2", "reset", "after"], ["1", "after"]])
+        outs, store = self.runs("store {\n  a = 1\n  b = 2\n}\nremove a", 1)
+        self.assertEqual(store["page"], {"b": 2})
+        outs, store = self.runs("store { a = 1 }\nremove", 1)
+        self.assertEqual(store["page"], {})
+        self.assertEqual(output("remove = 5\nprint(remove)"), ["5"])     # still a name you can use
+
+    def test_what_cant_be_stored(self):
+        self.assertIn("a function can't be stored", error_of("store { f = x ==> x }")["message"])
+        self.assertIn("holds itself", error_of("store {\n  a = [1]\n  a.send(a)\n}")["message"])
+        self.assertEqual(error_of("store { f = x ==> x }")["kind"], "StoreError")
+
+    def test_waiting_for_an_answer_keeps_nothing_yet(self):
+        interp = Interpreter()
+        interp.ask = True
+        r = interp.run('store { n = 0 }\nn += 1\nname = ? "Name: "\nprint(n)', [])
+        self.assertIsNone(r["store"])                 # it runs again with the answer
+        r = interp.run('store { n = 0 }\nn += 1\nname = ? "Name: "\nprint(n)', ["Asha"])
+        self.assertEqual(r["store"]["page"], {"n": 1})
+
+
+def error_of_store(src, interface):
+    interp = Interpreter()
+    interp.saved = {"page": {}, "forever": {"x": {"$": "object", "interface": interface, "fields": {}}}}
+    return interp.run(src)["error"]["message"]
+
+
 class GroupBarTests(unittest.TestCase):
     def test_double_bar_groups_under_one_if(self):
         src = ('greet = string ==> print("Hello") || print("Hi") if string else print("String is empty")\n'

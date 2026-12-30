@@ -1,6 +1,6 @@
 ---
 title: Input, timing and animation
-summary: Asking questions with ?, waiting, clearing the screen and animating with animate.
+summary: Asking questions with ?, waiting, clearing the screen, animating with animate and keeping values between runs with store.
 minutes: 15
 ---
 # Input, timing and animation
@@ -93,6 +93,32 @@ print("Loaded!")
 ```
 
 Waits are recorded when the script runs and played back in DSL Studio; the **Stop** button ends a playback early.
+
+## Keeping values between runs: store
+
+Each run normally starts from nothing. Variables made in a `store { }` block keep their values **from one run to the next**:
+
+```bdai
+store {
+  data = [1, 2, 3, 4, 5, 6]
+  data.send(len(data) + 1)
+}
+print(data)    # first run: [1, 2, 3, 4, 5, 6, 7], next: [1, 2, 3, 4, 5, 6, 7, 8], ...
+```
+
+The first `name = ...` of each name in the block gives its **starting value**: it runs on the first run only, and later runs bring the stored value back instead. Everything else in the block runs every time. A stored name keeps whatever it holds at the end of the run, so you can change it after the block too:
+
+```bdai
+store { visits = 0 }
+visits += 1
+print(t"Run number {visits}")
+```
+
+- `store { }` lasts while the page is open: refreshing the page starts afresh.
+- `store -> { }` keeps its values **for good**, even after a refresh or on another day.
+- `remove` (or `reset()`) forgets everything stored, and the code after it still runs. `remove visits` forgets just that name.
+
+You can store numbers, text, true/false, null, lists, tuples, sets, dicts and interface objects (define the interface before the store block). A function can't be stored. In the terminal, `store -> { }` is kept in a `.bdai_store.json` file next to the script.
 
 ## Countdowns
 

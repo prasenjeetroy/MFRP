@@ -10,6 +10,8 @@ python3 -m bdai.dsl -- Run BDAI Script from the terminal.
 
 `import tools` loads tools.bdai from the script's folder (or, for -e and the
 REPL, the current folder): the terminal's version of DSL Studio's saved scripts.
+What `store -> { ... }` keeps is in .bdai_store.json in that folder too; a
+`store { ... }` lasts as long as the REPL (a file run starts afresh each time).
 
 The web DSL Studio draws tables and charts graphically.  Here they are
 rendered as plain text: tables get aligned columns, line charts become a
@@ -20,11 +22,13 @@ pause here (Ctrl+C stops), and clr_scrn clears the terminal.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
 
 from . import ast as A
+from . import storage
 from .interpreter import Interpreter, import_key
 from .lexer import tokenize
 from .parser import parse
@@ -188,9 +192,35 @@ def show(item: dict, pause: bool = True):
         print(render(item))
 
 
+STORE_FILE = ".bdai_store.json"
+
+
+def load_store(folder: str) -> dict:
+    """What store -> { ... } kept in this folder."""
+    try:
+        with open(os.path.join(folder or ".", STORE_FILE), encoding="utf-8") as f:
+            return storage.clean({"forever": json.load(f)})["forever"]
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        print(f"(ignoring {STORE_FILE}: {exc})", file=sys.stderr)
+        return {}
+
+
+def save_store(folder: str, forever: dict):
+    path = os.path.join(folder or ".", STORE_FILE)
+    if forever:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(forever, f)
+    elif os.path.exists(path):              # remove / reset() forgot it all
+        os.remove(path)
+
+
 def run_source(interp: Interpreter, source: str, show_result: bool = False,
-               pause: bool = True) -> bool:
+               pause: bool = True, folder: str = ".") -> bool:
     interp.output = []
+    forever = load_store(folder)
+    interp.saved = {**interp.saved, "forever": forever}
     shown = 0
 
     def show_pending():
@@ -210,6 +240,8 @@ def run_source(interp: Interpreter, source: str, show_result: bool = False,
         result = interp.run(source)
         show_pending()
         end_line()
+        if result["store"] is not None and result["store"]["forever"] != forever:
+            save_store(folder, result["store"]["forever"])
     except KeyboardInterrupt:
         end_line()
         print("\nStopped.", file=sys.stderr)
@@ -292,7 +324,8 @@ def main(argv=None) -> int:
     interp = Interpreter(max_seconds=args.timeout)
     interp.http.allow_private = True        # your own computer: localhost is fine
     interp.importer = folder_importer(os.path.dirname(args.file) if args.execute is None else ".")
-    return 0 if run_source(interp, source, pause=not args.fast) else 1
+    folder = os.path.dirname(args.file) if args.execute is None else "."
+    return 0 if run_source(interp, source, pause=not args.fast, folder=folder) else 1
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ bdai.api.dsl_api -- Run BDAI Script, check it as you type, inspect its tokens/AS
 
 from __future__ import annotations
 
+import json
 import time
 
 from ..dsl import EXAMPLES, DSLError, Interpreter, importer_for, parse, tokenize
@@ -11,6 +12,7 @@ from ..dsl.course import lessons as course_lessons
 from ..dsl import ast as dsl_ast
 from ..dsl.builtins import catalog
 from ..dsl.lint import check
+from ..dsl import storage
 from ..web import HTTPError
 from .training import heavy_job
 
@@ -62,8 +64,28 @@ def register(app, ctx):
         seed = body.get("seed")                         # a replay: the same random numbers
         if seed is not None and (not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed < 2 ** 63):
             raise HTTPError(400, "'seed' must be a whole number, 0 or more")
+        # store { ... } keeps values between runs: the page sends back what its
+        # last run kept (gone when it is refreshed); store -> { ... } is kept here.
+        try:
+            page = storage.clean({"page": body.get("store") or {}})["page"]
+        except ValueError as exc:
+            raise HTTPError(400, str(exc)) from None
+        row = db.one("SELECT data FROM dsl_store WHERE user_id = ?", (req.user["id"],))
+        forever = json.loads(row["data"]) if row else {}
+        interp.saved = {"page": page, "forever": forever}
         with heavy_job():
             result = interp.run(source, stdin, seed)
+        store = result.pop("store")
+        if store is not None:
+            if store["forever"] != forever:
+                if store["forever"]:
+                    db.execute("INSERT INTO dsl_store (user_id, data, updated_at) VALUES (?, ?, ?) "
+                               "ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, "
+                               "updated_at = excluded.updated_at",
+                               (req.user["id"], json.dumps(store["forever"]), time.time()))
+                else:
+                    db.execute("DELETE FROM dsl_store WHERE user_id = ?", (req.user["id"],))
+            result["store"] = {"page": store["page"], "forever": sorted(store["forever"])}
         if not (result["input"] and stdin):             # one entry per run, not one per answer
             db.log(req.user["id"], "dsl",
                    f"Ran script ({len(source.splitlines())} lines): "

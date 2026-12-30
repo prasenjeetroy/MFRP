@@ -253,6 +253,25 @@ class Parser:
             if t.value == "from" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == "-->":
                 return self.from_module_stmt()
+            if t.value == "store" and nxt.type == "OP" and (nxt.value == "{" or nxt.value == "->"
+                                                            and after_next.type == "OP" and after_next.value == "{"):
+                self.advance()
+                forever = self.check_op("->")
+                if forever:
+                    self.advance()
+                return self.node(A.Store, t, self.block("store"), forever)
+            if t.value == "remove" and (self.at_end_of_statement(1) or nxt.type == "IDENT" and (
+                    self.at_end_of_statement(2) or after_next.type == "OP" and after_next.value == ",")):
+                self.advance()                      # remove, or remove a, b
+                names = []
+                while self.check("IDENT"):
+                    names.append(self.advance().value)
+                    if not self.check_op(","):
+                        break
+                    self.advance()
+                    if not self.check("IDENT"):
+                        self.error("Write a stored name after the comma: remove a, b")
+                return self.node(A.Remove, t, names)
             if t.value == "use" and nxt.type == "IDENT" and self.at_end_of_statement(2):
                 self.advance()
                 return self.node(A.Use, t, self.advance().value)

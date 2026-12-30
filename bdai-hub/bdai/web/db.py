@@ -124,6 +124,14 @@ MIGRATIONS = [
         UNIQUE(user_id, lang, name)
     );
     """,
+    # 6: BDAI Script's store -> { ... }: values kept between runs, for good
+    """
+    CREATE TABLE dsl_store (
+        user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        data        TEXT NOT NULL,
+        updated_at  REAL NOT NULL
+    );
+    """,
 ]
 
 

@@ -493,6 +493,20 @@ class Use(Node):
 
 
 @dataclass
+class Store(Node):
+    """store { ... } -- the names first set in it keep their values from run to
+    run (until the page is refreshed); store -> { ... } keeps them for good."""
+    body: list
+    forever: bool
+
+
+@dataclass
+class Remove(Node):
+    """remove: forget everything stored; remove a, b: forget those names."""
+    names: list
+
+
+@dataclass
 class Seq(Node):
     """a || b -- a group: a, then b, as one value (the last one's), so
     print("Hello") || print("Hi") if s else print("empty") runs both or neither."""

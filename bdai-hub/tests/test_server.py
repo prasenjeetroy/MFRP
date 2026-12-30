@@ -469,6 +469,22 @@ class FeatureTests(ServerTestCase):
         _, _, r = alice.post("/api/dsl/check", {"source": "from my_tools import *\nprint(sq(2))\nimport nope"})
         self.assertEqual([p["message"] for p in r["problems"]], ['There is no saved script called "nope"'])
 
+    def test_dsl_store_keeps_values_between_runs(self):
+        user = self.new_user("store_user")
+        src = "store { a = 0 }\nstore -> { b = 0 }\na += 1\nb += 1\nprint(a, b)"
+        _, _, r = user.post("/api/dsl/run", {"source": src, "answers": []})
+        self.assertEqual(([o["text"] for o in r["output"]], r["store"]), (["1 1"], {"page": {"a": 1}, "forever": ["b"]}))
+        _, _, r = user.post("/api/dsl/run", {"source": src, "answers": [], "store": r["store"]["page"]})
+        self.assertEqual(r["output"][0]["text"], "2 2")
+        _, _, r = user.post("/api/dsl/run", {"source": src, "answers": []})     # a refreshed page: a is new
+        self.assertEqual(r["output"][0]["text"], "1 3")
+        _, _, r = self.new_user("store_other").post("/api/dsl/run", {"source": src, "answers": []})
+        self.assertEqual(r["output"][0]["text"], "1 1")                         # b is each user's own
+        _, _, r = user.post("/api/dsl/run", {"source": "reset()", "answers": []})
+        _, _, r = user.post("/api/dsl/run", {"source": src, "answers": []})
+        self.assertEqual(r["output"][0]["text"], "1 1")
+        self.assertEqual(user.post("/api/dsl/run", {"source": "1", "store": [1]})[0], 400)
+
     def test_dsl_scripts_can_be_renamed(self):
         alice, bob = self.new_user("ren_alice"), self.new_user("ren_bob")
         _, _, r = alice.post("/api/dsl/scripts", {"name": "alpha", "source": "print(1)"})

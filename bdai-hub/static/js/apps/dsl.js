@@ -44,6 +44,9 @@ const DRAFT_KEY = "dsl:draft";
 const COURSE_KEY = "dsl:course";      // {open, slug, done: [slug, ...]}
 const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
 const CLOSERS = ")]}";
+// What `store { ... }` kept in the last run.  It lives as long as the page:
+// a refresh forgets it (store -> { ... } is kept on the server instead).
+let pageStore = {};
 
 export async function mount(root) {
   const [{ examples }, { builtins }, { lessons }] = await Promise.all([api.get("/api/dsl/examples"),
@@ -380,7 +383,10 @@ export async function mount(root) {
     setTabs();
     const id = stopPlayback();
     try {
-      const r = await api.post("/api/dsl/run", seed === null ? { source, answers } : { source, answers, seed });
+      const body = { source, answers, store: pageStore };
+      if (seed !== null) body.seed = seed;
+      const r = await api.post("/api/dsl/run", body);
+      if (r.store) pageStore = r.store.page;    // kept even if this output is no longer wanted
       if (id !== playback) return;
       if (typeof r.seed === "number") seed = r.seed;
       runProblem = r.error ? { severity: "error", length: 0, ...r.error } : null;
@@ -807,6 +813,8 @@ inline sqrt(b ** 2 - 4 * a * c) / (2 * a)  # real maths: √ with a bar, a stack
 inline x ** 2 + 1 = 0     # an equation;  inline sqrt(2) * pi =  works it out
 inline 1 / 3 = \\\\         # \\\\ after a bare = is optional: "nothing more comes"
 hello = self_str         # the name as a string: "hello"
+store { runs = 0 }       # kept between runs (store -> { } keeps it for good)
+runs += 1                # 1, then 2, 3, ... ; remove or reset() forgets it
 x = inline_var; r = 3 * x # a maths symbol: r is the formula 3x
 c = inline_const          # a constant: algebra.solve("3x + c = 6") is ["-c/3 + 2"]
 inline @{r in terms(x)} + 1 = 0   # @{...}: a value; "in terms(x)" multiplies out
