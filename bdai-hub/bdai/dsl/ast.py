@@ -501,6 +501,16 @@ class Store(Node):
 
 
 @dataclass
+class Once(Node):
+    """once Intro { ... } -- runs the first time only (until the page is
+    refreshed); once Intro -> { ... } only ever once.  Intro is a variable,
+    true once it has run; remove Intro lets it run again."""
+    name: str
+    body: list
+    forever: bool
+
+
+@dataclass
 class Remove(Node):
     """remove: forget everything stored; remove a, b: forget those names."""
     names: list

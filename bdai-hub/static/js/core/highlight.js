@@ -12,7 +12,7 @@ import { escapeHtml } from "./dom.js";
 
 const LANGS = {
   bdai: {
-    keywords: "let const define return if elif else while for in break continue and or not interface module start end use import from as after delay animate loop input_type terminate try except finally err_name piecewise inline eqtn store remove",
+    keywords: "let const define return if elif else while for in break continue and or not interface module start end use import from as after delay animate loop input_type terminate try except finally err_name piecewise inline eqtn store remove once",
     constants: "true false null undefined NaN pi e inf self err",
     builtins: "print warn tuple JSON nq self_str returned reset inline_var inline_const terms TermError html plot plot3d requests algebra trig calc rdignum random seed clr_scrn time clock len range map filter reduce sort reverse dataset datasets train predict evaluate split shuffle head describe chart table explain confusion cross_validate tune kmeans pca sentiment tokenize scale select where format pct round mean sum min max std variance mode sqrt root abs exp log log2 log10 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh sec csc cot erf gamma hypot degrees radians sign clamp floor ceil factorial gcd lcm comb perm is_prime primes factors divisors linspace poly_roots complex hyperbolic dual re im conj arg derivative gradient integral limit solve sigma product str num int float bool list set dict matrix identity zeros any all chr ord divmod bin oct hex isinstance help keys values push pop zip enumerate Error ZeroDivisionError ValueError TypeError IndexError KeyError NameError AttributeError EOFError AssertionError ImportError ConnectionError TimeoutError HTTPError",
     comment: "#",

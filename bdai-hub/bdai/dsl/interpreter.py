@@ -701,6 +701,24 @@ class Interpreter:
             self.kept[name] = (kind, env, node)
             self.keep(name)                     # can it be kept? say so here, not at the end
 
+    def exec_Once(self, node, env):
+        """Run the body unless an earlier run (or this one) already did: the
+        name is a stored variable, true once the body has run."""
+        kind = "forever" if node.forever else "page"
+        done = False
+        for where in (kind, "page" if node.forever else "forever"):
+            if node.name in self.stored[where]:
+                try:
+                    done = truthy(storage.decode(self.stored[where][node.name], node.name, lambda _: None))
+                except storage.StoreError:
+                    done = False
+                break
+        if not done:
+            self.execute_block(node.body, Environment(env, block=True))
+        self.assign_name(node, env, node.name, True)
+        self.kept[node.name] = (kind, env, node)
+        self.keep(node.name)
+
     def restore(self, stmt, env, name, value):
         if isinstance(stmt, A.Let):
             env.define(name, value)

@@ -72,7 +72,7 @@ def _made_names(nodes) -> set:
     for node in nodes:
         if isinstance(node, A.Assign) and isinstance(node.target, A.Name):
             made.add(node.target.id)
-        elif isinstance(node, (A.Let, A.Const, A.MatrixDecl, A.ModuleDecl)):
+        elif isinstance(node, (A.Let, A.Const, A.MatrixDecl, A.ModuleDecl, A.Once)):
             made.add(node.name)
         elif isinstance(node, A.FnDecl):
             made.add(node.name)

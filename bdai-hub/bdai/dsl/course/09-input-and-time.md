@@ -118,6 +118,21 @@ print(t"Run number {visits}")
 - `store -> { }` keeps its values **for good**, even after a refresh or on another day.
 - `remove` (or `reset()`) forgets everything stored, and the code after it still runs. `remove visits` forgets just that name.
 
+**Code that runs only once:** give a `once` block a name. It runs on the first run, and later runs skip it:
+
+```bdai
+once Intro {
+  print("Welcome! This shows on the first run only")
+}
+once Setup -> ==> print("Setting things up") | print("This really only runs once")
+print("The rest runs every time")
+```
+
+- `once Intro { }` runs again after the page is refreshed; `once Setup -> { }` never does.
+- On one line, write `==>` and separate the statements with `|`: `once Hi ==> print("Hi")`, or `once Hi -> ==> print("Hi")` for once ever.
+- The name is a variable, `true` once the block has run. `remove Intro` lets the block run again (so does `Intro = false`), and `remove` or `reset()` resets every block.
+- Inside a loop or a function, the block still runs only the first time it is reached.
+
 You can store numbers, text, true/false, null, lists, tuples, sets, dicts and interface objects (define the interface before the store block). A function can't be stored. In the terminal, `store -> { }` is kept in a `.bdai_store.json` file next to the script.
 
 ## Countdowns

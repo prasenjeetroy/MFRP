@@ -260,6 +260,10 @@ class Parser:
                 if forever:
                     self.advance()
                 return self.node(A.Store, t, self.block("store"), forever)
+            if t.value == "once" and (nxt.type == "IDENT" and after_next.type == "OP"
+                                      and after_next.value in ("{", "->", "==>")
+                                      or nxt.type == "OP" and nxt.value in ("{", "->", "==>")):
+                return self.once_stmt()
             if t.value == "remove" and (self.at_end_of_statement(1) or nxt.type == "IDENT" and (
                     self.at_end_of_statement(2) or after_next.type == "OP" and after_next.value == ",")):
                 self.advance()                      # remove, or remove a, b
@@ -302,6 +306,33 @@ class Parser:
             if t.value in ("else", "elif"):
                 self.error(f"'{t.value}' without a matching 'if'")
         return self.node(A.ExprStmt, t, self.expression())
+
+    def once_stmt(self):
+        """once Name { ... } | once Name -> { ... } | once Name ==> a | b | once Name -> ==> a"""
+        t = self.advance()                       # "once"
+        if not self.check("IDENT"):
+            self.error("Give the once block a name, so remove can let it run again: "
+                       "once Intro { ... }, then remove Intro")
+        name = self.advance().value
+        forever = self.check_op("->")
+        if forever:
+            self.advance()
+        if self.check_op("==>"):                 # one line: statements separated by |
+            self.advance()
+            if self.at_end_of_statement():
+                self.error(f"Write what to run once after ==>: once {name} ==> print(\"Hi\")")
+            body = [self.statement()]
+            while self.check_op("|"):
+                self.advance()
+                if self.at_end_of_statement():
+                    self.error("Write another statement after |, or leave the | out")
+                body.append(self.statement())
+        elif self.check_op("{"):
+            body = self.block("once")
+        else:
+            self.error(f"Expected {{ or ==> after once {name}{' ->' if forever else ''}: "
+                       f"once {name} {{ ... }} or once {name} ==> print(\"Hi\")")
+        return self.node(A.Once, t, name, body, forever)
 
     def block(self, what: str) -> list:
         self.expect_op("{", f" to start the {what} body")

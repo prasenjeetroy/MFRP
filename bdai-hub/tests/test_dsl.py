@@ -866,6 +866,23 @@ class StoreTests(unittest.TestCase):
         self.assertIn("holds itself", error_of("store {\n  a = [1]\n  a.send(a)\n}")["message"])
         self.assertEqual(error_of("store { f = x ==> x }")["kind"], "StoreError")
 
+    def test_once_blocks(self):
+        src = ('once Intro {\n  print("Welcome!")\n}\n'
+               'once Setup -> ==> print("set up") | print("for good")\n'
+               'for k in range(3) {\n  once InLoop ==> print("loop start")\n}\n'
+               'print("main", Intro, Setup)')
+        outs, store = self.runs(src, 2)
+        self.assertEqual(outs, [["Welcome!", "set up", "for good", "loop start", "main true true"], ["main true true"]])
+        self.assertEqual(store, {"page": {"Intro": True, "InLoop": True}, "forever": {"Setup": True}})
+        outs, _ = self.runs('once A ==> print("again")\nremove A', 2)          # removed: it runs again
+        self.assertEqual(outs, [["again"], ["again"]])
+        outs, _ = self.runs('once A ==> print("again")\nA = false', 2)         # a variable: false runs it again
+        self.assertEqual(outs, [["again"], ["again"]])
+        self.assertIn("Give the once block a name", error_of("once { print(1) }")["message"])
+        self.assertIn("after ==>", error_of("once A ==>")["message"])
+        self.assertEqual(output("once = 3\nprint(once)"), ["3"])
+        self.assertEqual(lint_check("once Intro { print(1) }\nprint(Intro)"), [])
+
     def test_waiting_for_an_answer_keeps_nothing_yet(self):
         interp = Interpreter()
         interp.ask = True
