@@ -108,6 +108,10 @@ def _move(node, line, col):
     walk(node)
 
 
+# What a statement does, rather than just being a value (for one-line ==> rules)
+DOING = (A.Call, A.Assign, A.Inline, A.InlineLine, A.Animate, A.Start, A.Steps)
+
+
 class Parser:
     def __init__(self, tokens: list[Token]):
         self.tokens = tokens
@@ -586,16 +590,11 @@ class Parser:
                 arrow = self.advance()
                 if self.check_op("--"):          # @wave() ==> -- animate ...
                     body = [self.timing_stmt()]
-                else:
-                    first = self.expression()
-                    body = [self.node(A.ExprStmt, arrow, first)]
-                    # ==> self.x = x; self.y = y: more statements, until the next member
-                    while self.check_op(";") and not self.member_starts(1):
-                        self.advance()
-                        body.append(self.statement())
-                    if isinstance(body[-1], A.ExprStmt):     # the last value is the result
-                        last = body[-1]
-                        body[-1] = A.Return(last.expr, line=last.line, col=last.col)
+                else:                            # ==> self.x = x | self.y = y: | adds statements
+                    body = self.one_line_body(self.one_line_stmts(arrow))   # return is optional
+                    if self.check_op(";") and not self.member_starts(1) and not self.at_end_of_statement(1):
+                        self.error(f"To add another statement to @{name}, use |: "
+                                   f"@{name}() ==> a | b. A ; starts the next member", self.peek_tok())
             elif self.check_op("{"):
                 body = self.block(f"method '{name}'")
             else:
@@ -768,7 +767,7 @@ class Parser:
 
     def return_stmt(self):
         t = self.advance()
-        if self.check("NEWLINE") or self.check_op("}", ";") or self.check("EOF"):
+        if self.check("NEWLINE") or self.check_op("}", ";", "|") or self.check("EOF"):
             return self.node(A.Return, t, None)
         return self.node(A.Return, t, self.expression())
 
@@ -896,12 +895,6 @@ class Parser:
         left = self.conditional()
         if self.check_op(*ASSIGN_OPS):
             t = self.advance()
-            if isinstance(left, A.FnLit) and left.name == "<lambda>" and len(left.body) == 1 \
-                    and isinstance(left.body[0], A.Return) \
-                    and isinstance(left.body[0].value, (A.Name, A.Index, A.Member)):
-                self.error("A one-line ==> gives back a value, so it can't set anything with =. "
-                           "To set something, put the lines in a block: data ==> { ... }, "
-                           "with a new line after {", t)
             if not isinstance(left, (A.Name, A.Index, A.Member)):
                 self.error("Can only assign to a variable, list item or dict field", t)
             value = self.assignment()
@@ -1066,9 +1059,43 @@ class Parser:
                 return self.node(A.FnLit, t, params, [A.Return(literal, line=t.line, col=t.col)],
                                  "<lambda>", checks or {})
             return self.node(A.FnLit, t, params, body, "<lambda>", checks or {})
-        body = self.conditional()
-        return self.node(A.FnLit, t, params, [A.Return(body, line=t.line, col=t.col)],
+        return self.node(A.FnLit, t, params, self.one_line_body(self.one_line_stmts(t)),
                          "<lambda>", checks or {})
+
+    def one_line_stmts(self, t):
+        """A one-line ==>'s statements, separated by |:  print("Hi") | return x + 1.
+        Each is return x, or something that does something (x = 1), or a value."""
+        stmts = []
+        while True:
+            if self.check_kw("return"):
+                stmts.append(self.return_stmt())
+            elif stmts:
+                stmts.append(self.statement())
+            else:
+                stmts.append(self.node(A.ExprStmt, t, self.assignment()))
+            if not self.check_op("|"):
+                return stmts
+            self.advance()
+            if self.at_end_of_statement():
+                self.error("Write another statement after |, or leave the | out")
+
+    def one_line_body(self, stmts):
+        """A one-line ==>'s statements, with return optional: one statement that
+        is a value gives it back (fn = () ==> null); one that does something
+        (x = 1, or a call) gives back what it gives, or null for x = 1.  With
+        several (a; b), nothing is given back by itself, so ending with a
+        bare value is a mistake: write return."""
+        if len(stmts) == 1:
+            only = stmts[0]
+            if isinstance(only, A.ExprStmt) and not isinstance(only.expr, A.Assign):
+                return [A.Return(only.expr, line=only.line, col=only.col)]
+            return stmts
+        last = stmts[-1]
+        if isinstance(last, A.ExprStmt) and not isinstance(last.expr, DOING):
+            self.error("With several statements, nothing is given back by itself: "
+                       "write return to give a value, like print(\"Hi\") | return x + 1",
+                       Token("OP", "|", last.line, last.col))
+        return stmts
 
     def pipe(self):
         left = self.logic_or()
@@ -1242,6 +1269,13 @@ class Parser:
 
     def primary(self):
         t = self.tok
+        if self.check("IDENT", "returned") and self.peek_tok().type in ("IDENT", "NUMBER", "STRING") \
+                and self.peek_tok().line == t.line:
+            self.advance()                       # returned f(2): only what f gives back
+            call = self.postfix()
+            if not isinstance(call, A.Call):
+                self.error("returned goes before a function call: returned f(2)", t)
+            return self.node(A.Returned, t, call)
         if self.check("IDENT", "animate") and self.animate_ahead():
             self.advance()                       # animate { ... }: an animation (played as a statement)
             return self.animate_body(t)

@@ -493,6 +493,12 @@ class Use(Node):
 
 
 @dataclass
+class Returned(Node):
+    """returned f(2) -- what the call gives back, with nothing it prints shown."""
+    call: Node
+
+
+@dataclass
 class FromModule(Node):
     """from tools --> greet, add [, self] -- copy some of a module's members in.
     Without self, the module's own name is hidden afterwards; with it, it stays."""

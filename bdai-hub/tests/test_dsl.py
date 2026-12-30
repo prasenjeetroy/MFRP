@@ -787,16 +787,43 @@ class GroupAtMethodTests(unittest.TestCase):
 
 
 class ArrowAssignTests(unittest.TestCase):
-    def test_setting_something_in_a_one_line_arrow_says_to_use_a_block(self):
-        self.assertIn("put the lines in a block", error_of("f = d ==> d.id = 1")["message"])
+    def test_a_one_line_arrow_can_set_something(self):
+        self.assertEqual(output("f = d ==> d.id = 1\nd = {id: undefined}\nprint(f(d), d)"), ["undefined {id: 1}"])
         self.assertEqual(output("f = d ==> {\n  d.id = 5\n}\nd = {id: undefined}\nf(d)\nprint(d)"), ["{id: 5}"])
+
+
+class OneLineArrowTests(unittest.TestCase):
+    def test_bar_separates_the_statements_and_return_is_optional(self):
+        self.assertEqual(output("f = x ==> x + 1; print(f(2))"), ["3"])          # ; ends the line's statement
+        self.assertEqual(output('f = x ==> print("Hi") | return x + 1\nprint(f(2))'), ["Hi", "3"])
+        self.assertEqual(output("fn = () ==> null\nprint(fn())\ng = () ==> return 5\nprint(g())"), ["null", "5"])
+        self.assertEqual(output('f = x ==> return x | print("never")\nprint(f(3))'), ["3"])   # return stops
+        self.assertEqual(output("f = (a, b) ==> print(a) | print(b)\nf(1, 2)"), ["1", "2"])
+
+    def test_several_statements_need_return_for_a_value(self):
+        self.assertIn('print("Hi") | return x + 1', error_of('f = x ==> print("Hi") | x + 1')["message"])
+        self.assertIn('return', error_of('fn = () ==> print("Hi") | null')["message"])
+        self.assertIn("after |", error_of("f = () ==> 1 |")["message"])
+        self.assertIn("use |", error_of("interface G --> @a() ==> print(1); print(2)")["message"])
+
+    def test_no_return_is_undefined(self):
+        self.assertEqual(output("define h() { print(1) }\nprint(h())\ndefine e() { return }\nprint(e())"),
+                         ["1", "undefined", "undefined"])
+
+    def test_returned_gives_only_what_comes_back(self):
+        src = 'define g(n) {\n  print("working")\n  -- delay time(500)\n  return n * 2\n}\nv = returned g(4)\nprint(v, returned g(1) + 1)'
+        r = run(src)
+        self.assertEqual([o.get("text") for o in r["output"]], ["8 3"])           # nothing printed, no wait
+        self.assertEqual(output("define h() { print(1) }\nprint(returned h())"), ["undefined"])
+        self.assertEqual(output("returned = 5\nprint(returned)"), ["5"])          # still a name otherwise
+        self.assertIn("before a function call", error_of("print(returned 5)")["message"])
 
 
 class MethodChainTests(unittest.TestCase):
     def test_a_method_giving_nothing_hands_on_the_object(self):
         src = ("interface P {\n  n = 0\n  @up() { self.n += 1 }\n  @get() ==> self.n\n  @show() { print(self.n) }\n}\n"
                "p = P()\np.up()\n.up()\n.show()\n---\nq = P()\nq.up().show()\nx = p.up()\nprint(x, p.up().get())")
-        self.assertEqual(output(src), ["2", "1", "null 4"])
+        self.assertEqual(output(src), ["2", "1", "undefined 4"])
 
     def test_other_chains_are_unchanged(self):
         self.assertEqual(output('print("ab".upper().lower())'), ["ab"])
@@ -1462,7 +1489,7 @@ class Part3Tests(unittest.TestCase):
         self.assertEqual(output(src), ["Asha", "any_function", '<GroupName name="Asha">'])
 
     def test_one_line_methods_can_hold_several_statements(self):
-        src = ('interface Point --> let y = 0; @constructor(x, y) ==> self.x = x; self.y = y; '
+        src = ('interface Point --> let y = 0; @constructor(x, y) ==> self.x = x | self.y = y; '
                '@dist() ==> (self.x ** 2 + self.y ** 2) ** 0.5\n'
                'print(Point(3, 4).dist())\nprint("after")')
         self.assertEqual(output(src), ["5", "after"])
@@ -2706,7 +2733,7 @@ class ArrowBlockTests(unittest.TestCase):
 
     def test_block_body(self):
         self.assertEqual(self.texts("double = (x) ==> {\n  let y = x * 2\n  return y\n}\nprint(double(4))"), ["8"])
-        self.assertEqual(self.texts("f = x ==> {\n  print(\"got\", x)\n}\nprint(f(1))"), ["got 1", "null"])
+        self.assertEqual(self.texts("f = x ==> {\n  print(\"got\", x)\n}\nprint(f(1))"), ["got 1", "undefined"])   # no return: undefined
         self.assertEqual(self.texts("print(map([1, 2], (n) ==> {\n  let s = n * n\n  return s + 1\n}))"), ["[2, 5]"])
         animate = ('animate = tms ==> {\n  -- animate "..".char() after time(10), clr_scrn, loop() while times <= tms\n}\n'
                    'animate(2)')

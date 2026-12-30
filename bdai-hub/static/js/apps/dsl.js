@@ -670,6 +670,8 @@ define total(xs: list *{{if ValueError print("A list!")}}*) { }
 define f(p: list *{{if ValueError and p != "Hi" print("No")}}*) { }
                     # and ...: "Hi" is let through
 sq = n ==> n * n    # short function
+hi = n ==> print("Hi") | return n + 1   # | joins statements; then return gives the value
+v = returned hi(2)  # 3: what it gives back, with nothing printed
 op = (a, b) ==> a + b
 big = "yes" if x > 5 else "no"
 print(1 / x) *{{if ZeroDivisionError print(err)}}*

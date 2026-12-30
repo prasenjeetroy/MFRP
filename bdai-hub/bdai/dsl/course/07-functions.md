@@ -14,7 +14,20 @@ define greet(name, greeting) {
 print(greet("Asha", "Hello"))
 ```
 
-`return` gives a value back. A function without `return` gives back `null`.
+`return` gives a value back, and the function stops there: nothing after it runs. A function without `return` gives back `undefined`, as in JavaScript.
+
+`returned` finds what a call gives back **without showing anything**: whatever the function prints (or shows with `inline`, or clears) is left out, and its waits are skipped:
+
+```bdai
+define double(n) {
+  print("working it out...")
+  return n * 2
+}
+v = returned double(4)       # nothing printed
+print(v)                     # 8
+```
+
+(Anything else the function does, like changing a list, still happens.)
 
 ## Default values and named arguments
 
@@ -58,6 +71,18 @@ add = (a, b) ==> a + b
 shout = s ==> s.upper() + "!"
 print(square(7), add(2, 3), shout("hi"))
 ```
+
+A one-line function can also **do** something, and `return` is optional. With one statement, a value is given back by itself (`() ==> null` gives null); something like `data.id = 7` just runs, and the function gives back `undefined`. Write `return` if you like: `() ==> return 5`.
+
+**Several statements on one line** are separated by `|`. Then nothing is given back by itself, so use `return` for a value (a bare value at the end is an error that says so):
+
+```bdai
+greet = name ==> print("Hi", name) | return len(name)
+print(greet("Asha"))        # Hi Asha, then 4
+set_id = data ==> data.id = 7 | print("ID set")
+```
+
+`;` still separates whole statements on a line, so `f = x ==> x + 1; print(f(2))` makes `f`, then prints 3.
 
 **Several lines:** put a `{ block }` after `==>`, starting on a new line, and it works like a `define` body: `return` gives the value back.
 

@@ -549,6 +549,7 @@ class Interpreter:
         self.max_seconds = max_seconds
         self.max_depth = max_depth
         self.max_output = max_output
+        self.silent = 0                          # > 0 inside returned f(...)
         self.steps = 0
         self.depth = 0
         self.output: list[dict] = []        # [{"type": "text", "text": ...}, ...]
@@ -624,7 +625,7 @@ class Interpreter:
         return {
             "ok": error is None,
             "output": self.output,
-            "result": None if result is None else to_str(result, True),
+            "result": None if result is None or result is UNDEFINED else to_str(result, True),
             "input": waiting,               # {"prompt": ...}: waiting for an answer
             "terminated": terminated,       # {"line": n}: a handler's -> terminate stopped it
             "error": None if error is None else {**error.to_dict(),
@@ -635,6 +636,8 @@ class Interpreter:
         }
 
     def emit(self, item: dict):
+        if self.silent:                          # inside returned f(...): nothing is shown
+            return
         if len(self.output) >= self.max_output:
             raise DSLLimitError(f"Too much output (limit {self.max_output} items)")
         self.output.append(item)
@@ -870,7 +873,16 @@ class Interpreter:
                                        node.checks))
 
     def exec_Return(self, node, env):
-        raise ReturnSignal(None if node.value is None else self.eval(node.value, env))
+        raise ReturnSignal(UNDEFINED if node.value is None else self.eval(node.value, env))
+
+    def eval_Returned(self, node, env):
+        """returned f(2): call it with everything it would show (print, inline,
+        clr_scrn) and its waits left out, and give back what it returns."""
+        self.silent += 1
+        try:
+            return self.eval(node.call, env)
+        finally:
+            self.silent -= 1
 
     def exec_If(self, node, env):
         for cond, body in node.branches:
@@ -968,6 +980,8 @@ class Interpreter:
         if self.timeline.now + ms > MAX_TOTAL_WAIT_MS:
             raise DSLLimitError("All the waits together come to more than an hour",
                                 node.line, node.col)
+        if self.silent:                          # returned f(...) doesn't wait
+            return
         depth = self.depth                       # each animation has its own call depth
         self.timeline.wait(ms)
         self.depth = depth
@@ -1074,7 +1088,7 @@ class Interpreter:
                 if ms is not None:
                     self.pause(node, ms[i] if isinstance(ms, list) else ms)
             return
-        elif value is not None:
+        elif value is not None and value is not UNDEFINED:
             if isinstance(ms, list):
                 self.error(node, "time([...]) gives a wait for each thing to show, so show a "
                                  'list, e.g. -- animate "...".char() after time([300, 500, 900])',
@@ -1672,7 +1686,8 @@ class Interpreter:
         if isinstance(node, A.Call) and isinstance(node.callee, A.Member):
             receiver = self.eval_link(node.callee.obj, env)
             result = self.call_node(node, self.member_of(node.callee, receiver), env)
-            return receiver if result is None and isinstance(receiver, Instance) else result
+            nothing = result is None or result is UNDEFINED
+            return receiver if nothing and isinstance(receiver, Instance) else result
         return self.eval(node, env)
 
     def member_of(self, node, obj):
@@ -2126,9 +2141,9 @@ class Interpreter:
                     caught = self.check_params(callee, scope, node)
                     if caught is not None:          # say what was wrong; the body doesn't run
                         self.handle(*caught, scope)
-                        return None
+                        return UNDEFINED
                 self.execute_block(callee.body, scope)
-                return None
+                return UNDEFINED          # no return: undefined, as in JavaScript
             except ReturnSignal as ret:
                 return ret.value
             except DSLError as exc:
