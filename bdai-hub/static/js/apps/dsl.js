@@ -230,6 +230,14 @@ export async function mount(root) {
     onClick: () => { stopPlayback(); fill(consoleMeta, h("span", {}, "■ stopped")); } }, icon("x"), "Stop");
   const inspectBtn = h("button", { class: "btn", onClick: () => busy(inspectBtn, inspect), title: "Show tokens & syntax tree" }, icon("layers"), "Inspect");
   const saveBtn = h("button", { class: "btn", onClick: save }, icon("save"), "Save");
+  const copyText = async (text, what) => {
+    try { await navigator.clipboard.writeText(text); toast(`Copied the ${what}`, "success"); }
+    catch { toast(`Couldn't copy the ${what}`, "error"); }
+  };
+  const copyCodeBtn = h("button", { class: "btn", title: "Copy the code in the editor",
+    onClick: () => copyText(textarea.value, "code") }, icon("copy"), "Copy");
+  const copyOutputBtn = h("button", { class: "btn ghost sm", title: "Copy what the console shows",
+    onClick: () => copyText(consoleBody.innerText.trim(), "console output") }, icon("copy"), "Copy output");
   const exampleSel = h("select", { class: "select", style: { width: "auto" }, onChange: () => {
     const ex = examples.find((x) => x.id === exampleSel.value);
     if (ex) {
@@ -325,17 +333,23 @@ export async function mount(root) {
   }
 
   const side = h("div", { class: "side" },
-        h("section", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "My scripts")), scriptsHost),
+        h("section", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "My scripts")),
+          h("div", { class: "file-bar" },
+            h("button", { class: "btn sm", title: "Add the code in the editor as a new script", onClick: addScript },
+              icon("plus"), "Add"),
+            h("button", { class: "btn sm", title: "Start a new, empty file (clears the editor and the console)",
+              onClick: newFile }, icon("filePlus"), "New file")),
+          scriptsHost),
         h("section", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "Built-ins"), h("span", { class: "hint" }, builtins.length)),
           builtinPanel(builtins)),
         h("section", { class: "card small muted" }, h("div", { class: "card-head" }, h("h3", {}, "Cheat sheet")),
           h("pre", { class: "code", style: { fontSize: "0.72rem" }, html: highlight(CHEAT, "bdai") })));
   const studio = h("div", { class: "studio" }, side, coursePanel,
       h("section", { class: "card flush editor-wrap" },
-        h("div", { class: "editor-toolbar" }, runBtn, stopBtn, inspectBtn, saveBtn, h("div", { class: "grow" }), exampleSel),
+        h("div", { class: "editor-toolbar" }, runBtn, stopBtn, inspectBtn, saveBtn, copyCodeBtn, h("div", { class: "grow" }), exampleSel),
         editor, problemsBar),
       h("section", { class: "card flush console" },
-        h("div", { style: { padding: "0 12px" } }, tabsHost),
+        h("div", { class: "row", style: { padding: "0 12px", justifyContent: "space-between" } }, tabsHost, copyOutputBtn),
         consoleBody, consoleMeta));
 
   root.append(
@@ -476,14 +490,61 @@ export async function mount(root) {
     }
   }
 
+  const askName = (title, button, value = "") => modal((close) => {
+    const input = h("input", { class: "input", value, placeholder: "my_pipeline" });
+    setTimeout(() => input.select());
+    return h("form", { onSubmit: (e) => { e.preventDefault(); close(input.value.trim()); } },
+      h("h2", {}, title), field("Name", input),
+      h("div", { class: "actions" }, h("button", { type: "button", class: "btn ghost", onClick: () => close(null) }, "Cancel"),
+        h("button", { class: "btn primary" }, button)));
+  });
+
+  function newFile() {                      // a fresh, empty file: no code, nothing in the console
+    stopPlayback();
+    textarea.value = "";
+    edited();
+    currentName = null;
+    sync();
+    fill(consoleBody);
+    fill(consoleMeta, "Ctrl+Enter to run");
+    loadScripts();
+    textarea.focus();
+  }
+
+  async function addScript() {               // the editor's code, as a new script
+    const name = await askName("Add as a new script", "Add");
+    if (!name) return;
+    const { scripts } = await api.get("/api/dsl/scripts");
+    if (scripts.some((sc) => sc.name === name)) return toast(`You already have a script called “${name}”`, "error");
+    try {
+      await api.post("/api/dsl/scripts", { name, source });
+      currentName = name;
+      toast(`Added “${name}”`, "success");
+      loadScripts();
+    } catch (err) { toast(err.message, "error"); }
+  }
+
+  function openScript(sc) {
+    textarea.value = sc.source;
+    edited();
+    currentName = sc.name;
+    sync();
+    loadScripts();
+  }
+
+  async function renameScript(sc) {
+    const name = await askName("Rename script", "Rename", sc.name);
+    if (!name || name === sc.name) return;
+    try {
+      await api.put(`/api/dsl/scripts/${sc.id}`, { name });
+      if (currentName === sc.name) currentName = name;
+      toast(`Renamed to “${name}”`, "success");
+      loadScripts();
+    } catch (err) { toast(err.message, "error"); }
+  }
+
   async function save() {
-    const name = await modal((close) => {
-      const input = h("input", { class: "input", value: currentName || "", placeholder: "my_pipeline" });
-      return h("form", { onSubmit: (e) => { e.preventDefault(); close(input.value.trim()); } },
-        h("h2", {}, "Save script"), field("Name", input),
-        h("div", { class: "actions" }, h("button", { type: "button", class: "btn ghost", onClick: () => close(null) }, "Cancel"),
-          h("button", { class: "btn primary" }, "Save")));
-    });
+    const name = await askName("Save script", "Save", currentName || "");
     if (!name) return;
     try {
       await api.post("/api/dsl/scripts", { name, source });
@@ -496,12 +557,14 @@ export async function mount(root) {
   async function loadScripts() {
     const { scripts } = await api.get("/api/dsl/scripts");
     fill(scriptsHost, scripts.length ? scripts.map((sc) => h("div", { class: `list-item ${sc.name === currentName ? "active" : ""}`,
-      onClick: () => { textarea.value = sc.source; edited(); currentName = sc.name; sync(); loadScripts(); } },
-      icon("code", 16), h("div", { class: "grow" }, h("div", { class: "small" }, sc.name), h("div", { class: "meta" }, fmt.ago(sc.updated_at))),
-      h("button", { class: "btn ghost sm", title: "Delete", onClick: async (e) => {
+      onClick: () => openScript(sc) },
+      h("div", { class: "grow file-name" }, h("div", { class: "small" }, sc.name), h("div", { class: "meta" }, fmt.ago(sc.updated_at))),
+      h("button", { class: "btn ghost sm file-act", title: "Edit: open it in the editor", onClick: (e) => { e.stopPropagation(); openScript(sc); } }, icon("edit", 14)),
+      h("button", { class: "btn ghost sm file-act", title: "Rename", onClick: (e) => { e.stopPropagation(); renameScript(sc); } }, icon("note", 14)),
+      h("button", { class: "btn ghost sm file-act", title: "Delete", onClick: async (e) => {
         e.stopPropagation();
         if (await confirmDialog("Delete script?", `“${sc.name}” will be removed.`)) { await api.del(`/api/dsl/scripts/${sc.id}`); loadScripts(); }
-      } }, icon("trash"))))
+      } }, icon("trash", 14))))
       : h("div", { class: "faint small" }, "Saved scripts appear here."));
   }
 

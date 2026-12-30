@@ -469,6 +469,19 @@ class FeatureTests(ServerTestCase):
         _, _, r = alice.post("/api/dsl/check", {"source": "from my_tools import *\nprint(sq(2))\nimport nope"})
         self.assertEqual([p["message"] for p in r["problems"]], ['There is no saved script called "nope"'])
 
+    def test_dsl_scripts_can_be_renamed(self):
+        alice, bob = self.new_user("ren_alice"), self.new_user("ren_bob")
+        _, _, r = alice.post("/api/dsl/scripts", {"name": "alpha", "source": "print(1)"})
+        sid = r["script"]["id"]
+        alice.post("/api/dsl/scripts", {"name": "taken", "source": "print(2)"})
+        status, _, r = alice.put(f"/api/dsl/scripts/{sid}", {"name": "beta"})
+        self.assertEqual((status, r["script"]["name"], r["script"]["source"]), (200, "beta", "print(1)"))
+        self.assertEqual(alice.put(f"/api/dsl/scripts/{sid}", {"name": "taken"})[0], 409)   # a name in use
+        self.assertEqual(alice.put(f"/api/dsl/scripts/{sid}", {"name": " "})[0], 400)
+        self.assertEqual(bob.put(f"/api/dsl/scripts/{sid}", {"name": "mine"})[0], 404)      # not Bob's
+        _, _, r = alice.get("/api/dsl/scripts")
+        self.assertEqual(sorted(sc["name"] for sc in r["scripts"]), ["beta", "taken"])
+
     def test_text_sentiment(self):
         _, _, r = self.admin.post("/api/ml/text", {"text": "This is wonderful and fast"})
         self.assertEqual(r["label"], "positive")

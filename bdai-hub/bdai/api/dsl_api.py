@@ -126,6 +126,21 @@ def register(app, ctx):
         db.log(req.user["id"], "dsl", f"Saved script '{name}'")
         return {"script": row}
 
+    @app.put("/api/dsl/scripts/<int:script_id>", auth=True, summary="Rename a saved script")
+    def rename_script(req, script_id):
+        body = req.json_object()
+        name = str(body.get("name", "")).strip()[:60]
+        if not name:
+            raise HTTPError(400, "Script name is required")
+        if not db.one("SELECT id FROM scripts WHERE id = ? AND user_id = ?", (script_id, req.user["id"])):
+            raise HTTPError(404, "Script not found")
+        if db.one("SELECT id FROM scripts WHERE user_id = ? AND name = ? AND id != ?",
+                  (req.user["id"], name, script_id)):
+            raise HTTPError(409, f"You already have a script called '{name}'")
+        db.execute("UPDATE scripts SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                   (name, time.time(), script_id, req.user["id"]))
+        return {"script": db.one("SELECT id, name, source, updated_at FROM scripts WHERE id = ?", (script_id,))}
+
     @app.delete("/api/dsl/scripts/<int:script_id>", auth=True, summary="Delete a saved script")
     def delete_script(req, script_id):
         n = db.execute("DELETE FROM scripts WHERE id = ? AND user_id = ?", (script_id, req.user["id"]))

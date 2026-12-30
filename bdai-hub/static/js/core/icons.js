@@ -28,6 +28,8 @@ const PATHS = {
   save: "M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7",
   trash: "M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3",
   plus: "M12 5v14M5 12h14",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  filePlus: "M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6",
   x: "M6 6l12 12M18 6 6 18",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 5 5",
   upload: "M12 16V4m0 0L7 9m5-5 5 5M4 16v4h16v-4",

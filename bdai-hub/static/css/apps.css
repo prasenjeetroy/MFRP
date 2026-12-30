@@ -85,6 +85,12 @@
 /* ================================================================ DSL STUDIO */
 .studio { display: grid; grid-template-columns: 220px minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--gap); align-items: stretch; }
 .studio .side { display: flex; flex-direction: column; gap: 12px; }
+.studio .file-bar { display: flex; gap: 6px; margin: -4px 0 8px; }        /* My scripts: Add, New file */
+.studio .file-bar .btn { flex: 1; justify-content: center; }
+.studio .side .list-item { gap: 2px; padding: 8px 6px 8px 10px; }
+.studio .side .list-item .file-name { min-width: 0; }
+.studio .side .list-item .file-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .side .list-item .file-act { padding: 5px; }
 /* The BDAI Course: a reading column in place of the side cards */
 .studio.course-open { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.05fr) minmax(0, 0.9fr); }
 .course-panel { display: flex; flex-direction: column; min-height: 560px; max-height: calc(100vh - 150px); position: sticky; top: 72px; }
