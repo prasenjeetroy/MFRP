@@ -896,6 +896,12 @@ class Parser:
         left = self.conditional()
         if self.check_op(*ASSIGN_OPS):
             t = self.advance()
+            if isinstance(left, A.FnLit) and left.name == "<lambda>" and len(left.body) == 1 \
+                    and isinstance(left.body[0], A.Return) \
+                    and isinstance(left.body[0].value, (A.Name, A.Index, A.Member)):
+                self.error("A one-line ==> gives back a value, so it can't set anything with =. "
+                           "To set something, put the lines in a block: data ==> { ... }, "
+                           "with a new line after {", t)
             if not isinstance(left, (A.Name, A.Index, A.Member)):
                 self.error("Can only assign to a variable, list item or dict field", t)
             value = self.assignment()

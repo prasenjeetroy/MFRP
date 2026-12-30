@@ -786,6 +786,12 @@ class GroupAtMethodTests(unittest.TestCase):
         self.assertEqual(output("define twice(n) { return n * 2 }\nprint(twice(4))"), ["8"])   # define stays outside groups
 
 
+class ArrowAssignTests(unittest.TestCase):
+    def test_setting_something_in_a_one_line_arrow_says_to_use_a_block(self):
+        self.assertIn("put the lines in a block", error_of("f = d ==> d.id = 1")["message"])
+        self.assertEqual(output("f = d ==> {\n  d.id = 5\n}\nd = {id: undefined}\nf(d)\nprint(d)"), ["{id: 5}"])
+
+
 class MethodChainTests(unittest.TestCase):
     def test_a_method_giving_nothing_hands_on_the_object(self):
         src = ("interface P {\n  n = 0\n  @up() { self.n += 1 }\n  @get() ==> self.n\n  @show() { print(self.n) }\n}\n"
