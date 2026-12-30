@@ -134,6 +134,22 @@ def b_reset(interp, args, node):
     interp.remove_stored()
 
 
+@builtin("stored", 0, 1, "core")
+def b_stored(interp, args, node):
+    """stored() -- what is stored: a dict of each stored name and where it is kept, "page" (store { }, once Name { }: until the page is refreshed) or "forever" (store -> { }, once Name -> { }), e.g. {data: "page", visits: "forever"}. stored("page") or stored("forever") gives just the names kept there, as a list."""
+    from .datatypes import Key
+    if args:
+        where = args[0]
+        if where not in ("page", "forever"):
+            raise DSLRuntimeError(f'stored() takes "page" or "forever", not {to_str(where, True)}')
+        return list(interp.stored[where])
+    out = DSLDict()
+    for where in ("page", "forever"):
+        for name in interp.stored[where]:
+            out[Key(name)] = where
+    return out
+
+
 @builtin("inline_var", 0, 1, "core")
 def b_inline_var(interp, args, node):
     """inline_var -- a maths symbol with no value: x = inline_var makes x the symbol x, so r = 3 * x is the formula 3x, sqrt(x) is √x, and inline @{r} shows it. n in terms(x) multiplies a formula out. inline_var("theta") names one without assigning it."""

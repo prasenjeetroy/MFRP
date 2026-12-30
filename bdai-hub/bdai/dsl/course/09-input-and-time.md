@@ -133,6 +133,8 @@ print("The rest runs every time")
 - The name is a variable, `true` once the block has run. `remove Intro` lets the block run again (so does `Intro = false`), and `remove` or `reset()` resets every block.
 - Inside a loop or a function, the block still runs only the first time it is reached.
 
+`stored()` lists what is stored and where: `{data: "page", Intro: "page", visits: "forever"}`. `stored("page")` or `stored("forever")` gives just the names kept there.
+
 You can store numbers, text, true/false, null, lists, tuples, sets, dicts and interface objects (define the interface before the store block). A function can't be stored. In the terminal, `store -> { }` is kept in a `.bdai_store.json` file next to the script.
 
 ## Countdowns

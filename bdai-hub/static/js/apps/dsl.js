@@ -816,6 +816,7 @@ hello = self_str         # the name as a string: "hello"
 store { runs = 0 }       # kept between runs (store -> { } keeps it for good)
 runs += 1                # 1, then 2, 3, ... ; remove or reset() forgets it
 once Intro ==> print("Hi")   # first run only (once Intro -> { } : only ever); remove Intro
+print(stored())          # {runs: "page", Intro: "page"}: what is stored, and where
 x = inline_var; r = 3 * x # a maths symbol: r is the formula 3x
 c = inline_const          # a constant: algebra.solve("3x + c = 6") is ["-c/3 + 2"]
 inline @{r in terms(x)} + 1 = 0   # @{...}: a value; "in terms(x)" multiplies out

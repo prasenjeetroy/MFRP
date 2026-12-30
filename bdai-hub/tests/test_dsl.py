@@ -883,6 +883,15 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(output("once = 3\nprint(once)"), ["3"])
         self.assertEqual(lint_check("once Intro { print(1) }\nprint(Intro)"), [])
 
+    def test_stored_lists_what_is_stored(self):
+        src = ('store { data = [1] }\nstore -> { visits = 0 }\nonce Intro ==> print("hi")\n'
+               'print(stored())\nprint(stored("page"), stored("forever"))\nremove data\nprint(stored())')
+        outs, _ = self.runs(src, 1)
+        self.assertEqual(outs[0], ["hi", '{data: "page", Intro: "page", visits: "forever"}',
+                                   '["data", "Intro"] ["visits"]', '{Intro: "page", visits: "forever"}'])
+        self.assertEqual(output("print(stored())"), ["{}"])
+        self.assertIn('"page" or "forever"', error_of('stored("disk")')["message"])
+
     def test_waiting_for_an_answer_keeps_nothing_yet(self):
         interp = Interpreter()
         interp.ask = True
