@@ -875,6 +875,13 @@ class Interpreter:
     def exec_Return(self, node, env):
         raise ReturnSignal(UNDEFINED if node.value is None else self.eval(node.value, env))
 
+    def eval_Seq(self, node, env):
+        """a || b: each in turn; the group's value is the last one's."""
+        value = None
+        for part in node.parts:
+            value = self.eval(part, env)
+        return value
+
     def eval_Returned(self, node, env):
         """returned f(2): call it with everything it would show (print, inline,
         clr_scrn) and its waits left out, and give back what it returns."""

@@ -819,6 +819,23 @@ class OneLineArrowTests(unittest.TestCase):
         self.assertIn("before a function call", error_of("print(returned 5)")["message"])
 
 
+class GroupBarTests(unittest.TestCase):
+    def test_double_bar_groups_under_one_if(self):
+        src = ('greet = string ==> print("Hello") || print("Hi") if string else print("String is empty")\n'
+               'greet("Asha")\ngreet("")')
+        self.assertEqual(output(src), ["Hello", "Hi", "String is empty"])
+        src = ('greet = string ==> print("Hello") | print("Hi") if string else print("String is empty")\n'
+               'greet("")')                                    # | : Hello always, the if covers only Hi
+        self.assertEqual(output(src), ["Hello", "String is empty"])
+        self.assertEqual(output('print("a") || print("b") if false else print("c") || print("d")'), ["c", "d"])
+        self.assertEqual(output("x = 1 || 2\nprint(x)"), ["2"])            # a group's value: the last one's
+
+    def test_mistakes(self):
+        self.assertIn("after ||", error_of("f = () ==> 1 ||")["message"])
+        self.assertIn("separate it with |", error_of("f = s ==> print(1) || return 2")["message"])
+        self.assertIn("return", error_of("f = x ==> print(1) | 5 if x else 6")["message"])
+
+
 class MethodChainTests(unittest.TestCase):
     def test_a_method_giving_nothing_hands_on_the_object(self):
         src = ("interface P {\n  n = 0\n  @up() { self.n += 1 }\n  @get() ==> self.n\n  @show() { print(self.n) }\n}\n"

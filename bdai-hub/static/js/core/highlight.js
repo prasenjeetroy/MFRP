@@ -56,7 +56,7 @@ function compile(lang) {
     `(@\\w+)`,                                        // 4 decorator
     `(${spec.numVar ? "(?<![\\w.])n\\{\\s*[A-Za-z_]\\w*\\s*\\}" : "(?!)"})`,  // 5 n{name}
     `([A-Za-z_]\\w*)`,                                // 6 word
-    `(\\\\\\\\|\\*\\{\\{|\\}\\}\\*|==>|-->|\\|>|=>|===|!==|==|!=|<=|>=|\\*\\*|\\+\\/-|[-+*/%=<>!?@±|])`,    // 7 operator
+    `(\\\\\\\\|\\*\\{\\{|\\}\\}\\*|==>|-->|\\|\\||\\|>|=>|===|!==|==|!=|<=|>=|\\*\\*|\\+\\/-|[-+*/%=<>!?@±|])`,    // 7 operator
   ].join("|"), "g" + (spec.caseInsensitive ? "i" : ""));
   const norm = (s) => (spec.caseInsensitive ? s.toLowerCase() : s);
   cache[lang] = {

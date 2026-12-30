@@ -735,6 +735,7 @@ define f(p: list *{{if ValueError and p != "Hi" print("No")}}*) { }
 sq = n ==> n * n    # short function
 hi = n ==> print("Hi") | return n + 1   # | joins statements; then return gives the value
 v = returned hi(2)  # 3: what it gives back, with nothing printed
+g = s ==> print("Hi") || print("there") if s else print("empty")   # || groups for the if
 op = (a, b) ==> a + b
 big = "yes" if x > 5 else "no"
 print(1 / x) *{{if ZeroDivisionError print(err)}}*

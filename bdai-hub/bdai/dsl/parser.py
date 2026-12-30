@@ -112,6 +112,15 @@ def _move(node, line, col):
 DOING = (A.Call, A.Assign, A.Inline, A.InlineLine, A.Animate, A.Start, A.Steps)
 
 
+def doing(expr) -> bool:
+    """Does this do something (a call, x = 1, ...), rather than just being a value?"""
+    if isinstance(expr, A.Seq):
+        return doing(expr.parts[-1])
+    if isinstance(expr, A.Conditional):
+        return doing(expr.then) and doing(expr.other)
+    return isinstance(expr, DOING)
+
+
 class Parser:
     def __init__(self, tokens: list[Token]):
         self.tokens = tokens
@@ -902,7 +911,7 @@ class Parser:
         return left
 
     def conditional(self):
-        expr = self.pipe()
+        expr = self.grouped()
         while self.check_op("*{{"):              # a / b *{{if ZeroDivisionError ...}}*
             t = self.advance()
             clauses = self.catch_clauses()
@@ -924,6 +933,19 @@ class Parser:
             self.error("Expected 'else': a one-line if is: value if condition else other_value")
         self.advance()
         return self.node(A.Conditional, t, cond, expr, self.conditional())
+
+    def grouped(self):
+        """a || b || c: one group, run in order (the if of a one-line if covers it all)."""
+        t = self.tok
+        parts = [self.pipe()]
+        while self.check_op("||"):
+            self.advance()
+            if self.at_end_of_statement() or self.check_kw("if", "else"):
+                self.error("Write something after ||, or leave the || out")
+            if self.check_kw("return"):
+                self.error("return can't go inside a || group: separate it with |, like print(1) | return 2")
+            parts.append(self.pipe())
+        return parts[0] if len(parts) == 1 else self.node(A.Seq, t, parts)
 
     def catch_clauses(self) -> list:
         """"if" clause ("if" | "elif" clause)* -- only clauses naming an error type.
@@ -1091,7 +1113,7 @@ class Parser:
                 return [A.Return(only.expr, line=only.line, col=only.col)]
             return stmts
         last = stmts[-1]
-        if isinstance(last, A.ExprStmt) and not isinstance(last.expr, DOING):
+        if isinstance(last, A.ExprStmt) and not doing(last.expr):
             self.error("With several statements, nothing is given back by itself: "
                        "write return to give a value, like print(\"Hi\") | return x + 1",
                        Token("OP", "|", last.line, last.col))

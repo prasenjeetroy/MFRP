@@ -493,6 +493,13 @@ class Use(Node):
 
 
 @dataclass
+class Seq(Node):
+    """a || b -- a group: a, then b, as one value (the last one's), so
+    print("Hello") || print("Hi") if s else print("empty") runs both or neither."""
+    parts: list
+
+
+@dataclass
 class Returned(Node):
     """returned f(2) -- what the call gives back, with nothing it prints shown."""
     call: Node

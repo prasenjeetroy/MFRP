@@ -82,7 +82,20 @@ print(greet("Asha"))        # Hi Asha, then 4
 set_id = data ==> data.id = 7 | print("ID set")
 ```
 
-`;` still separates whole statements on a line, so `f = x ==> x + 1; print(f(2))` makes `f`, then prints 3.
+`|` only separates the statements, like a new line: it doesn't give anything back. `;` still separates whole statements on a line, so `f = x ==> x + 1; print(f(2))` makes `f`, then prints 3.
+
+`||` **groups** things, so a one-line `if` covers them all. With `|`, only the part next to the `if` depends on it:
+
+```bdai
+greet = s ==> print("Hello") || print("Hi") if s else print("String is empty")
+greet("Asha")     # Hello, Hi
+greet("")         # String is empty
+
+greet2 = s ==> print("Hello") | print("Hi") if s else print("String is empty")
+greet2("")        # Hello (always), then String is empty
+```
+
+A group gives back its last value: `x = 1 || 2` makes x 2.
 
 **Several lines:** put a `{ block }` after `==>`, starting on a new line, and it works like a `define` body: `return` gives the value back.
 
