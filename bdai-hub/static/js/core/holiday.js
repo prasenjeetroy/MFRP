@@ -1,7 +1,8 @@
 /**
  * core/holiday.js -- The New Year holiday theme.
  *
- * From 26 December to 7 January the site dresses up: gold and pink accents
+ * From 26 December to 19 January (it turns itself off on 20 January) the site
+ * dresses up: gold and pink accents
  * (body.theme-newyear in base.css), fireworks over the landscape (landscape.js
  * draws them while that class is on) and a "Happy New Year" chip in the top
  * bar.  Clicking the chip turns the theme off, or back on; the choice is kept
@@ -16,7 +17,7 @@ const KEY = "bdai:holiday";      // "off" (turned off this season) -- for the ye
 export function newYearSeason(now = new Date()) {
   const month = now.getMonth(), day = now.getDate();
   if (month === 11 && day >= 26) return now.getFullYear() + 1;
-  if (month === 0 && day <= 7) return now.getFullYear();
+  if (month === 0 && day < 20) return now.getFullYear();     // off from 20 January
   return null;
 }
 

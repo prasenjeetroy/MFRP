@@ -204,7 +204,7 @@ body.in-app #landscape { opacity: 0.32; filter: blur(1px) saturate(0.8); }
 .noscript { position: relative; z-index: 2; padding: 40px; text-align: center; }
 
 /* ----------------------------------------------------- New Year theme */
-/* core/holiday.js puts body.theme-newyear on from 26 December to 7 January
+/* core/holiday.js puts body.theme-newyear on from 26 December until 19 January
    (the chip in the top bar turns it off); landscape.js adds fireworks. */
 body.theme-newyear {
   --accent: #fbbf24;
