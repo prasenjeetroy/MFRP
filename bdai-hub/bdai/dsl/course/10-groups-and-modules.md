@@ -87,6 +87,31 @@ c.up()
 print(c.value())
 ```
 
+## Extending an interface
+
+`interface Admin(User) { ... }` makes an interface that **extends** another: an `Admin` has all of `User`'s fields and methods, plus its own. When both have a member of the same name, `Admin`'s wins. Inside `Admin`'s methods, `super.name(...)` runs `User`'s version:
+
+```bdai
+interface User {
+  name = ""
+  @greet() ==> print(t"Hi, {self.name}")
+  @role() ==> "user"
+}
+interface Admin(User) {
+  level = 1
+  @role() ==> "admin"
+  @greet() {
+    super.greet()
+    print(t"You are an {self.role()}, level {self.level}")
+  }
+}
+a = Admin("Asha", 3)      # User's fields come first: name, then level
+a.greet()
+print(type(a), isinstance(a, "User"))   # Admin true
+```
+
+An `Admin` counts as a `User` too: `isinstance(a, "User")` is true, and a parameter `u: User` takes it. `super.cstr(...)` runs the parent's constructor from your own `@cstr`. The one-line form works as well: `interface Admin(User) --> @role() ==> "admin"`. An interface extends one other, and that one can extend another in turn.
+
 ## module: a named box of code
 
 ```bdai

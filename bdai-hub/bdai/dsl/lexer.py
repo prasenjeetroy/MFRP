@@ -314,6 +314,9 @@ class Lexer:
                 break
             if ch == "\\":
                 esc = self.advance() if self.pos < len(self.src) else ""
+                if esc in "{}" and esc:              # \{ and \}: a brace, never a {fill-in}
+                    chars.append(esc * 2 if type_ == "TEMPLATE" else esc)   # t"": {{ is a plain {
+                    continue
                 if esc not in ESCAPES:
                     self.error(f"Unknown escape sequence '\\{esc}'")
                 chars.append(ESCAPES[esc])

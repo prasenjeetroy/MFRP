@@ -486,6 +486,7 @@ class GroupDecl(Node):
     name: str
     fields: list         # [(field_name, default_expr or None), ...]
     methods: list        # [FnDecl, ...]
+    parent: str | None = None    # interface Admin(User): the interface it extends
 
 
 @dataclass

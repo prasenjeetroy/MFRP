@@ -29,7 +29,7 @@ Grammar (EBNF-ish, lowest precedence first):
                 | "after" "time" "(" expr ")" (block | step) | "animate" ...
                 | expr ("after" "time" "(" expr ")")? | statement
     animate_blk:= "{" (chain NEWLINE)* ("@"? "loop" "(" ")" "while" expr)? "}"   (also an expression)
-    interface  := "interface" IDENT ( "{" member* "}" | "-->" member (";" member)* )   (BDAI's class)
+    interface  := "interface" IDENT ("(" IDENT ")")? ( "{" member* "}" | "-->" member (";" member)* )   (BDAI's class)
     member     := "let"? IDENT ("=" expr)? | "@" IDENT "(" params? ")" ( "==>" expr | block )
                                             methods use @ (not define); @cstr / @constructor is __cstr__
     err_name   := "err_name" IDENT "(" params? ")" "{" guard+ "}"   a stored, reusable check
@@ -237,7 +237,7 @@ class Parser:
             if self.old_fn():
                 self.error("BDAI Script uses define instead of fn: define name(a, b) { ... }")
             if t.value in ("interface", "group") and nxt.type == "IDENT" and after_next.type == "OP" \
-                    and after_next.value in ("{", "-->"):
+                    and after_next.value in ("{", "-->", "("):
                 return self.group_stmt()        # interface Name { ... }
             if t.value == "err_name" and nxt.type == "IDENT" and after_next.type == "OP" \
                     and after_next.value == "(":
@@ -604,6 +604,16 @@ class Parser:
         name = self.advance().value
         if t.value == "group":
             self.error(f"group is called interface now: interface {name} {{ ... }}", t)
+        parent = None
+        if self.check_op("("):                   # interface Admin(User): Admin extends User
+            self.advance()
+            parent = self.expect_ident(f" inside the brackets: the interface {name} extends, "
+                                       f"e.g. interface {name}(User) {{ ... }}")
+            if self.check_op(","):
+                self.error(f"An interface extends one other interface: interface {name}({parent}) {{ ... }}")
+            self.expect_op(")", f" after interface {name}({parent}")
+            if parent == name:
+                self.error(f"Interface '{name}' can't extend itself")
         fields, methods, seen = [], [], set()
 
         def member():
@@ -622,7 +632,7 @@ class Parser:
             while self.check_op(";") and self.member_starts(1):
                 self.advance()
                 member()
-            return self.node(A.GroupDecl, t, name, fields, methods)
+            return self.node(A.GroupDecl, t, name, fields, methods, parent)
         self.expect_op("{", f" after the interface name '{name}'")
         self.skip_newlines()
         while not self.check_op("}"):
@@ -632,7 +642,7 @@ class Parser:
             self.end_statement()
             self.skip_newlines()
         self.advance()
-        return self.node(A.GroupDecl, t, name, fields, methods)
+        return self.node(A.GroupDecl, t, name, fields, methods, parent)
 
     def member_starts(self, offset=0) -> bool:
         """Does an interface member (@name, field = value, let; define name for its error) start at this token?"""
@@ -1475,7 +1485,7 @@ class Parser:
             self.advance()                       # animate { ... }: an animation (played as a statement)
             return self.animate_body(t)
         if (self.check("IDENT", "interface") or self.check("IDENT", "group")) and self.peek_tok().type == "IDENT" \
-                and self.peek_tok(2).type == "OP" and self.peek_tok(2).value in ("{", "-->"):
+                and self.peek_tok(2).type == "OP" and self.peek_tok(2).value in ("{", "-->", "("):
             return self.group_stmt()             # {"cls": interface Point { ... }}: an interface as a value
         if self.check_op(",") and self.i > 0:
             prev = self.tokens[self.i - 1]

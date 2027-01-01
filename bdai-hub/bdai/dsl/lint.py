@@ -33,7 +33,7 @@ from .parser import parse
 MAX_WARNINGS = 50
 # Names a script can use without making them: the language's own, and the
 # ones a construct makes for you (`times` in an animation, `err` in a handler).
-IMPLICIT = {"self", "times", "err", "true", "false", "null"}
+IMPLICIT = {"self", "super", "times", "err", "true", "false", "null"}
 
 _global_names: set | None = None
 

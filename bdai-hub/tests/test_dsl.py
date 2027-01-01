@@ -819,6 +819,39 @@ class OneLineArrowTests(unittest.TestCase):
         self.assertIn("before a function call", error_of("print(returned 5)")["message"])
 
 
+class ExtendTests(unittest.TestCase):
+    USER = ('interface User {\n  let name = ""\n  @greet() ==> print(t"Hi, {self.name}")\n  @role() ==> "user"\n}\n'
+            'interface Admin(User) {\n  let level = 1\n  @role() ==> "admin"\n'
+            '  @greet() {\n    super.greet()\n    print(t"{self.role()} {self.level}")\n  }\n}\n')
+
+    def test_an_interface_can_extend_another(self):
+        src = self.USER + ('a = Admin("Asha", 3)\na.greet()\n'
+                           'print(type(a), isinstance(a, "User"), isinstance(User("B"), "Admin"), a)\n'
+                           'define check(u: User) { print("ok", u.role()) }\ncheck(a)')
+        self.assertEqual(output(src), ["Hi, Asha", "admin 3", 'Admin true false <Admin name="Asha", level=3>',
+                                       "ok admin"])
+        self.assertEqual(output("interface U {\n  @cstr(name) ==> self.name = name\n}\n"
+                                "interface V(U) {\n  @cstr(name, n) {\n    super.cstr(name)\n    self.n = n\n  }\n}\n"
+                                "v = V(\"R\", 2)\nprint(v.name, v.n)"), ["R 2"])
+        self.assertEqual(output("interface P { let x = 0 }\ninterface Q(P) { let y = 0 }\n"
+                                "interface R(Q) { @sum() ==> self.x + self.y }\nprint(R(2, 3).sum())"), ["5"])
+        self.assertEqual(output("interface U { let a = 1 }\ninterface V(U) { let a = 5 }\nprint(V().a)"), ["5"])
+        self.assertEqual(output('interface User {}; interface Admin(User) {}\nprint(type(Admin()))'), ["Admin"])
+        self.assertEqual(output('interface U --> @hi() ==> print("hi")\ninterface V(U) --> @bye() ==> print("bye")\n'
+                                'v = V()\nv.hi()\nv.bye()'), ["hi", "bye"])
+        self.assertEqual(lint_check(self.USER), [])
+
+    def test_mistakes(self):
+        self.assertIn("Nope is nothing by that name", error_of("interface A(Nope) { }")["message"])
+        self.assertIn("x is a number", error_of("x = 1\ninterface A(x) { }")["message"])
+        self.assertIn("extends one other", error_of("interface A(B, C) { }")["message"])
+        self.assertIn("can't extend itself", error_of("interface A(A) { }")["message"])
+
+    def test_escaped_braces(self):
+        self.assertEqual(output('x = 1\nprint(t"a \\{x\\} {x} {{y}}")'), ["a {x} 1 {y}"])
+        self.assertEqual(output('print("a \\{b\\}")'), ["a {b}"])
+
+
 class ShortHandlerTests(unittest.TestCase):
     def test_short_handlers(self):
         self.assertEqual(output('x = 0; print(1/x) or*{ZeroDivisionError --> print("zero"), ValueError --> print("v")}*'),

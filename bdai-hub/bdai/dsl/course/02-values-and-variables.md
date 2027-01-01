@@ -74,7 +74,7 @@ print(t"""Dear {name},
   Welcome!""")
 ```
 
-`{{` and `}}` give plain braces. A backslash escapes the next character: `"\""` is a quote, `"\n"` a new line, `"\t"` a tab.
+`{{` and `}}` give plain braces, and so do `\{` and `\}`: `t"\{x\} is {x}"` shows `{x} is 1`. A backslash escapes the next character: `"\""` is a quote, `"\n"` a new line, `"\t"` a tab.
 
 ## Showing a number with some decimals
 

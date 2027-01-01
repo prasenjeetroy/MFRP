@@ -200,7 +200,13 @@ export async function mount(root) {
         textarea.setSelectionRange(a + 1, a + 1);
         return;
       }
-      const inString = openQuote(before) !== null;
+      const str = openString(before);
+      if (open === "{" && str?.template && prev !== "\\") {   // t"{|}": a fill-in closes itself (not after \)
+        e.preventDefault();
+        insertText("{}", a, b, 1);
+        return;
+      }
+      const inString = str !== null;
       const inComment = !inString && before.includes("#");
       const roomAfter = next === "" || /[\s)\]},;:]/.test(next);
       // don't pair the ' in don't, but do pair the " in t"..." (a template string)
@@ -584,19 +590,25 @@ export async function mount(root) {
 
 // The quote character of a string still open at the end of `line`, or null.
 function openQuote(line) {
-  let quote = null;
+  return openString(line)?.quote ?? null;
+}
+
+// The string still open at the end of `line`: {quote, template} (template: a
+// t"..." string, whose {fill-ins} close themselves), or null.
+function openString(line) {
+  let open = null;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (quote) {
+    if (open) {
       if (ch === "\\") i++;
-      else if (ch === quote) quote = null;
+      else if (ch === open.quote) open = null;
     } else if (ch === "#") {
       return null;
     } else if (ch === '"' || ch === "'") {
-      quote = ch;
+      open = { quote: ch, template: line[i - 1] === "t" && !/\w/.test(line[i - 2] || "") };
     }
   }
-  return quote;
+  return open;
 }
 
 // ------------------------------------------------------------------ squiggles
@@ -800,6 +812,7 @@ interface Point {       # like a class
   @show() { print(self.x) }    # methods use @ in an interface
 }
 interface Dog --> @cstr(n) ==> self.n = n; @bark() ==> print(t"{self.n}: woof")
+interface Puppy(Dog) --> @bark() ==> print("yip") | super.bark()   # extends Dog
                     # one-line interface: @ is a method
 interface Size { width = 1; height = 1 }   # no @cstr: Size(3, 4) or Size(height = 5) fills the fields
 err_name BothNeg(a, b) { *{{if Error((a and b) < 0) print("Both negative")}}* }

@@ -21,7 +21,7 @@ import time
 
 from .datatypes import DSLDict, DSLSet, JSONValue, Matrix, check_key, from_json, items_of, method_docs, to_json
 from .errors import ERROR_TYPES, DSLLimitError, DSLRuntimeError, RaisedError
-from .interpreter import (SELF_STR, Builtin, Function, NumberText, convert_input, format_number, to_str,
+from .interpreter import (SELF_STR, Builtin, Function, Instance, NumberText, convert_input, format_number, to_str,
                           truthy, type_name)
 from . import ast as A
 from . import numbers as N
@@ -1346,6 +1346,8 @@ def b_isinstance(interp, args, node):
     """isinstance(x, "list") -- true if type(x) is that name (or one of a list of names). isinstance(null, "null_type") is true ("null" works too)."""
     names = args[1] if isinstance(args[1], list) else [args[1]]
     names = ["null_type" if n == "null" else n for n in (_str(n, "type name") for n in names)]
+    if isinstance(args[0], Instance):            # an Admin is a User too, if Admin extends User
+        return any(g.name in names for g in args[0].group.lineage())
     return type_name(args[0]) in names
 
 

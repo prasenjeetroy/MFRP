@@ -113,26 +113,78 @@ class Group:
 
     Calling an interface makes an Instance.  Each method runs in a scope where
     `self` is that instance.
+
+    interface Admin(User) { ... } extends User: Admin has User's fields and
+    methods too, and its own win.  In Admin's methods, super.name(...) runs
+    User's version of a method.
     """
 
     dsl_type = "interface"
 
-    def __init__(self, name, fields, methods, closure, origin=None):
+    def __init__(self, name, fields, methods, closure, origin=None, parent=None):
         self.name = name
-        self.fields = fields          # [(name, default_expr or None), ...]
-        self.methods = methods        # {name: FnDecl}
         self.closure = closure
         self.origin = origin          # the saved script it came from (None: this one)
+        self.parent = parent          # the interface it extends, or None
+        self.home = {n: self for n, _ in fields}      # where each field's default is worked out
+        self.owner = {n: self for n in methods}       # which interface wrote each method
+        if parent is not None:
+            own = dict(fields)
+            merged = [(n, own.pop(n) if n in own else d) for n, d in parent.fields]
+            fields = merged + list(own.items())
+            self.home = {**parent.home, **self.home}
+            self.owner = {**parent.owner, **self.owner}
+            methods = {**parent.methods, **methods}
+        self.fields = fields          # [(name, default_expr or None), ...]
+        self.methods = methods        # {name: FnDecl}
+
+    def lineage(self):
+        """This interface, then the one it extends, and so on."""
+        group = self
+        while group is not None:
+            yield group
+            group = group.parent
 
     def bind(self, instance, method_name):
         decl = self.methods[method_name]
-        scope = Environment(self.closure)
+        owner = self.owner.get(method_name, self)
+        scope = Environment(owner.closure)
         scope.define("self", instance)
-        return Function(f"{self.name}.{method_name}", decl.params, decl.body, scope,
-                        self.origin, decl.checks)
+        if owner.parent is not None:
+            scope.define("super", Super(instance, owner.parent))
+        return Function(f"{owner.name}.{method_name}", decl.params, decl.body, scope,
+                        owner.origin, decl.checks)
 
     def __repr__(self):
         return f"<interface {self.name}>"
+
+
+class Super:
+    """super in a method of interface Admin(User): super.greet() is User's
+    greet for this same object; super.cstr(...) runs User's constructor."""
+
+    dsl_type = "super"
+
+    def __init__(self, instance, group):
+        self.instance = instance
+        self.group = group
+
+    @property
+    def dsl_fields(self):
+        return list(self.group.methods) + (["cstr"] if "__cstr__" not in self.group.methods else [])
+
+    def dsl_member(self, name):
+        if name in ("cstr", "constructor"):
+            name = "__cstr__"
+        if name in self.group.methods:
+            return self.group.bind(self.instance, name)
+        if name == "__cstr__":                   # the default constructor: fills the fields
+            group, instance = self.group, self.instance
+
+            def fill(interp, args, node):
+                interp.default_cstr(group, instance, args, {}, node)
+            return Builtin(f"{group.name}.__cstr__", fill, "", 0, None)
+        raise KeyError(name)
 
 
 class Instance:
@@ -1258,16 +1310,24 @@ class Interpreter:
 
     def eval_GroupDecl(self, node, env):
         """interface Name { ... } as a value, e.g. in a dict: {"cls": interface Point { ... }}."""
-        return Group(node.name, node.fields, {m.name: m for m in node.methods}, env, self.file)
+        parent = None
+        if node.parent is not None:              # interface Admin(User): find User
+            scope = env.lookup(node.parent)
+            parent = scope.vars[node.parent] if scope else None
+            if not isinstance(parent, Group):
+                what = "nothing by that name" if scope is None else f"a {type_name(parent)}"
+                self.error(node, f"Interface {node.name} extends {node.parent}, but {node.parent} is {what}: "
+                                 f"define interface {node.parent} {{ ... }} first"
+                           + (suggest(node.parent, env.all_names()) if scope is None else ""), "NameError")
+        return Group(node.name, node.fields, {m.name: m for m in node.methods}, env, self.file, parent)
 
     def exec_GroupDecl(self, node, env):
-        methods = {m.name: m for m in node.methods}
-        env.define(node.name, Group(node.name, node.fields, methods, env, self.file))
+        env.define(node.name, self.eval_GroupDecl(node, env))
 
     def instantiate(self, group, args, node, named=None):
         instance = Instance(group)
         for name, default in group.fields:
-            value = None if default is None else self.eval(default, group.closure)
+            value = None if default is None else self.eval(default, group.home.get(name, group).closure)
             instance.fields[name] = name if is_self_str(value) else value   # title = self_str: "title"
         if "__cstr__" in group.methods:
             self.call(group.bind(instance, "__cstr__"), args, node, named)
@@ -2404,7 +2464,11 @@ TYPE_TESTS = {
 
 def is_type(value, kind: str) -> bool:
     test = TYPE_TESTS.get(kind)
-    return test(value) if test else type_name(value) == kind
+    if test:
+        return test(value)
+    if isinstance(value, Instance):              # an Admin is a User too, if Admin extends User
+        return any(g.name == kind for g in value.group.lineage())
+    return type_name(value) == kind
 
 
 def article(word: str) -> str:
