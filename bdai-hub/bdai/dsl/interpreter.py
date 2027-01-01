@@ -1047,10 +1047,12 @@ class Interpreter:
         if isinstance(times, bool) or not isinstance(times, int) or times < 0:
             self.error(node, f"loopbl needs a whole number of times, 0 or more, not {to_str(times, True)}: "
                              "loopbl(3) { ... }", "TypeError")
-        for _ in range(times):
+        for count in range(1, times + 1):
             self.tick(node)
+            scope = Environment(env, block=True)
+            scope.define("blcntr", count)          # which time this is: 1, 2, 3, ...
             try:
-                self.execute_block(node.body, Environment(env, block=True))
+                self.execute_block(node.body, scope)
             except BreakSignal:
                 break
             except ContinueSignal:

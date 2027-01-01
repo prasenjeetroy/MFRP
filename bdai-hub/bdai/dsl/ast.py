@@ -502,7 +502,7 @@ class Store(Node):
 
 @dataclass
 class LoopBlock(Node):
-    """loopbl(3) { ... } -- the body, that many times."""
+    """loopbl(3) { ... } -- the body, that many times; blcntr is 1, 2, 3 in it."""
     times: Node
     body: list
 

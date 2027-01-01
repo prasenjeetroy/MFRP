@@ -827,6 +827,14 @@ class LoopBlockTests(unittest.TestCase):
         self.assertEqual(output("loopbl(0) ==> print(1)\nloopbl(2.0) ==> print(2)"), ["2", "2"])
         self.assertEqual(output('loopbl(2) ==> loopbl(2) ==> print("x")'), ["x"] * 4)
 
+    def test_blcntr_counts_the_times(self):
+        self.assertEqual(output('loopbl(3) ==> print(t"Lap {blcntr} of 3")'), ["Lap 1 of 3", "Lap 2 of 3", "Lap 3 of 3"])
+        self.assertEqual(output("loopbl(2) {\n  row = blcntr\n  loopbl(2) ==> print(row, blcntr)\n}"),
+                         ["1 1", "1 2", "2 1", "2 2"])
+        self.assertEqual(output("loopbl(3) {\n  blcntr = 10\n  print(blcntr)\n}"), ["10"] * 3)   # the count goes on
+        self.assertIn("Undefined variable 'blcntr'", error_of("loopbl(2) ==> print(1)\nprint(blcntr)")["message"])
+        self.assertEqual(lint_check("loopbl(2) ==> print(blcntr)"), [])
+
     def test_mistakes(self):
         self.assertIn("whole number of times", error_of("loopbl(-1) ==> print(1)")["message"])
         self.assertIn("whole number of times", error_of('loopbl("3") { }')["message"])

@@ -74,6 +74,8 @@ def _made_names(nodes) -> set:
             made.add(node.target.id)
         elif isinstance(node, (A.Let, A.Const, A.MatrixDecl, A.ModuleDecl, A.Once)):
             made.add(node.name)
+        elif isinstance(node, A.LoopBlock):
+            made.add("blcntr")
         elif isinstance(node, A.FnDecl):
             made.add(node.name)
             made.update(node.params)
