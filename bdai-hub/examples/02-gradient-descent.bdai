@@ -1,0 +1,21 @@
+# 02-gradient-descent.bdai -- fit y = w*x + b by hand (lesson 7)
+
+seed(7)
+let xs = map(range(50), (i) ==> i / 10)
+let ys = map(xs, (x) ==> 3 * x + 2 + (random() - 0.5))
+
+let w = 0
+let b = 0
+let lr = 0.05
+let losses = []
+for epoch in range(150) {
+  let errors = map(range(len(xs)), (i) ==> w * xs[i] + b - ys[i])
+  push(losses, mean(map(errors, (e) ==> e * e)))
+  w -= lr * 2 * mean(map(range(len(xs)), (i) ==> errors[i] * xs[i]))
+  b -= lr * 2 * mean(errors)
+  if epoch % 30 == 0 {
+    print(format("epoch {}: w = {}  b = {}  mse = {}", epoch, round(w, 3), round(b, 3), round(losses[epoch], 4)))
+  }
+}
+print("final: y =", round(w, 3), "* x +", round(b, 3), "   (truth: 3x + 2)")
+chart("line", losses, {title: "MSE per epoch"})

@@ -1,0 +1,17 @@
+# 04-house-prices.bdai -- a complete regression workflow (lesson 6)
+
+let homes = dataset("housing")
+describe(homes)
+print("corr(size, rooms) =", round(correlation(homes, "size_m2", "rooms"), 3))
+
+let parts = homes |> shuffle(11) |> split(0.8)
+for algo in ["linear", "knn_regressor", "tree_regressor", "mlp_regressor"] {
+  let m = train(algo, parts[0], {scale: true})
+  let r = evaluate(m, parts[1])
+  print(format("{}: R² {}  RMSE {}k$", algo, round(r.r2, 3), round(r.rmse, 1)))
+}
+
+let best = train("linear", parts[0], {scale: true})
+explain(best)
+let mine = {size_m2: 85, rooms: 3, age_years: 20, distance_km: 8}
+print("estimated price for my flat:", round(predict(best, mine)), "k$")

@@ -1,0 +1,11 @@
+# runtime data (SQLite database with users, sessions, notes...)
+/data/
+
+# Python
+__pycache__/
+*.pyc
+
+# editors / OS
+.DS_Store
+.vscode/
+.idea/

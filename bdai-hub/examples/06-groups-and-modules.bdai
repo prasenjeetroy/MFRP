@@ -1,0 +1,39 @@
+# 06-groups-and-modules.bdai -- interfaces (like classes), modules, and timed screens
+# Run:  python3 -m bdai.dsl examples/06-groups-and-modules.bdai
+
+# interface: like a class.  module: code kept together under one name.
+interface Account {
+  let owner = "nobody"
+  let balance = 0
+  @cstr(owner, balance) {
+    self.owner = owner
+    self.balance = balance
+  }
+  @deposit(amount) {
+    self.balance += amount
+    return self
+  }
+  @describe() {
+    return format("{} has {}", self.owner, self.balance)
+  }
+}
+
+let account = Account("Ada", 100)
+account.deposit(50).deposit(25)
+print(account.describe())
+print(account, type(account))
+
+module stats : start
+  let version = "1.0"
+  define spread(xs) {
+    return max(xs) - min(xs)
+  }
+end
+stats.run()               # a module's code runs only when you call run()
+
+print("spread:", stats.spread([3, 9, 4]), "version", stats.version)
+use stats
+print([[1, 5], [2, 8]] |> map(spread))
+
+-- after time(1500) clr_scrn
+print("Cleared after 1.5 seconds.")
