@@ -589,6 +589,15 @@ class InputTests(unittest.TestCase):
 
 
 class ListMethodTests(unittest.TestCase):
+    def test_join(self):
+        self.assertEqual(output('l = ["A", "B", "C", "D", "E", "F", "G"]\nprint(l.join())\nprint(l.join("-"))\n'
+                                'print(l.join("-", 5))\nprint(l.join(" ", 2))\nprint([1, 2].join(", "), [].join("-") == "")'),
+                         ["ABCDEFG", "A-B-C-D-E-F-G", "ABCDE-FG", "AB CD EF G", "1, 2 true"])
+        key = output('k = (rletter() * 20).join("-", 5)\nprint(k, len(k), len(set(k.split("-").join())))')[0].split()
+        self.assertEqual(key[1:], ["23", "20"])
+        self.assertIn("ValueError", error_of('["a"].join("-", 0)')["pretty"])
+        self.assertIn("TypeError", error_of('["a"].join(5)')["pretty"])
+
     def test_send_delete_insert(self):
         self.assertEqual(output('l = [1, "Hi", 2]\nl.send("Ho")\nl.delete("Hi")\nl.insert(1, 25)\nprint(l)'),
                          ['[1, 25, 2, "Ho"]'])

@@ -545,6 +545,23 @@ def _l_sort(interp, lst, args, node):
     return lst
 
 
+@_method(LIST_METHODS, "join", 0, 2, "list.join(between = \"\", every = 1) -- the items as one string: "
+                                     "[\"A\", \"B\", \"C\"].join(\"-\") is \"A-B-C\"; .join() glues them with "
+                                     "nothing between; .join(\"-\", 2) puts \"-\" after every 2 items, so "
+                                     "[\"A\", \"B\", \"C\", \"D\", \"E\"].join(\"-\", 2) is \"AB-CD-E\". "
+                                     "every below 1 is a ValueError.")
+def _l_join(interp, lst, args, node):
+    between = args[0] if args else ""
+    every = args[1] if len(args) > 1 else 1
+    if not isinstance(between, str):
+        raise DSLRuntimeError(f"join()'s between is a string, not {_i().to_str(between)}", error_type="TypeError")
+    if isinstance(every, bool) or not isinstance(every, int) or every < 1:
+        raise DSLRuntimeError(f"join()'s every is a whole number, 1 or more, not {_i().to_str(every)}",
+                              error_type="ValueError")
+    parts = [_i().to_str(v) for v in lst]
+    return between.join("".join(parts[i:i + every]) for i in range(0, len(parts), every))
+
+
 @_method(LIST_METHODS, "reverse", 0, doc="list.reverse() -- reverse in place; gives the list back.")
 def _l_reverse(interp, lst, args, node):
     lst.reverse()

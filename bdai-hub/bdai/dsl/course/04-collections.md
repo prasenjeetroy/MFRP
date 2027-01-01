@@ -30,7 +30,18 @@ print(fruit, fruit[0], fruit[-1], fruit[1:3], len(fruit))
 print("apple" in fruit, fruit.index("cherry"))
 ```
 
-The methods are `send`, `delete`, `insert`, `pop`, `index`, `count`, `sort`, `reverse`, `extend`, `copy` and `clear`. (BDAI Script says `send` and `delete` where Python says `append` and `remove`.)
+The methods are `send`, `delete`, `insert`, `pop`, `index`, `count`, `sort`, `reverse`, `extend`, `join`, `copy` and `clear`. (BDAI Script says `send` and `delete` where Python says `append` and `remove`.)
+
+`join` turns a list into one string. `.join()` glues the items together, `.join("-")` puts `-` between them, and `.join("-", 5)` puts it after every 5 items:
+
+```bdai
+letters = ["A", "B", "C", "D", "E", "F", "G"]
+print(letters.join())          # ABCDEFG
+print(letters.join("-"))       # A-B-C-D-E-F-G
+print(letters.join("-", 5))    # ABCDE-FG
+key = (rletter() * 20).join("-", 5)
+print(key)                     # like KQZAW-MBTRE-XJOLC-YPDHN
+```
 
 A line that **starts with a dot** carries on working on the same list, and `---` ends that:
 
