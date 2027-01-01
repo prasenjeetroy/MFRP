@@ -138,6 +138,8 @@ Keep the values out of the code and the start command: the repository is public,
 
 Press **Ctrl/⌘ + K** anywhere to open the command palette.
 
+**New Year theme:** from 26 December to 7 January the site turns gold and pink, fireworks burst over the background landscape and the top bar wishes a happy new year (`static/js/core/holiday.js`). Click that chip to turn the theme off, or back on, for the rest of the season. With "reduce motion" set, the fireworks are a still picture.
+
 ## The Academy (learning path)
 
 | # | Lesson | Topics |

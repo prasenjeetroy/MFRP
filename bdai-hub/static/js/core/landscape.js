@@ -8,6 +8,8 @@
  *   4. two parallax wireframe mountain ranges
  *   5. a perspective grid floor scrolling toward the viewer
  *   6. data packets rising up from the grid like light beams
+ *   (New Year: fireworks burst in the sky while body.theme-newyear is on --
+ *   see core/holiday.js)
  *
  * Performance habits shown here: pre-computing geometry once per resize,
  * pausing when the tab is hidden, capping the device-pixel ratio, and
@@ -54,6 +56,78 @@ export function startLandscape(canvas) {
     ridgeFar = ridge(48, 0.04, 0.0, 0.11);
     ridgeNear = ridge(28, 0.06, 0.0, 0.07);
     packets = Array.from({ length: 26 }, spawnPacket);
+  }
+
+  // ---- New Year fireworks: rockets rise from behind the mountains and burst
+  // into sparks that fall and fade.  Math.random, not the seeded rand(), so
+  // the mountains stay the same.
+  const HUES = [45, 45, 0, 190, 330, 140, 275];      // gold twice: it's the theme's colour
+  let rockets = [], sparks = [], nextRocket = 0.4;
+
+  function launch() {
+    const x = W * (0.08 + Math.random() * 0.84);
+    rockets.push({ x, y: horizon, vx: (Math.random() - 0.5) * 30, vy: -(H * 0.55 + Math.random() * H * 0.25),
+                   top: horizon * (0.12 + Math.random() * 0.38), hue: HUES[Math.floor(Math.random() * HUES.length)] });
+  }
+
+  function burst(x, y, hue) {
+    const n = 55 + Math.floor(Math.random() * 40);
+    const power = 70 + Math.random() * 90;
+    for (let i = 0; i < n; i++) {
+      const angle = (i / n) * Math.PI * 2 + Math.random() * 0.2;
+      const speed = power * (0.45 + Math.random() * 0.55);
+      sparks.push({ x, y, px: x, py: y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+                    life: 1, fade: 0.45 + Math.random() * 0.35, hue: hue + (Math.random() - 0.5) * 24 });
+    }
+  }
+
+  function drawFireworks(dt) {
+    if (!document.body.classList.contains("theme-newyear")) {
+      rockets = []; sparks = [];
+      return;
+    }
+    if (reduced) {                                    // one still picture instead of motion
+      if (!sparks.length) {
+        burst(W * 0.25, horizon * 0.3, 45); burst(W * 0.62, horizon * 0.22, 330); burst(W * 0.82, horizon * 0.42, 190);
+        for (const s of sparks) { s.px = s.x + s.vx * 0.55; s.py = s.y + s.vy * 0.55; s.x = s.x + s.vx * 0.7; s.y = s.y + s.vy * 0.7 + 8; s.life = 0.8; }
+      }
+    } else {
+      nextRocket -= dt;
+      if (nextRocket <= 0) {
+        launch();
+        if (Math.random() < 0.3) launch();             // now and then, two at once
+        nextRocket = 0.7 + Math.random() * 1.1;
+      }
+      for (const r of rockets) {
+        r.x += r.vx * dt;
+        r.y += r.vy * dt;
+        r.vy *= 1 - 0.9 * dt;                          // slows as it climbs
+        if (r.y <= r.top || r.vy > -40) { burst(r.x, r.y, r.hue); r.done = true; }
+      }
+      rockets = rockets.filter((r) => !r.done);
+      for (const s of sparks) {
+        s.px = s.x; s.py = s.y;
+        s.vx *= 1 - 1.2 * dt; s.vy = s.vy * (1 - 1.2 * dt) + 48 * dt;   // drag and gravity
+        s.x += s.vx * dt; s.y += s.vy * dt;
+        s.life -= s.fade * dt;
+      }
+      sparks = sparks.filter((s) => s.life > 0);
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineCap = "round";
+    for (const r of rockets) {                        // the rising trail
+      ctx.strokeStyle = `hsla(${r.hue},100%,75%,0.9)`;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(r.x - r.vx * 0.04, r.y - r.vy * 0.04); ctx.stroke();
+    }
+    for (const s of sparks) {
+      const flicker = s.life < 0.35 ? 0.5 + Math.random() * 0.5 : 1;
+      ctx.strokeStyle = `hsla(${s.hue},100%,${60 + s.life * 25}%,${Math.min(1, s.life * 1.3) * flicker})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(s.px, s.py); ctx.lineTo(s.x, s.y); ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function spawnPacket() {
@@ -203,6 +277,7 @@ export function startLandscape(canvas) {
     t += dt;
     drawSky();
     drawSun();
+    drawFireworks(dt);
     drawNetwork(dt);
     drawRidge(ridgeFar, "#0f0b2e", "rgba(124,58,237,0.75)", 0.2, 0);
     drawRidge(ridgeNear, "#090722", "rgba(34,211,238,0.7)", 0.1, 4);

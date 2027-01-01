@@ -12,6 +12,7 @@ import { api, onUnauthorized } from "./core/api.js";
 import { h, mount, toast, modal, $ } from "./core/dom.js";
 import { icon } from "./core/icons.js";
 import { startLandscape } from "./core/landscape.js";
+import { setupHoliday } from "./core/holiday.js";
 import { Router } from "./core/router.js";
 
 export const APPS = [
@@ -191,6 +192,7 @@ async function heartbeat() {
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+  setupHoliday(document.querySelector(".topbar-right"));   // New Year: before the landscape's first frame
   startLandscape(document.getElementById("landscape"));
   $("#palette-btn").append(icon("command"));
   $("#palette-btn").addEventListener("click", openPalette);

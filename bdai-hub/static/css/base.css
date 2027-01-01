@@ -203,6 +203,43 @@ body.in-app #landscape { opacity: 0.32; filter: blur(1px) saturate(0.8); }
 }
 .noscript { position: relative; z-index: 2; padding: 40px; text-align: center; }
 
+/* ----------------------------------------------------- New Year theme */
+/* core/holiday.js puts body.theme-newyear on from 26 December to 7 January
+   (the chip in the top bar turns it off); landscape.js adds fireworks. */
+body.theme-newyear {
+  --accent: #fbbf24;
+  --accent-2: #f472b6;
+  --accent-3: #fb7185;
+  --accent-glow: rgba(251, 191, 36, 0.38);
+}
+body.theme-newyear .btn.primary {
+  background: linear-gradient(135deg, #b45309, #be185d);       /* white text stays readable */
+  box-shadow: 0 6px 20px rgba(245, 158, 11, 0.3);
+}
+body.theme-newyear .btn.primary:hover { box-shadow: 0 8px 26px rgba(245, 158, 11, 0.45); }
+body.theme-newyear .topbar { border-bottom-color: transparent; }
+body.theme-newyear .topbar::after {                              /* a gold garland under the bar */
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
+  background: linear-gradient(90deg, transparent, #fbbf24, #f472b6, #22d3ee, #fbbf24, transparent);
+  background-size: 200% 100%;
+  animation: garland 6s linear infinite;
+}
+@keyframes garland { from { background-position: 0 0; } to { background-position: 200% 0; } }
+
+.holiday-chip {
+  display: flex; align-items: center; gap: 7px;
+  font: inherit; font-size: var(--fs-xs); font-weight: 700; color: #fde68a;
+  padding: 4px 12px 4px 8px; border-radius: 99px; cursor: pointer;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.35), rgba(190, 24, 93, 0.35));
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.25);
+}
+.holiday-chip:hover { border-color: #fbbf24; box-shadow: 0 0 18px rgba(251, 191, 36, 0.45); }
+.holiday-chip .holiday-spark { display: inline-block; animation: sparkle 2.4s ease-in-out infinite; }
+.holiday-chip.off { color: var(--text-2); font-weight: 500; border-color: var(--line); background: transparent; box-shadow: none; }
+.holiday-chip.off .holiday-spark { animation: none; filter: grayscale(0.7); }
+@keyframes sparkle { 0%, 100% { transform: scale(1) rotate(0); } 50% { transform: scale(1.25) rotate(12deg); } }
+
 /* ----------------------------------------------------------- animation */
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -226,4 +263,6 @@ body.in-app #landscape { opacity: 0.32; filter: blur(1px) saturate(0.8); }
   .crumbs, .status-pill { display: none; }
   .topbar { gap: 10px; padding: 0 12px; }
   .user-chip .name { display: none; }
+  .holiday-chip .holiday-text { display: none; }
+  .holiday-chip { padding: 4px 8px; }
 }
