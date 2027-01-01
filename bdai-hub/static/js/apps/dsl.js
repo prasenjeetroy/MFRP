@@ -746,6 +746,9 @@ op = (a, b) ==> a + b
 big = "yes" if x > 5 else "no"
 print(1 / x) *{{if ZeroDivisionError print(err)}}*
 r = 1 / x *{{if Error print("oops")}}*
+r = 1 / x *{ZeroDivisionError --> 0, Error --> -1}*   # short form
+print(1/"a", 1/x) and*{TypeError --> 1, ZeroDivisionError --> 2}*  # every error (or*{ }*: the first)
+define half(n { if FunctionReturnError 0 }) --> int { return n / 2 }  # half(3) is 0
 if x > 5 { } elif x { } else { }
 for i in range(3) { print(i) }
 for k, v in d.items() { print(k, v) }

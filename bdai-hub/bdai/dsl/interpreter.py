@@ -2039,6 +2039,8 @@ class Interpreter:
         A wrong type is a ValueError.  Returns (handler, message) for the check
         that caught a problem, or None when every argument passes."""
         for name, check in callee.checks.items():
+            if name == "->":                          # what it gives back: checked after the body
+                continue
             value = scope.vars[name]
             if check.kind is not None and not is_type(value, check.kind):
                 exc = DSLRuntimeError(f"'{name}' should be {article(check.kind)}, got "
@@ -2057,6 +2059,60 @@ class Interpreter:
                     return handler, ("Error(...) condition was true" if result is True
                                      else f"'{name}' was {to_str(result, True)}")
         return None
+
+    def check_return(self, callee, returns, value, scope, node):
+        """define f(x { if FunctionReturnError 0 }) --> int: a value of another kind
+        is a FunctionReturnError; a handler for it gives what f gives back instead."""
+        if returns.kind is None or is_type(value, returns.kind):
+            return value
+        want = returns.kind if returns.kind in ("null", "undefined") else article(returns.kind)
+        got = to_str(value, True) if value is None or value is UNDEFINED \
+            else f"{article(type_name(value))} ({to_str(value, True)})"
+        message = f"{callee.name}() should give back {want}, but it gave {got}"
+        handler = self.matching_clause(returns.clauses, "FunctionReturnError", scope)
+        if handler is ALLOWED:                      # FunctionReturnError and <false>: let it through
+            return value
+        if handler is None:
+            raise DSLRuntimeError(message, node.line, node.col, "FunctionReturnError")
+        return self.handle(handler, message, scope)
+
+    def eval_Preset(self, node, env):
+        return node.value
+
+    def each_part(self, node, env):
+        """and*{ }*: try each part of the expression on its own (each argument of
+        a call, each side of an operator, each item of a list), so every error
+        gets its handler; then, if none failed, the whole."""
+        expr = node.expr
+        if isinstance(expr, A.Call):
+            parts = [a.value if isinstance(a, A.NamedArg) else a for a in expr.args]
+        elif isinstance(expr, A.Binary):
+            parts = [expr.left, expr.right]
+        elif isinstance(expr, A.ListLit):
+            parts = list(expr.items)
+        else:
+            return self.eval(expr, env)
+        values, failed, result = [], False, None
+        for part in parts:
+            try:
+                values.append(A.Preset(self.eval(part, env), line=part.line, col=part.col))
+            except DSLLimitError:
+                raise
+            except DSLRuntimeError as exc:
+                handler = self.matching_clause(node.clauses, exc.error_type, env)
+                if handler is None or handler is ALLOWED:
+                    raise
+                result, failed = self.handle(handler, exc.message, env), True
+                values.append(None)
+        if failed:                                  # the whole can't run without its parts
+            return result
+        from dataclasses import replace
+        if isinstance(expr, A.Call):
+            args = [replace(a, value=v) if isinstance(a, A.NamedArg) else v for a, v in zip(expr.args, values)]
+            return self.eval(replace(expr, args=args), env)
+        if isinstance(expr, A.Binary):
+            return self.eval(replace(expr, left=values[0], right=values[1]), env)
+        return self.eval(replace(expr, items=values), env)
 
     def eval_Guard(self, node, env):
         # Error(x) checks are worked out first.  true/false is a condition:
@@ -2086,7 +2142,7 @@ class Interpreter:
         self.print_checks.append(check)
         caught = None                               # (handler, message) to run
         try:
-            result = self.eval(node.expr, env)
+            result = self.each_part(node, env) if node.mode == "and" else self.eval(node.expr, env)
         except CustomMatch as match:
             if match.owner is not check:
                 raise
@@ -2299,10 +2355,13 @@ class Interpreter:
                     if caught is not None:          # say what was wrong; the body doesn't run
                         self.handle(*caught, scope)
                         return UNDEFINED
-                self.execute_block(callee.body, scope)
-                return UNDEFINED          # no return: undefined, as in JavaScript
-            except ReturnSignal as ret:
-                return ret.value
+                try:
+                    self.execute_block(callee.body, scope)
+                    value = UNDEFINED     # no return: undefined, as in JavaScript
+                except ReturnSignal as ret:
+                    value = ret.value
+                returns = callee.checks.get("->")
+                return value if returns is None else self.check_return(callee, returns, value, scope, node)
             except DSLError as exc:
                 if callee.origin != caller_file:    # its line is in the other script
                     self.relocate(exc, node, callee.origin)
@@ -2323,6 +2382,8 @@ ALLOWED = object()      # matching_clause(): the error's `and` condition let the
 # Any other name is compared with type(x): an interface's name, dataset, model, ...
 TYPE_TESTS = {
     "any": lambda v: True,
+    "null": lambda v: v is None,
+    "undefined": lambda v: v is UNDEFINED,
     "list": lambda v: isinstance(v, list),
     "str": lambda v: isinstance(v, str), "string": lambda v: isinstance(v, str),
     "text": lambda v: isinstance(v, str),

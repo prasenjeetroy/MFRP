@@ -77,7 +77,7 @@ from __future__ import annotations
 
 from . import ast as A
 from .datatypes import Key
-from .errors import ERROR_TYPES, DSLSyntaxError
+from .errors import ERROR_TYPES, DSLSyntaxError, suggest
 from .lexer import Token, tokenize
 
 COMPARISON_OPS = ("===", "!==", "==", "!=", "<", ">", "<=", ">=")
@@ -660,6 +660,7 @@ class Parser:
             if not self.check_op("("):
                 self.error(f"Write @{name}(...) with brackets, even with no parameters: @{name}()")
             params, checks = self.params()
+            self.return_type(checks, f"@{name}")
             if self.check_op("==>", "=>"):
                 arrow = self.advance()
                 if self.check_op("--"):          # @wave() ==> -- animate ...
@@ -698,6 +699,8 @@ class Parser:
         t = self.advance()                       # "err_name"
         name = self.advance().value
         params, checks = self.params()
+        if "->" in checks:
+            self.error(f"err_name {name} gives true or false, so it has no return check")
         self.expect_op("{", f" to start err_name {name}'s checks")
         self.skip_newlines()
         clauses = []
@@ -805,6 +808,28 @@ class Parser:
         params, checks = [], {}
         while not self.check_op(")"):
             t = self.tok
+            if self.check_op("{"):                   # (a, b { if FunctionReturnError ... }) --> int
+                after = self.peek_tok()
+                if not (after.type == "KEYWORD" and after.value == "if"
+                        or after.type == "IDENT" and after.value == "FunctionReturnError"):
+                    self.error("Expected a parameter name or ')' to close the parameter list")
+                self.advance()
+                self.skip_newlines()
+                if self.check_kw("if"):
+                    clauses = self.catch_clauses()
+                    self.skip_newlines()
+                    self.expect_op("}", " to close the return check")
+                else:
+                    clauses = self.arrow_clauses("}", "{ ")
+                for kind, *_ in clauses:
+                    if kind != "FunctionReturnError":
+                        self.error("The { } at the end of the brackets checks what the function gives "
+                                   "back, so it catches FunctionReturnError: "
+                                   "define f(x { if FunctionReturnError 0 }) --> int { ... }", t)
+                checks["->"] = self.node(A.ParamCheck, t, None, clauses)
+                if not self.check_op(")"):
+                    self.error("The return check { ... } goes last, just before the )")
+                break
             if self.check_op(",") and self.tokens[self.i - 1].type == "OP" and self.tokens[self.i - 1].value == ",":
                 self.error("Two commas in a row: put one comma between parameters")
             name = self.expect_ident(" for a parameter")
@@ -828,7 +853,7 @@ class Parser:
                 self.expect_op("}}*", " to close the error handler")
             if kind is not None or clauses or default is not None:
                 checks[name] = self.node(A.ParamCheck, t, kind, clauses, default)
-            if not self.check_op(")"):
+            if not self.check_op(")", "{"):             # (n { if FunctionReturnError 0 }): no comma needed
                 self.expect_op(",", " between parameters")
         self.advance()
         return params, checks
@@ -837,7 +862,22 @@ class Parser:
         t = self.advance()                       # "define"
         name = self.expect_ident(f" after '{t.value}'")
         params, checks = self.params()
+        self.return_type(checks, name)
         return self.node(A.FnDecl, t, name, params, self.block(f"function '{name}'"), checks)
+
+    def return_type(self, checks: dict, name: str):
+        """define f(x) --> int { }: the kind of value it gives back (checks["->"])."""
+        if self.check_op("-->"):
+            self.advance()
+            if self.check("KEYWORD", "null") or self.check("KEYWORD", "undefined"):
+                kind = self.advance().value          # --> null: it gives nothing back
+            else:
+                kind = self.expect_ident(f" after --> (the kind of value {name} gives back, e.g. --> int)")
+            found = checks.get("->")
+            checks["->"] = self.node(A.ParamCheck, found or self.tok, kind, found.clauses if found else [])
+        elif "->" in checks:
+            self.error(f"The return check needs the kind of value after the brackets: "
+                       f"define {name}(x {{ if FunctionReturnError 0 }}) --> int {{ ... }}")
 
     def return_stmt(self):
         t = self.advance()
@@ -977,14 +1017,21 @@ class Parser:
 
     def conditional(self):
         expr = self.grouped()
-        while self.check_op("*{{"):              # a / b *{{if ZeroDivisionError ...}}*
+        while self.check_op("*{{", "*{", "or*{", "and*{"):
             t = self.advance()
-            clauses = self.catch_clauses()
-            if not clauses:
-                self.error("Inside *{{ }}* write which error to catch, e.g. "
-                           "*{{if ZeroDivisionError print(\"Can't divide by zero\")}}*")
-            self.expect_op("}}*", " to close the error handler")
-            expr = self.node(A.Guard, t, expr, clauses)
+            if t.value == "*{{":                 # a / b *{{if ZeroDivisionError ...}}*
+                clauses = self.catch_clauses()
+                if not clauses:
+                    self.error("Inside *{{ }}* write which error to catch, e.g. "
+                               "*{{if ZeroDivisionError print(\"Can't divide by zero\")}}*")
+                self.expect_op("}}*", " to close the error handler")
+                expr = self.node(A.Guard, t, expr, clauses)
+            else:                                # a / b *{ZeroDivisionError --> ..., ValueError --> ...}*
+                clauses = self.arrow_clauses("}*", t.value)
+                expr = self.node(A.Guard, t, expr, clauses, "and" if t.value == "and*{" else "or")
+            nxt = self.peek_tok()                # ... }*, *{ ... }*: another handler
+            if self.check_op(",") and nxt.type == "OP" and nxt.value in ("*{{", "*{", "or*{", "and*{"):
+                self.advance()
         if not self.check_kw("if"):
             return expr
         t = self.tok
@@ -1011,6 +1058,67 @@ class Parser:
                 self.error("return can't go inside a || group: separate it with |, like print(1) | return 2")
             parts.append(self.pipe())
         return parts[0] if len(parts) == 1 else self.node(A.Seq, t, parts)
+
+    def arrow_clauses(self, closer: str, opener: str = "*{") -> list:
+        """ZeroDivisionError --> handler, ValueError and x > 0 --> handler, Error(x < 0) --> ...
+
+        Separated by commas or new lines, up to `closer` (which is read too).
+        A handler can end with -> terminate, or be just terminate."""
+        example = f"{opener}ZeroDivisionError --> print(\"Can't divide by zero\"){closer}"
+        clauses = []
+        self.skip_newlines()
+        while not self.check_op(closer):
+            if self.check("EOF"):
+                self.error(f"Missing {closer} to close the error handler")
+            t = self.tok
+            if not self.check("IDENT"):
+                self.error(f"Start each part with the error to catch: {example}")
+            arg = when = None
+            if t.value in ERROR_TYPES:
+                self.advance()
+                if self.check_op("("):
+                    if t.value != "Error":
+                        self.error(f"Only Error(...) takes a value; write {t.value} on its own")
+                    self.advance()
+                    arg = self.expression()
+                    self.expect_op(")", " to close Error(...)")
+                if self.check_kw("and"):         # ValueError and x != "Hi" --> ...
+                    if arg is not None:
+                        self.error("Put the whole check inside Error(...), e.g. Error(x < 0 and x != -1)")
+                    self.advance()
+                    when = self.logic_or()
+                name = t.value
+            elif self.peek_tok().type == "OP" and self.peek_tok().value == "(":
+                arg, name = self.postfix(), "Error"   # Negative(a, b) --> ...: a stored check
+            else:
+                self.error(f"'{t.value}' is not an error type. Start each part with one, "
+                           f"e.g. {example}" + suggest(t.value, ERROR_TYPES))
+            self.expect_op("-->", f" after {t.value} (then what to do), e.g. {example}")
+            if self.check("IDENT", "terminate") and (self.at_end_of_statement(1)
+                                                     or self.peek_tok().type == "OP"
+                                                     and self.peek_tok().value in (",", closer)):
+                handler = self.node(A.Terminate, self.advance(), None)
+            else:
+                if self.at_end_of_statement() or self.check_op(",", closer):
+                    self.error(f"Say what to do when {t.value} happens, e.g. {example}")
+                handler = self.pipe()
+                if self.check_op("->"):          # ... print("No") -> terminate
+                    arrow = self.advance()
+                    if not self.check("IDENT", "terminate"):
+                        self.error("After -> write terminate, e.g. ValueError --> print(\"No\") -> terminate")
+                    self.advance()
+                    handler = self.node(A.Terminate, arrow, handler)
+            clauses.append((name, arg, handler, when))
+            self.skip_newlines()
+            if self.check_op(","):
+                self.advance()
+                self.skip_newlines()
+            elif not self.check_op(closer) and self.tokens[self.i - 1].type != "NEWLINE":
+                self.error(f"Separate the parts with commas (or put each on its own line): {example}")
+        if not clauses:
+            self.error(f"Write which error to catch inside the handler: {example}")
+        self.advance()
+        return clauses
 
     def catch_clauses(self) -> list:
         """"if" clause ("if" | "elif" clause)* -- only clauses naming an error type.

@@ -28,6 +28,8 @@ of its own ends a chain: the next line can't continue it with `.`.
 
 `*{{` and `}}*` wrap an error handler:  a / b *{{if ZeroDivisionError ...}}*
 A line starting with `*{{` continues the line above, like `|>` and `.`.
+`*{ ... }*` is the short form (ZeroDivisionError --> handler, ...), and
+`or*{` / `and*{` open it too; a line starting with one continues the line above.
 
 `t"Hi {name}"` is a TEMPLATE token: the text between the quotes, which the
 parser splits into plain text and the {expressions} to fill in.
@@ -66,7 +68,7 @@ KEYWORDS = {
 
 # Longest operators first, so "**" is matched before "*".
 OPERATORS = [
-    "\\\\", "+/-", "*{{", "}}*", "==>", "-->", "||", "|>", "=>", "->", "**", "===", "!==", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
+    "\\\\", "+/-", "*{{", "}}*", "*{", "}*", "==>", "-->", "||", "|>", "=>", "->", "**", "===", "!==", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=",
     "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}",
     ",", ":", ".", ";", "!", "?", "@", "±", "|",
 ]
@@ -230,7 +232,7 @@ class Lexer:
                     i += 1
             else:
                 rest = self.src[i:i + 2]
-                return (rest == "|>" or self.src.startswith("*{{", i)
+                return (rest == "|>" or self.src.startswith(("*{", "or*{", "and*{"), i)
                         or (ch == "." and not rest[1:].isdigit()))
         return False
 
@@ -324,6 +326,13 @@ class Lexer:
         while self.peek() and (self.peek().isalnum() or self.peek() == "_"):
             self.advance()
         word = self.src[start:self.pos]
+        if word in ("or", "and") and self.src.startswith("*{", self.pos) \
+                and not self.src.startswith("*{{", self.pos):
+            self.advance()                          # or*{ ... }*, and*{ ... }*: an error handler
+            self.advance()
+            self.brackets.append("{")
+            self.add("OP", word + "*{", line, col)
+            return
         self.add("KEYWORD" if word in KEYWORDS else "IDENT", word, line, col)
 
     def _operator(self, line, col):
@@ -333,9 +342,11 @@ class Lexer:
                     self.advance()
                 if op == "*{{":
                     self.brackets.append("(")       # newlines don't end the handler
+                elif op == "*{":
+                    self.brackets.append("{")       # its parts can go on lines of their own
                 elif op in "([{":
                     self.brackets.append(op)
-                elif (op in ")]}" or op == "}}*") and self.brackets:
+                elif (op in ")]}" or op in ("}}*", "}*")) and self.brackets:
                     self.brackets.pop()
                 self.add("OP", op, line, col)
                 return

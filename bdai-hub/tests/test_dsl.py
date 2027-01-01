@@ -819,6 +819,49 @@ class OneLineArrowTests(unittest.TestCase):
         self.assertIn("before a function call", error_of("print(returned 5)")["message"])
 
 
+class ShortHandlerTests(unittest.TestCase):
+    def test_short_handlers(self):
+        self.assertEqual(output('x = 0; print(1/x) or*{ZeroDivisionError --> print("zero"), ValueError --> print("v")}*'),
+                         ["zero"])
+        self.assertEqual(output('y = int("abc") *{ValueError --> 0}*\nprint(y)'), ["0"])
+        self.assertEqual(output('x = 0\nprint(1/"a") *{\n  ZeroDivisionError --> print("zero")\n'
+                                '  Error --> print(t"other: {err}")\n}*'), ["other: " + error_of('print(1/"a")')["message"]])
+        self.assertEqual(output('print(1/0) *{ValueError --> print("v")}*, *{ZeroDivisionError --> print("z")}*'), ["z"])
+        self.assertEqual(output('print(1/0)\n  *{ZeroDivisionError --> print("next line")}*'), ["next line"])
+        self.assertEqual(output('print(1/0) *{ZeroDivisionError --> terminate}*\nprint("never")'), [])
+        self.assertEqual(output('x = -1\nprint(x) *{Error(x < 0) --> print("negative")}*'), ["negative"])
+        self.assertEqual(output('print(1/0) *{{if ZeroDivisionError print("old")}}*'), ["old"])   # the long form stays
+
+    def test_and_handles_every_error_or_the_first(self):
+        clauses = '{ZeroDivisionError --> print("zero"), TypeError --> print("type")}*'
+        self.assertEqual(output('x = 0; print(1/"a", 1/x) or*' + clauses), ["type"])
+        self.assertEqual(output('x = 0; print(1/"a", 1/x) *' + clauses), ["type"])
+        self.assertEqual(output('x = 0; print(1/"a", 1/x) and*' + clauses), ["type", "zero"])
+        self.assertEqual(output('x = 0; y = (1/"a") + (1/x) and*{Error --> 9}*\nprint(y)'), ["9"])
+        self.assertEqual(output('print(2 + 3) and*{Error --> print("x")}*'), ["5"])      # nothing failed: it runs
+        self.assertEqual(error_of('print(1/"a", 1/0) and*{TypeError --> 1}*')["kind"], "ZeroDivisionError")
+
+    def test_return_types(self):
+        self.assertEqual(output("define half(n { if FunctionReturnError 0 }) --> int {\n  return n / 2\n}\n"
+                                "print(half(4), half(3))"), ["2 0"])
+        self.assertEqual(output('define greet(name { FunctionReturnError --> "nobody" }) --> str {\n'
+                                '  if name { return "Hi " + name }\n}\nprint(greet("Asha"), greet(""))'), ["Hi Asha nobody"])
+        e = error_of("define half(n) --> int {\n  return n / 2\n}\nprint(half(3))")
+        self.assertEqual((e["kind"], e["message"]),
+                         ("FunctionReturnError", "half() should give back an int, but it gave a number (1.5)"))
+        self.assertEqual(output('define f() --> undefined { print("x") }\nf()'), ["x"])
+        self.assertIn("should give back null, but it gave undefined", error_of("define f() --> null { }\nf()")["message"])
+        self.assertEqual(output("interface P {\n  let n = 1\n  @get() --> int ==> self.n\n}\nprint(P().get())"), ["1"])
+        self.assertIn("catches FunctionReturnError", error_of("define f(x { if ValueError 0 }) --> int { }")["message"])
+        self.assertIn("needs the kind of value", error_of("define f(x { if FunctionReturnError 0 }) { }")["message"])
+
+    def test_mistakes(self):
+        self.assertIn("is not an error type", error_of("print(1/0) *{Zerro --> 1}*")["message"])
+        self.assertIn("Expected '-->'", error_of("print(1/0) *{ZeroDivisionError 1}*")["message"])
+        self.assertIn("Say what to do", error_of("print(1/0) *{ZeroDivisionError -->}*")["message"])
+        self.assertIn("Missing }*", error_of("print(1/0) *{ZeroDivisionError --> 1")["message"])
+
+
 class LoopBlockTests(unittest.TestCase):
     def test_loopbl_runs_a_block_that_many_times(self):
         self.assertEqual(output('loopbl(3) {\n  print("hi")\n}'), ["hi"] * 3)

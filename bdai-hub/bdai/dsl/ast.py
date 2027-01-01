@@ -285,9 +285,18 @@ class Guard(Node):
     """expr if ZeroDivisionError handler  /  expr *{{if Error print("...")}}*
 
     clauses: [(error_name, Error(...) argument or None, handler, when), ...]
-    when: the condition after `and` (if ValueError and x != "Hi" ...), or None."""
+    when: the condition after `and` (if ValueError and x != "Hi" ...), or None.
+    mode: "and" for and*{ }*: each part (each argument of a call, each side of
+    an operator) is tried on its own, so every error in it is handled."""
     expr: Node
     clauses: list
+    mode: str = "or"
+
+
+@dataclass
+class Preset(Node):
+    """A value worked out already (and*{ }* tries each part first, then the whole)."""
+    value: object
 
 
 @dataclass

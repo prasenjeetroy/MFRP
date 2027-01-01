@@ -57,6 +57,33 @@ print(a ** b) *{{if Error(a == 0 and b < 0) print("0 can't go to a negative powe
 
 Add `-> terminate` to stop the whole script after the handler.
 
+## The short form: `*{ }*`
+
+`*{ }*` does the same with less to write: each part is `ErrorName --> what to do`, separated by commas or put on lines of their own, so long handlers stay neat:
+
+```bdai
+x = 0
+print(10 / x) *{ZeroDivisionError --> print("Can't divide by zero")}*
+value = int("abc") *{ValueError --> 0}*
+print(value)
+print(1 / "a") *{
+  ZeroDivisionError --> print("Divided by zero"),
+  TypeError --> print(t"Wrong kind: {err}")
+}*
+```
+
+Everything from `*{{ }}*` works here too: `Error(x < 0) --> ...`, `ValueError and x != "Hi" --> ...`, `... -> terminate` (or just `ZeroDivisionError --> terminate`). Several handlers can follow each other: `print(1 / x) *{ValueError --> 0}*, *{ZeroDivisionError --> 1}*`.
+
+**`or*{ }*` and `and*{ }*`.** A line stops at its first error, so in `print(1 / "a", 1 / x)` only the `TypeError` happens. `or*{ }*` (the same as `*{ }*`) handles just that one. `and*{ }*` tries each part on its own (each argument of a call, each side of an operator, each item of a list), so **every** error gets its handler:
+
+```bdai
+x = 0
+print(1 / "a", 1 / x) or*{ZeroDivisionError --> print("zero"), TypeError --> print("type")}*
+print(1 / "a", 1 / x) and*{ZeroDivisionError --> print("zero"), TypeError --> print("type")}*
+```
+
+The first line prints `type`; the second prints `type`, then `zero`. If a part fails, the whole call doesn't run.
+
 ## err_name: a check you can reuse
 
 ```bdai

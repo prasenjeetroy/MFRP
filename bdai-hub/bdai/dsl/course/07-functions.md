@@ -154,4 +154,32 @@ print(average([3, 4, 8]))
 print(average("oops"))
 ```
 
+## What a function gives back
+
+`-->` after the brackets says what kind of value the function gives back. Giving back another kind is a `FunctionReturnError`:
+
+```bdai error
+define half(n) --> int {
+  return n / 2
+}
+print(half(4))
+print(half(3))
+```
+
+To **give back something special** instead, put a `{ }` check at the end of the brackets. Its value is what the function gives back when the kind is wrong:
+
+```bdai
+define half(n { if FunctionReturnError 0 }) --> int {
+  return n / 2
+}
+print(half(4), half(3))        # 2 0
+
+define greet(name { FunctionReturnError --> "nobody" }) --> str {
+  if name { return "Hi " + name }
+}
+print(greet("Asha"), greet(""))   # Hi Asha nobody
+```
+
+The kinds are the same as for parameters, plus `null` and `undefined` (`--> undefined`: it gives nothing back). Interface methods can say it too: `@area() --> number { ... }`.
+
 **Your turn:** write `compose(f, g)` that gives back a function doing `f(g(x))`, and try it with `sqrt` and `abs`.
