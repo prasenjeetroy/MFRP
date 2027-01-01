@@ -138,7 +138,17 @@ Keep the values out of the code and the start command: the repository is public,
 
 Press **Ctrl/⌘ + K** anywhere to open the command palette.
 
-**New Year theme:** from 26 December to 19 January (it turns itself off on 20 January) the site turns gold and pink, fireworks burst over the background landscape and the top bar wishes a happy new year (`static/js/core/holiday.js`). Click that chip to turn the theme off, or back on, for the rest of the season. With "reduce motion" set, the fireworks are a still picture.
+**Themes:** pick one under **Theme** in the user menu (your name, top right). The blue landscape behind the page is the same in all of them (`static/js/core/theme.js`, colours in `static/css/base.css`).
+
+| Theme | Look |
+|---|---|
+| **Automatic** (default) | Signature, and New Year during the season |
+| **Signature** | The blue Hub look |
+| **Midnight** | Deeper, darker panels and calm indigo accents |
+| **Bright** | Light cards, menus and top bar; code editors and consoles stay dark |
+| **New Year** | Gold and pink, with fireworks over the landscape |
+
+**New Year season:** from 26 December to 19 January (it turns itself off on 20 January), Automatic shows the New Year theme and the top bar wishes a happy new year (`static/js/core/holiday.js`). Click that chip to turn the theme off or back on for the season; turning it off goes back to the theme you had before. With "reduce motion" set, the fireworks are a still picture.
 
 ## The Academy (learning path)
 

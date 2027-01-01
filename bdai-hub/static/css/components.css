@@ -223,6 +223,12 @@ kbd { background: var(--panel-3); border: 1px solid var(--line-strong); border-b
 .menu button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 8px 10px; border: 0; background: none; border-radius: 8px; cursor: pointer; text-align: left; font-size: var(--fs-sm); }
 .menu button:hover { background: var(--panel-3); }
 .menu button svg { width: 16px; height: 16px; color: var(--text-2); }
+.menu .menu-section { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 6px 0; padding: 4px 0; }
+.menu .menu-label { padding: 6px 10px 2px; font-size: var(--fs-xs); color: var(--text-3); text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600; }
+.menu .theme-opt { padding: 6px 10px; }
+.menu .theme-opt .swatch { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line-strong); flex: none; }
+.menu .theme-opt.active { background: var(--panel-2); }
+.menu .theme-opt.active svg { color: var(--accent); }
 
 /* ---------------------------------------------------------------- charts */
 .chart { position: relative; width: 100%; }

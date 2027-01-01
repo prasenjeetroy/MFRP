@@ -13,6 +13,7 @@ import { h, mount, toast, modal, $ } from "./core/dom.js";
 import { icon } from "./core/icons.js";
 import { startLandscape } from "./core/landscape.js";
 import { setupHoliday } from "./core/holiday.js";
+import { THEMES, chosenTheme, setTheme } from "./core/theme.js";
 import { Router } from "./core/router.js";
 
 export const APPS = [
@@ -109,6 +110,14 @@ function openUserMenu() {
     item("home", "App Hub", () => router.go("/")),
     item("shield", "Account & security", () => router.go("/profile")),
     item("command", "Quick launch (Ctrl+K)", openPalette),
+    h("div", { class: "menu-section", role: "group", "aria-label": "Theme" },
+      h("div", { class: "menu-label" }, "Theme"),
+      THEMES.map((t) => h("button", {
+        class: `theme-opt ${chosenTheme() === t.id ? "active" : ""}`, role: "menuitemradio",
+        "aria-checked": String(chosenTheme() === t.id), title: t.hint,
+        onClick: () => { setTheme(t.id); close(); },
+      }, h("span", { class: "swatch", style: { background: `linear-gradient(135deg, ${t.colors[0]} 50%, ${t.colors[1]} 50%)` } }),
+      h("span", { class: "grow" }, t.label), chosenTheme() === t.id ? icon("check") : null))),
     item("logout", "Log out", logout));
   document.body.append(menu);
   setTimeout(() => document.addEventListener("mousedown", outside));

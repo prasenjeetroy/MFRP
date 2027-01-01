@@ -203,6 +203,84 @@ body.in-app #landscape { opacity: 0.32; filter: blur(1px) saturate(0.8); }
 }
 .noscript { position: relative; z-index: 2; padding: 40px; text-align: center; }
 
+/* ------------------------------------------------------------- themes */
+/* core/theme.js puts one theme class on <body> (Signature, the look above,
+   has none).  The landscape behind the page is the same in every theme. */
+
+/* Midnight: deeper, darker panels and calm indigo accents */
+body.theme-midnight {
+  --bg: #020308;
+  --bg-2: #05070f;
+  --panel: rgba(6, 9, 20, 0.9);
+  --panel-solid: #070a16;
+  --panel-2: #0c1124;
+  --panel-3: #131a34;
+  --line: rgba(129, 140, 248, 0.13);
+  --line-strong: rgba(129, 140, 248, 0.26);
+  --text: #dfe3f5;
+  --text-2: #959dbb;
+  --text-3: #6a7190;
+  --accent: #818cf8;
+  --accent-2: #38bdf8;
+  --accent-3: #c084fc;
+  --accent-glow: rgba(129, 140, 248, 0.3);
+}
+body.theme-midnight.in-app #landscape { opacity: 0.2; filter: blur(1.5px) saturate(0.6) brightness(0.8); }
+body.theme-midnight .btn.primary {
+  background: linear-gradient(135deg, #4338ca, #1d4ed8);
+  box-shadow: 0 6px 20px rgba(67, 56, 202, 0.35);
+}
+
+/* Bright: light cards, menus, dialogs and top bar over the same landscape.
+   Only the surfaces turn light, so text straight on the landscape stays
+   light; code editors, consoles and code blocks stay dark. */
+body.theme-bright :is(.card, .modal, .menu, .topbar, .toast, .chart-tooltip, .app-tile, .callout, .lesson-list .lesson),
+body.theme-bright .btn:not(.ghost, .primary, .card *, .modal *, .menu *, .topbar *) {
+  color-scheme: light;
+  --panel: rgba(248, 250, 255, 0.93);
+  --panel-solid: #f8faff;
+  --panel-2: #edf1fa;
+  --panel-3: #e1e7f5;
+  --line: rgba(30, 50, 120, 0.14);
+  --line-strong: rgba(30, 50, 120, 0.26);
+  --text: #0f172a;
+  --text-2: #3d4865;
+  --text-3: #5f6a87;
+  --accent: #0e7490;
+  --accent-2: #6d28d9;
+  --accent-3: #be185d;
+  --accent-glow: rgba(14, 116, 144, 0.22);
+  --good: #15803d;
+  --warn: #a16207;
+  --bad: #b91c1c;
+  color: var(--text);
+}
+body.theme-bright :is(.editor, .console, pre.code, pre, .console-body, .tokens, .play-preview, .html-frame) {
+  color-scheme: dark;
+  --panel: rgba(15, 22, 48, 0.82);
+  --panel-solid: #0f1630;
+  --panel-2: #141d3d;
+  --panel-3: #1b2650;
+  --line: rgba(130, 160, 255, 0.14);
+  --line-strong: rgba(130, 160, 255, 0.28);
+  --text: #e8edff;
+  --text-2: #9aa6c8;
+  --text-3: #6b7699;
+  --accent: #22d3ee;
+  --accent-2: #a78bfa;
+  --accent-3: #f472b6;
+  --accent-glow: rgba(34, 211, 238, 0.35);
+  --good: #0aac23;
+  --warn: #fbb315;
+  --bad: #dc3c3d;
+  color: var(--text);
+}
+body.theme-bright .topbar { background: linear-gradient(180deg, rgba(248, 250, 255, 0.95), rgba(236, 241, 252, 0.9)); }
+body.theme-bright :is(.card, .modal, .menu) :is(.input, .select, .textarea, .segmented) { background: #fff; }
+body.theme-bright :is(.card, .modal) code.inline { color: #3730a3; background: rgba(55, 48, 163, 0.09); }
+body.theme-bright :is(.card, .modal) .field .error-text,
+body.theme-bright :is(.card, .modal) .btn.danger { color: #b91c1c; }
+
 /* ----------------------------------------------------- New Year theme */
 /* core/holiday.js puts body.theme-newyear on from 26 December until 19 January
    (the chip in the top bar turns it off); landscape.js adds fireworks. */
