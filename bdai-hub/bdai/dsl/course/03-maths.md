@@ -59,15 +59,34 @@ print(rdignum(10, "float", 2))       # 10 digits, then 2 decimals
 n = rdignum(0) *{{if ValueError print("digits must be 1 or more")}}*
 ```
 
-Write `* n` straight after `random(...)` or `rdignum(...)` to get a list of `n` of them. They are all different when there are enough different numbers to go round; otherwise some repeat. To multiply a random number instead, put it in brackets:
+`rletter()` gives a random capital letter, and `ritem(list)` a random item from a list (or a random character from a string):
+
+```bdai
+print(rletter())                           # like "Q"
+move = ritem(["rock", "paper", "scissors"])
+print(move)
+```
+
+Write `* n` straight after `random(...)`, `rdignum(...)`, `rletter()` or `ritem(...)` to get a list of `n` of them. They are all different when there are enough to go round; otherwise some repeat. To multiply (or repeat) one random value instead, put it in brackets:
 
 ```bdai
 code_arr = rdignum(6, "int") * 100   # 100 six-digit codes, no two the same
 dice = random(1, 6) * 10             # 10 rolls: only 6 faces, so some repeat
 tens = (random(1, 6)) * 10           # one roll, times 10
+letters = rletter() * 5              # 5 different letters, like ["K", "B", "W", "A", "R"]
+team = ritem(["Ana", "Ben", "Cy", "Dee"]) * 2   # 2 different people
+same = (rletter()) * 3               # one letter three times, like "MMM"
 ```
 
-Arguments that don't make sense (`first` bigger than `second`, 0 digits, a `value` other than `"int"` or `"float"`) are a `ValueError`. `seed(n)` makes the numbers the same on every run.
+`lcode` turns a letter into its place in the alphabet, and a place back into a letter:
+
+```bdai
+print(lcode("A"), lcode("z"))        # 1 26
+print(lcode(3))                      # C
+print([lcode(c) for c in "HI"])      # [8, 9]
+```
+
+Arguments that don't make sense (`first` bigger than `second`, 0 digits, a `value` other than `"int"` or `"float"`, `ritem([])`, `lcode("AB")`, `lcode(27)`) are a `ValueError`. `seed(n)` makes the random picks the same on every run.
 
 ## Whole numbers
 

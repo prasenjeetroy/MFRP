@@ -1389,7 +1389,7 @@ class Parser:
                 break                                    # inline a @{b}: not a matrix product
             t = self.advance()
             if t.value == "*" and isinstance(left, A.Call) and not getattr(left, "grouped", False) \
-                    and isinstance(left.callee, A.Name) and left.callee.id in ("random", "rdignum") \
+                    and isinstance(left.callee, A.Name) and left.callee.id in ("random", "rdignum", "rletter", "ritem") \
                     and not self.inline_depth:
                 left = self.node(A.RandomMany, t, left, self.unary())     # rdignum(6) * 100: 100 numbers
                 continue

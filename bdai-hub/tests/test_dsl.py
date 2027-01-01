@@ -2561,6 +2561,27 @@ class EquationSolverTests(unittest.TestCase):
         self.assertTrue(run("s = calc.solve(\"y'' = -y\", 0, [0, 1])\nplot(s, 0, 6)")["ok"])
 
 
+class LetterTests(unittest.TestCase):
+    def test_lcode(self):
+        self.assertEqual(output('print(lcode("A"), lcode("a"), lcode("Z"), lcode(1), lcode(26), lcode(2.0))'), ["1 1 26 A Z B"])
+        self.assertEqual(output('print([lcode(c) for c in "HELLO"])'), ["[8, 5, 12, 12, 15]"])
+        for bad in ['"AB"', '""', '"1"', '0', '27', '1.5', 'true', '[1]']:
+            self.assertIn("ValueError", error_of(f"lcode({bad})")["pretty"], bad)
+
+    def test_rletter_and_ritem(self):
+        self.assertEqual(output("seed(1)\nxs = [rletter() for i in range(500)]\nprint(len(set(xs)), min(xs), max(xs))"), ["26 A Z"])
+        self.assertEqual(output('xs = ["a", "b", "c"]\nprint(ritem(xs) in xs, ritem("xyz") in "xyz", ritem({5}))'), ["true true 5"])
+        self.assertIn("ValueError", error_of("ritem([])")["pretty"])
+        self.assertIn("rletter() takes", error_of("rletter(3)")["pretty"])
+
+    def test_many(self):
+        self.assertEqual(output("print(len(set(rletter() * 26)), len(rletter() * 30))"), ["26 30"])
+        self.assertEqual(output('xs = [1, 2, 3]\nprint(sort(ritem(xs) * 3), len(ritem(xs) * 7))'), ["[1, 2, 3] 7"])
+        self.assertEqual(output('print(len((rletter()) * 3), type(rletter() * 2))'), ["3 list"])
+        self.assertEqual(output("seed(4)\na = rletter() * 4\nseed(4)\nprint(a == rletter() * 4)"), ["true"])
+        self.assertIn("ValueError", error_of("rletter() * -1")["pretty"])
+
+
 class RandomTests(unittest.TestCase):
     def many(self, call, n=400):
         return output(f"seed(3)\nxs = [{call} for i in range({n})]\nprint(min(xs), max(xs), xs[0])")[0].split()

@@ -881,6 +881,8 @@ d = {"a": 1, c: 2, f = define() {}, (1,): "t",}   # commas needed; the last is o
 s = {price: 2, n: 3, total: this.price * this.n}  # this: the dict itself
 random(1, 6)        # 1 to 6;  random(0, 2, "float", 2);  rdignum(10): ten digits
 codes = rdignum(6) * 100            # 100 codes, all different;  (random(1, 6)) * 10 multiplies
+rletter(); ritem(xs) * 3            # a random letter; 3 different items of xs
+lcode("A"); lcode(1)                # 1; "A"  (letter <-> place in the alphabet)
 r = @(2 * pi)       # prints 6.283185; inline @{r} shows 2π
 undefined; NaN; 10%e100  # type(null) is null_type; NaN == NaN is false
 d["a"]; d.c; d.f(); d[(1,)]   # quoted [], non-quoted .

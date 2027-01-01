@@ -980,10 +980,10 @@ def _rdignum_plan(args):
 def random_many(interp, plan, args, count):
     """rdignum(6) * 100: count numbers, all different when there are enough to go round."""
     if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-        raise DSLRuntimeError(f"How many random numbers is a whole number, 0 or more, not {to_str(count)}",
+        raise DSLRuntimeError(f"How many random picks is a whole number, 0 or more, not {to_str(count)}",
                               error_type="ValueError")
     if count > 1_000_000:
-        raise DSLRuntimeError("At most 1,000,000 random numbers at once", error_type="ValueError")
+        raise DSLRuntimeError("At most 1,000,000 random picks at once", error_type="ValueError")
     low, high, make = plan(args)
     rng = interp._rng
     if count <= high - low + 1:
@@ -1015,9 +1015,56 @@ b_rdignum.dsl_params = ["digits", "value", "fdigits"]
 b_rdignum.dsl_plan = _rdignum_plan
 
 
+def _rletter_plan(args):
+    return 0, 25, lambda k: chr(ord("A") + k)
+
+
+@builtin("rletter", 0, 0, "math")
+def b_rletter(interp, args, node):
+    """rletter() -- a random capital letter from "A" to "Z". rletter() * 5 is a list of 5 different letters."""
+    low, high, make = _rletter_plan(args)
+    return make(interp._rng.randint(low, high))
+
+
+b_rletter.dsl_params = []
+b_rletter.dsl_plan = _rletter_plan
+
+
+def _ritem_plan(args):
+    items = list(items_of(args[0], "ritem()"))
+    if not items:
+        raise DSLRuntimeError("ritem() needs a list with at least one item, not an empty one", error_type="ValueError")
+    return 0, len(items) - 1, lambda k: items[k]
+
+
+@builtin("ritem", 1, 1, "math")
+def b_ritem(interp, args, node):
+    """ritem(list) -- a random item from the list: ritem(["rock", "paper", "scissors"]). ritem(xs) * 3 is a list of 3 items from different places in xs. Works on strings (a random character) and sets too; an empty list is a ValueError."""
+    low, high, make = _ritem_plan(args)
+    return make(interp._rng.randint(low, high))
+
+
+b_ritem.dsl_params = ["list"]
+b_ritem.dsl_plan = _ritem_plan
+
+
+@builtin("lcode", 1, 1, "core")
+def b_lcode(interp, args, node):
+    """lcode(x) -- a letter's place in the alphabet, or the letter in that place: lcode("A") is 1, lcode("z") is 26 and lcode(1) is "A". A number gives a capital letter. Anything other than one letter or a whole number from 1 to 26 is a ValueError."""
+    x = args[0]
+    if isinstance(x, str):
+        if len(x) == 1 and "a" <= x.lower() <= "z":
+            return ord(x.upper()) - ord("A") + 1
+        raise DSLRuntimeError(f'lcode() needs one letter from A to Z, not "{x}"', error_type="ValueError")
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or x != int(x) or not 1 <= x <= 26:
+        raise DSLRuntimeError(f"lcode() needs one letter or a whole number from 1 to 26, not {to_str(x)}",
+                              error_type="ValueError")
+    return chr(ord("A") + int(x) - 1)
+
+
 @builtin("seed", 1, 1, "math")
 def b_seed(interp, args, node):
-    """seed(n) -- make random() and rdignum() reproducible."""
+    """seed(n) -- make random(), rdignum(), rletter() and ritem() reproducible."""
     interp._rng.seed(_int(args[0]))
 
 
